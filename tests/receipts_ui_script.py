@@ -177,7 +177,9 @@ want = {
 }
 nodes = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in want]
 nodes += [n for n in tree.body if isinstance(n, ast.Assign) and any(
-    isinstance(t, ast.Name) and t.id in ("RECEIPTS_CACHE_TTL_SECONDS", "RECEIPT_VIEWS", "EMPLOYEES") for t in n.targets)]
+    isinstance(t, ast.Name) and t.id in (
+        "RECEIPTS_CACHE_TTL_SECONDS", "RECEIPT_VIEWS", "EMPLOYEES",
+    ) for t in n.targets)]
 class FixedDateTime(datetime):
     """Keep the live-receipts UI tests on a known Pacific day (Fri Nov 20, 2026)."""
 

@@ -245,6 +245,11 @@ HEADER_PAGES = ["Monthly Safety Meeting", "Yearly Items", "Equipment", "DOM", "E
 BLT_LABEL = "Bulletins Live Two"
 BLT_URL = "https://www.epa.gov/endangered-species/bulletins-live-two-view-bulletins"
 BLT_HELP = "EPA Bulletins Live! Two – check pesticide use limitations"
+# Same documented Maps URL as the employee share button. Opens the Maps app
+# on Android and iOS when it is installed. No location is read here.
+MAPS_LOCATION_SHARE_URL = "https://www.google.com/maps/@?api=1&map_action=map"
+MAPS_CREW_MAP_LABEL = "Crew map"
+MAPS_CREW_MAP_CAPTION = "People sharing with you."
 BLT_COLOR = "#1d4ed8"
 BLT_CHECKS_SHEET_TITLE = "BLT Checks"
 BLT_CHECKS_COLUMNS = [
@@ -349,6 +354,25 @@ st.markdown("""
         overflow-wrap: normal !important;
         hyphens: none !important;
     }
+    /* Same blue and size as the other primary header buttons. */
+    .st-key-nav_crew_map a,
+    .st-key-nav_crew_map button,
+    .st-key-nav_crew_map a[data-baseweb="button"],
+    .st-key-nav_crew_map button[data-baseweb="button"],
+    .st-key-nav_crew_map a[data-testid="stBaseLinkButton-primary"] {
+        background-color: #007BFF !important;
+        color: #ffffff !important;
+        border-color: #007BFF !important;
+        white-space: normal !important;
+        line-height: 1.15;
+        height: auto;
+        min-height: 2.4rem;
+        overflow: visible !important;
+        text-overflow: clip !important;
+        word-break: normal !important;
+        overflow-wrap: normal !important;
+        hyphens: none !important;
+    }
     /* Logo top-left, buttons to its right. Do not wrap the logo below the buttons. */
     [data-testid="stVerticalBlock"]:has(#cvh-app-header) > [data-testid="stHorizontalBlock"]:has(img),
     [data-testid="stMainBlockContainer"] [data-testid="stHorizontalBlock"]:has(img) {
@@ -384,7 +408,10 @@ st.markdown("""
     [data-testid="stMainBlockContainer"] [data-testid="stHorizontalBlock"]:has(img) .stButton button *,
     [data-testid="stMainBlockContainer"] [data-testid="stHorizontalBlock"]:has(img) .st-key-nav_blt a,
     [data-testid="stMainBlockContainer"] [data-testid="stHorizontalBlock"]:has(img) .st-key-nav_blt a *,
-    [data-testid="stMainBlockContainer"] [data-testid="stHorizontalBlock"]:has(img) .st-key-nav_blt button {
+    [data-testid="stMainBlockContainer"] [data-testid="stHorizontalBlock"]:has(img) .st-key-nav_blt button,
+    [data-testid="stMainBlockContainer"] [data-testid="stHorizontalBlock"]:has(img) .st-key-nav_crew_map a,
+    [data-testid="stMainBlockContainer"] [data-testid="stHorizontalBlock"]:has(img) .st-key-nav_crew_map a *,
+    [data-testid="stMainBlockContainer"] [data-testid="stHorizontalBlock"]:has(img) .st-key-nav_crew_map button {
         font-size: 0.68rem;
         min-height: 2.15rem;
         padding: 0.2rem 0.16rem;
@@ -404,7 +431,10 @@ st.markdown("""
         [data-testid="stMainBlockContainer"] [data-testid="stHorizontalBlock"]:has(img) .stButton button *,
         [data-testid="stMainBlockContainer"] [data-testid="stHorizontalBlock"]:has(img) .st-key-nav_blt a,
         [data-testid="stMainBlockContainer"] [data-testid="stHorizontalBlock"]:has(img) .st-key-nav_blt a *,
-        [data-testid="stMainBlockContainer"] [data-testid="stHorizontalBlock"]:has(img) .st-key-nav_blt button {
+        [data-testid="stMainBlockContainer"] [data-testid="stHorizontalBlock"]:has(img) .st-key-nav_blt button,
+        [data-testid="stMainBlockContainer"] [data-testid="stHorizontalBlock"]:has(img) .st-key-nav_crew_map a,
+        [data-testid="stMainBlockContainer"] [data-testid="stHorizontalBlock"]:has(img) .st-key-nav_crew_map a *,
+        [data-testid="stMainBlockContainer"] [data-testid="stHorizontalBlock"]:has(img) .st-key-nav_crew_map button {
             font-size: 0.6rem;
             min-height: 2.05rem;
             padding: 0.16rem 0.1rem;
@@ -439,10 +469,10 @@ with header_right:
                 st.session_state.employees_show_calendar = False
                 st.session_state.employees_show_receipts_summary = False
             st.rerun()
-    # Three wrapping rows so the header fits a phone-width screen.
+    # Wrapping rows so the header fits a phone-width screen.
     # Order: Pilot, Driver, Emergency, Bulletins Live Two, then the section buttons,
-    # with BL2 between Emergency and EMPLOYEES. Log a BL2 check sits in the
-    # same header, immediately under that grid.
+    # with BL2 between Emergency and EMPLOYEES. Crew map is the same size as
+    # those buttons. Log a BL2 check sits in the same header, under that grid.
     r1c1, r1c2, r1c3 = st.columns(3)
     with r1c1:
         if st.button("🚁 Pilot", use_container_width=True, type="primary"):
@@ -475,6 +505,16 @@ with header_right:
         _header_btn("DOM", "DOM", "nav_dom")
     with r3c3:
         _header_btn("EMPLOYEES", "EMPLOYEES", "nav_employees")
+    r4c1, _r4c2, _r4c3 = st.columns(3)
+    with r4c1:
+        st.link_button(
+            MAPS_CREW_MAP_LABEL,
+            MAPS_LOCATION_SHARE_URL,
+            key="nav_crew_map",
+            type="primary",
+            width="stretch",
+        )
+        st.caption(MAPS_CREW_MAP_CAPTION)
     opened_blt_log = bool(st.session_state.get("blt_check_show_form"))
     blt_log_toggle = "Close check log" if opened_blt_log else "Log a BL2 check"
     if st.button(blt_log_toggle, key="blt_check_toggle", use_container_width=True):
@@ -1166,6 +1206,26 @@ EMPLOYEES = [
     "Gary Grant",
     "Skylar Fingerle",
 ]
+# Location sharing stays in Google Maps. These links only open Maps.
+# CVHAPP does not track anyone. The share URL is defined with the header
+# buttons. Google does not publish a URL for the Location sharing screen.
+# The captions below are the taps inside Maps.
+MAPS_SHARE_MY_LOCATION_LABEL = "Share my location"
+MAPS_SHARE_MY_LOCATION_CAPTION = (
+    "Opens Google Maps. Tap your profile picture → Location sharing → "
+    "New share → Until you turn this off → share with clineair891@gmail.com."
+)
+MAPS_START_SHARING_PROMPT = "Start sharing your location"
+MAPS_STOP_SHARING_PROMPT = "Stop sharing your location"
+MAPS_STOP_SHARING_LABEL = "Open location sharing"
+MAPS_STOP_SHARING_CAPTION = "Tap your share with clineair891@gmail.com → Stop."
+# One reading at clock-in and one at clock-out. Stored on that day's time-sheet
+# columns. Not part of the initialed hours, and never a continuous watch.
+TIMESHEET_LOCATION_UNAVAILABLE = "not available"
+TIMESHEET_LOCATION_KINDS = (
+    ("in", "Clock In", "Clock-in location"),
+    ("out", "Clock Out", "Clock-out location"),
+)
 # Weekly time sheet is only for these employees, in the Employees page order.
 # Official weekly form for these six employees.
 # Anthony Root uses a separate official form (see ANTHONY_TIMESHEET_*) and does
@@ -4585,6 +4645,129 @@ def timesheet_day_column(day_label, field):
     return _cell(day_label) + " " + _cell(field)
 
 
+def timesheet_location_columns():
+    """Per-day clock-in and clock-out readings on the weekly time-sheet row."""
+    cols = []
+    for day in TIMESHEET_DAYS:
+        for _kind, prefix, _label in TIMESHEET_LOCATION_KINDS:
+            for suffix in ("Lat", "Lon", "Accuracy", "Time"):
+                cols.append(timesheet_day_column(day, prefix + " " + suffix))
+    return cols
+
+
+def timesheet_location_column(day, kind, suffix):
+    prefix = "Clock In" if kind == "in" else "Clock Out"
+    return timesheet_day_column(day, prefix + " " + suffix)
+
+
+def _timesheet_pacific(when=None):
+    when = when or datetime.now(ZoneInfo("America/Los_Angeles"))
+    if when.tzinfo is None:
+        return when.replace(tzinfo=ZoneInfo("America/Los_Angeles"))
+    return when.astimezone(ZoneInfo("America/Los_Angeles"))
+
+
+def timesheet_location_stamp(lat=None, lon=None, accuracy=None, when=None, available=True):
+    """One clock reading. Unavailable stores the words 'not available' and the Pacific time."""
+    stamp_time = _timesheet_pacific(when).strftime("%Y-%m-%d %H:%M:%S")
+    if not available:
+        return {"lat": TIMESHEET_LOCATION_UNAVAILABLE, "lon": "", "accuracy": "", "time": stamp_time}
+    try:
+        lat_n = float(lat)
+        lon_n = float(lon)
+    except (TypeError, ValueError):
+        return {"lat": TIMESHEET_LOCATION_UNAVAILABLE, "lon": "", "accuracy": "", "time": stamp_time}
+    if not (-90 <= lat_n <= 90 and -180 <= lon_n <= 180):
+        return {"lat": TIMESHEET_LOCATION_UNAVAILABLE, "lon": "", "accuracy": "", "time": stamp_time}
+    acc = ""
+    if accuracy is not None and _cell(accuracy):
+        try:
+            acc_n = float(accuracy)
+        except (TypeError, ValueError):
+            acc_n = None
+        if acc_n is not None and acc_n >= 0:
+            if abs(acc_n - round(acc_n)) < 1e-6:
+                acc = str(int(round(acc_n)))
+            else:
+                acc = "%.1f" % acc_n
+    return {
+        "lat": "%.6f" % lat_n,
+        "lon": "%.6f" % lon_n,
+        "accuracy": acc,
+        "time": stamp_time,
+    }
+
+
+def timesheet_stamp_from_geolocation(data, when=None):
+    """Turn one browser geolocation payload into a stamp.
+
+    None means the phone has not answered yet. An error, a denial, or an
+    unusable payload is 'not available'. This is one reading, not a watch.
+    """
+    if data is None:
+        return None
+    if isinstance(data, dict) and data.get("error"):
+        return timesheet_location_stamp(available=False, when=when)
+    coords = data.get("coords") if isinstance(data, dict) and isinstance(data.get("coords"), dict) else data
+    if not isinstance(coords, dict):
+        return timesheet_location_stamp(available=False, when=when)
+    return timesheet_location_stamp(
+        coords.get("latitude", coords.get("lat")),
+        coords.get("longitude", coords.get("lon") if coords.get("lon") is not None else coords.get("lng")),
+        coords.get("accuracy"),
+        when=when,
+    )
+
+
+def timesheet_apply_location_stamps(record, location_stamps=None):
+    """Write stamp columns onto a time-sheet record. Missing readings stay blank."""
+    record = record if isinstance(record, dict) else {}
+    for day in TIMESHEET_DAYS:
+        for kind, _prefix, _label in TIMESHEET_LOCATION_KINDS:
+            for suffix in ("Lat", "Lon", "Accuracy", "Time"):
+                record.setdefault(timesheet_location_column(day, kind, suffix), "")
+    for day, kinds in (location_stamps or {}).items():
+        if day not in TIMESHEET_DAYS or not isinstance(kinds, dict):
+            continue
+        for kind, _prefix, _label in TIMESHEET_LOCATION_KINDS:
+            stamp = kinds.get(kind)
+            if not isinstance(stamp, dict) or not _cell(stamp.get("lat")):
+                continue
+            record[timesheet_location_column(day, kind, "Lat")] = _cell(stamp.get("lat"))
+            record[timesheet_location_column(day, kind, "Lon")] = _cell(stamp.get("lon"))
+            record[timesheet_location_column(day, kind, "Accuracy")] = _cell(stamp.get("accuracy"))
+            record[timesheet_location_column(day, kind, "Time")] = _cell(stamp.get("time"))
+    return record
+
+
+def timesheet_location_stamps_from_record(record):
+    """Read stored clock readings back into {day: {in|out: stamp}}."""
+    stamps = {}
+    for day in TIMESHEET_DAYS:
+        for kind, _prefix, _label in TIMESHEET_LOCATION_KINDS:
+            lat = _cell((record or {}).get(timesheet_location_column(day, kind, "Lat")))
+            if not lat:
+                continue
+            stamps.setdefault(day, {})[kind] = {
+                "lat": lat,
+                "lon": _cell((record or {}).get(timesheet_location_column(day, kind, "Lon"))),
+                "accuracy": _cell((record or {}).get(timesheet_location_column(day, kind, "Accuracy"))),
+                "time": _cell((record or {}).get(timesheet_location_column(day, kind, "Time"))),
+            }
+    return stamps
+
+
+def timesheet_day_label_for_date(day, week_of, today=None):
+    """Day name (Sun … Sat) when day falls in that time-sheet week, else ''."""
+    target = parse_equipment_date(day)
+    if target is None:
+        return ""
+    for label, current in zip(TIMESHEET_DAYS, timesheet_day_dates(week_of, today=today)):
+        if current == target:
+            return label
+    return ""
+
+
 def timesheet_columns():
     cols = ["Timestamp", "Entry ID", "Action", "Employee", "Week Of"]
     for day in TIMESHEET_DAYS:
@@ -4595,6 +4778,7 @@ def timesheet_columns():
         "Parts", "Fuel", "Other Reimb", "Reimb Total",
         "Comments", "Signature", "Signature Date", "Initials", "Content Hash", "Status",
     ])
+    cols.extend(timesheet_location_columns())
     return cols
 
 
@@ -5280,6 +5464,7 @@ def build_timesheet_record(
     when=None,
     entry_id=None,
     today=None,
+    location_stamps=None,
 ):
     employee = _cell(employee)
     if employee not in list(TIMESHEET_EMPLOYEES):
@@ -5387,12 +5572,32 @@ def build_timesheet_record(
     for day in TIMESHEET_DAYS:
         for field, _label in TIMESHEET_DAY_FIELDS:
             record[timesheet_day_column(day, field)] = cleaned_days[day].get(field, "")
+    timesheet_apply_location_stamps(record, location_stamps)
     if record["Initials"]:
         record["Content Hash"] = timesheet_content_hash(record)
         record["Status"] = "Initialed"
     else:
         record["Content Hash"] = ""
     return record
+
+
+def ensure_timesheet_location_columns(ws):
+    """Append missing clock-in and clock-out columns. Existing header cells stay put."""
+    header = [_cell(c) for c in sheet_row_values(ws, 1)]
+    if not header:
+        return False
+    missing = [col for col in timesheet_location_columns() if col not in header]
+    if not missing:
+        return False
+    if hasattr(ws, "add_cols"):
+        try:
+            ws.add_cols(len(missing))
+        except Exception:
+            pass
+    start = len(header) + 1
+    for offset, col in enumerate(missing):
+        ws.update_cell(1, start + offset, col)
+    return True
 
 
 def ensure_timesheet_leave_columns(ws):
@@ -5443,6 +5648,7 @@ def ensure_timesheets_worksheet(spreadsheet):
             created = True
         else:
             ensure_timesheet_leave_columns(ws)
+            ensure_timesheet_location_columns(ws)
     finish_ensure_worksheet(spreadsheet, TIMESHEET_SHEET_TITLE, ws)
     return ws, created
 
@@ -5640,6 +5846,63 @@ def save_timesheet_record(record, spreadsheet=None):
     if mileage_dest:
         return "Google Sheets (Time Sheets, Time Sheet Mileage)"
     return "Google Sheets (Time Sheets)"
+
+
+def save_timesheet_location_stamp(employee, week_of, day, kind, stamp, spreadsheet=None, sheet_title=None, today=None):
+    """Write one clock reading onto an existing time-sheet row.
+
+    Returns False when that week has no row yet. The reading stays with the
+    form and is stored on the next Save week. Does not rewrite hours or mileage.
+    """
+    if not isinstance(stamp, dict) or not _cell(stamp.get("lat")):
+        return False
+    if kind not in ("in", "out") or day not in TIMESHEET_DAYS:
+        return False
+    sheet_title = sheet_title or TIMESHEET_SHEET_TITLE
+    book = spreadsheet or _gsheets_spreadsheet()
+    if sheet_title == ANTHONY_TIMESHEET_SHEET_TITLE:
+        ws, _created = ensure_anthony_timesheets_worksheet(book)
+    else:
+        ws, _created = ensure_timesheets_worksheet(book)
+    header = [_cell(c) for c in sheet_row_values(ws, 1)]
+    if not header or "Employee" not in header or "Week Of" not in header:
+        return False
+    week = format_equipment_date(timesheet_week_start(week_of, today=today))
+    employee = _cell(employee)
+    existing = sheet_all_values(ws) if hasattr(ws, "get_all_values") else []
+    emp_col = header.index("Employee")
+    week_col = header.index("Week Of")
+    stamp_col = header.index("Timestamp") if "Timestamp" in header else None
+    entry_col = header.index("Entry ID") if "Entry ID" in header else None
+    best = None
+    for number, row in enumerate(existing[1:], start=2):
+        row = list(row) + [""] * (len(header) - len(row))
+        if _cell(row[emp_col]) != employee or format_equipment_date(row[week_col]) != week:
+            continue
+        key = (
+            _timesheet_sort_key({
+                "Timestamp": row[stamp_col] if stamp_col is not None else "",
+                "Entry ID": row[entry_col] if entry_col is not None else "",
+            }),
+            number,
+        )
+        if best is None or key > best[0]:
+            best = (key, number)
+    if best is None:
+        return False
+    values = {
+        "Lat": _cell(stamp.get("lat")),
+        "Lon": _cell(stamp.get("lon")),
+        "Accuracy": _cell(stamp.get("accuracy")),
+        "Time": _cell(stamp.get("time")),
+    }
+    for suffix, value in values.items():
+        column = timesheet_location_column(day, kind, suffix)
+        if column not in header:
+            return False
+        ws.update_cell(best[1], header.index(column) + 1, value)
+    clear_sheet_records_cache(sheet_title, spreadsheet=book)
+    return True
 
 
 def timesheet_secret_section(secrets, name):
@@ -6860,6 +7123,7 @@ def build_timesheet_pdf(record, logo_path=None):
     c.drawString(4.7 * inch, y + 10, date_text)
     c.line(4.7 * inch, y + 8, 6.6 * inch, y + 8)
     c.drawString(4.7 * inch, y - 4, "Date")
+    _draw_timesheet_location_lines(c, record, left, y - 20)
     c.showPage()
     c.save()
     return buf.getvalue()
@@ -6890,6 +7154,7 @@ def anthony_timesheet_columns():
         for field, _label in ANTHONY_TIMESHEET_DAY_FIELDS:
             cols.append(timesheet_day_column(day, field))
     cols.extend(["Initials", "Content Hash", "Status"])
+    cols.extend(timesheet_location_columns())
     return cols
 
 
@@ -7059,6 +7324,7 @@ def build_anthony_timesheet_record(
     when=None,
     entry_id=None,
     today=None,
+    location_stamps=None,
 ):
     employee = _cell(employee)
     if not employee_has_anthony_timesheet(employee):
@@ -7101,6 +7367,7 @@ def build_anthony_timesheet_record(
         record[timesheet_day_column(day, "Date")] = cleaned[day]["Date"]
         for field, _label in ANTHONY_TIMESHEET_DAY_FIELDS:
             record[timesheet_day_column(day, field)] = cleaned[day].get(field, "")
+    timesheet_apply_location_stamps(record, location_stamps)
     if record["Initials"]:
         record["Content Hash"] = timesheet_content_hash(record)
         record["Status"] = "Initialed"
@@ -7130,6 +7397,8 @@ def ensure_anthony_timesheets_worksheet(spreadsheet):
         if not header:
             ws.append_row(cols, value_input_option="RAW")
             created = True
+        else:
+            ensure_timesheet_location_columns(ws)
     finish_ensure_worksheet(spreadsheet, ANTHONY_TIMESHEET_SHEET_TITLE, ws)
     return ws, created
 
@@ -7354,6 +7623,7 @@ def build_anthony_timesheet_pdf(record, logo_path=None):
     for line in anthony_timesheet_legend_lines():
         y -= 12
         c.drawString(0.4 * inch, y, line)
+    _draw_timesheet_location_lines(c, record, 0.4 * inch, y - 16)
     c.showPage()
     c.save()
     return buf.getvalue()
@@ -7412,6 +7682,8 @@ def show_anthony_timesheet(employee):
 
     if st.session_state.get("anthony_ts_saved_" + employee):
         st.success(st.session_state.pop("anthony_ts_saved_" + employee))
+    timesheet_location_state(employee, week, saved)
+    settle_timesheet_location_pending(employee, week, ANTHONY_TIMESHEET_SHEET_TITLE, today=today)
 
     def _saved(field, default=""):
         return (saved or {}).get(field, default) if saved else default
@@ -7428,6 +7700,7 @@ def show_anthony_timesheet(employee):
     for i, day in enumerate(ANTHONY_TIMESHEET_DAYS):
         title = day + "  " + dates[i].isoformat()
         with st.expander(title, expanded=(dates[i] == today)):
+            show_timesheet_clock_in(employee, day, dates[i], today, week, prefix)
             st.markdown("**Date:** " + dates[i].isoformat())
             for field, _label in ANTHONY_TIMESHEET_DAY_FIELDS:
                 key = prefix + day + "_" + field.replace(" ", "_")
@@ -7467,6 +7740,7 @@ def show_anthony_timesheet(employee):
             day_values=day_values,
             initials=initials if initials is not None else st.session_state.get(prefix + "initials", ""),
             today=today,
+            location_stamps=timesheet_location_state(employee, week).get("stamps"),
         )
 
     try:
@@ -7495,9 +7769,12 @@ def show_anthony_timesheet(employee):
         else:
             st.session_state["anthony_ts_gen_" + employee] = gen + 1
             st.session_state["anthony_ts_saved_" + employee] = "Saved time sheet for week of " + week.isoformat() + "."
+            mark_timesheet_clock_out(employee, week, today)
             st.rerun()
 
+    show_timesheet_clock_out(employee, week, prefix)
     if form_ok and preview:
+        show_timesheet_location_lines(preview)
         pdf_bytes = build_anthony_timesheet_pdf(preview)
         xlsx_bytes = build_anthony_timesheet_xlsx(preview)
         d1, d2 = st.columns(2)
@@ -7586,6 +7863,8 @@ def show_employee_timesheet(employee):
 
     if st.session_state.get("timesheet_saved_" + employee):
         st.success(st.session_state.pop("timesheet_saved_" + employee))
+    timesheet_location_state(employee, week, saved)
+    settle_timesheet_location_pending(employee, week, TIMESHEET_SHEET_TITLE, today=today)
 
     def _saved(field, default=""):
         return (saved or {}).get(field, default) if saved else default
@@ -7625,6 +7904,7 @@ def show_employee_timesheet(employee):
             day, dates[i], timesheet_day_hour_breakdown(_live_hour_record(), day)["Total"],
         )
         with st.expander(title, expanded=(dates[i] == today)):
+            show_timesheet_clock_in(employee, day, dates[i], today, week, prefix)
             st.text_input("Location", value=_saved(timesheet_day_column(day, "Location")), key=prefix + day + "_Location")
             st.text_input("CVH # work hours", value=_saved(timesheet_day_column(day, "CVH Hours")), key=prefix + day + "_CVH")
             st.text_input("Forestry #  work hours", value=_saved(timesheet_day_column(day, "Forestry Hours")), key=prefix + day + "_Forestry")
@@ -7896,6 +8176,7 @@ def show_employee_timesheet(employee):
                 signature_date=st.session_state.get(prefix + "sig_date"),
                 initials=initials if initials is not None else st.session_state.get(prefix + "initials", ""),
                 today=today,
+                location_stamps=timesheet_location_state(employee, week).get("stamps"),
             )
         return build_timesheet_record(
             employee,
@@ -7910,6 +8191,7 @@ def show_employee_timesheet(employee):
             signature_date=st.session_state.get(prefix + "sig_date"),
             initials=initials if initials is not None else st.session_state.get(prefix + "initials", ""),
             today=today,
+            location_stamps=timesheet_location_state(employee, week).get("stamps"),
         )
 
     try:
@@ -7938,8 +8220,12 @@ def show_employee_timesheet(employee):
         else:
             st.session_state["timesheet_gen_" + employee] = gen + 1
             st.session_state["timesheet_saved_" + employee] = "Saved time sheet for week of " + week.isoformat() + "."
+            mark_timesheet_clock_out(employee, week, today)
             st.rerun()
 
+    show_timesheet_clock_out(employee, week, prefix)
+    if form_ok and preview:
+        show_timesheet_location_lines(preview)
     pdf_bytes = None
     if form_ok and preview:
         pdf_bytes = build_timesheet_pdf(preview)
@@ -9153,6 +9439,173 @@ def show_employee_receipts(employee):
     show_receipt_list(employee, p)
 
 
+def _draw_timesheet_location_lines(canvas_obj, record, x, y):
+    """Small clock-location lines on the PDF Patti receives. No new reading."""
+    import timesheet_company_mail
+    entries = timesheet_company_mail.location_stamp_entries(record)
+    if not entries:
+        return y
+    canvas_obj.setFont("Helvetica", 7)
+    for item in entries:
+        if y < 28:
+            break
+        canvas_obj.drawString(x, y, item["text"][:150])
+        if item["url"]:
+            canvas_obj.linkURL(item["url"], (x, y - 1, x + 420, y + 8), relative=0)
+        y -= 9
+    return y
+
+
+def timesheet_location_office_markdown(record):
+    """Clickable clock-location lines. Blank when this week has no readings."""
+    import timesheet_company_mail
+    lines = []
+    for item in timesheet_company_mail.location_stamp_entries(record):
+        if item["url"]:
+            lines.append("[" + item["text"] + "](" + item["url"] + ")")
+        else:
+            lines.append(item["text"])
+    return "  \n".join(lines)
+
+
+def show_timesheet_location_lines(record):
+    markup = timesheet_location_office_markdown(record)
+    if markup:
+        st.markdown(markup)
+
+
+def _timesheet_location_state_key(employee, week):
+    return "ts_loc_" + _cell(employee) + "_" + format_equipment_date(week)
+
+
+def timesheet_location_state(employee, week, saved=None):
+    """Session copy of this week's clock readings. Seeded once from the saved row."""
+    key = _timesheet_location_state_key(employee, week)
+    state = st.session_state.get(key)
+    if not isinstance(state, dict):
+        state = {}
+    state.setdefault("pending", "")
+    state.setdefault("pending_day", "")
+    state.setdefault("prompt_in", False)
+    state.setdefault("prompt_out", False)
+    if "stamps" not in state or not isinstance(state.get("stamps"), dict):
+        state["stamps"] = {}
+    if saved and not state.get("_seeded"):
+        state["stamps"] = timesheet_location_stamps_from_record(saved)
+        state["_seeded"] = True
+    st.session_state[key] = state
+    return state
+
+
+def timesheet_location_reading(component_key, when=None):
+    """Ask the browser once. None means it has not answered yet.
+
+    A test can set session_state['_timesheet_location_mock'] to a geolocation
+    payload, {'error': ...}, or 'waiting'. Denied, missing, or broken GPS
+    becomes 'not available' and does not raise.
+    """
+    try:
+        if "_timesheet_location_mock" in st.session_state:
+            data = st.session_state.get("_timesheet_location_mock")
+        else:
+            from streamlit_js_eval import get_geolocation
+            data = get_geolocation(component_key=component_key)
+    except Exception:
+        return timesheet_location_stamp(available=False, when=when)
+    if data is None or data == "waiting":
+        return None
+    stamp = timesheet_stamp_from_geolocation(data, when=when)
+    if stamp is None:
+        return timesheet_location_stamp(available=False, when=when)
+    return stamp
+
+
+def settle_timesheet_location_pending(employee, week, sheet_title, today=None):
+    """Store a pending one-time reading when the phone has answered."""
+    state = timesheet_location_state(employee, week)
+    pending = state.get("pending")
+    day = state.get("pending_day")
+    if pending not in ("in", "out") or day not in TIMESHEET_DAYS:
+        return
+    stamp = timesheet_location_reading(
+        "ts_geo_" + pending + "_" + employee_button_key(employee) + "_" + format_equipment_date(week),
+    )
+    if stamp is None:
+        st.caption("Getting your location… Allow location access if the phone asks. You can keep filling in the time sheet.")
+        return
+    state["stamps"].setdefault(day, {})[pending] = stamp
+    state["pending"] = ""
+    st.session_state[_timesheet_location_state_key(employee, week)] = state
+    try:
+        save_timesheet_location_stamp(
+            employee, week, day, pending, stamp,
+            sheet_title=sheet_title, today=today,
+        )
+    except Exception:
+        pass
+
+
+def mark_timesheet_clock_out(employee, week, today):
+    """Clock-out is saving the week that contains today. Does not block the save."""
+    day = timesheet_day_label_for_date(today, week, today=today)
+    if not day:
+        return
+    state = timesheet_location_state(employee, week)
+    state["pending"] = "out"
+    state["pending_day"] = day
+    state["prompt_out"] = True
+    st.session_state[_timesheet_location_state_key(employee, week)] = state
+
+
+def show_timesheet_clock_in(employee, day, day_date, today, week, key_prefix):
+    """Clock-in control for today, with the Maps share steps."""
+    if day_date != today:
+        return
+    state = timesheet_location_state(employee, week)
+    already = isinstance((state.get("stamps") or {}).get(day), dict) and (state["stamps"][day].get("in"))
+    if not already:
+        if st.button("Clock in", key=key_prefix + "clock_in", use_container_width=True):
+            state["pending"] = "in"
+            state["pending_day"] = day
+            state["prompt_in"] = True
+            st.session_state[_timesheet_location_state_key(employee, week)] = state
+            st.rerun()
+    if state.get("prompt_in"):
+        st.markdown("**" + MAPS_START_SHARING_PROMPT + "**")
+        show_maps_location_link(
+            MAPS_SHARE_MY_LOCATION_LABEL,
+            MAPS_SHARE_MY_LOCATION_CAPTION,
+            key_prefix + "share_start",
+        )
+
+
+def show_timesheet_clock_out(employee, week, key_prefix):
+    state = timesheet_location_state(employee, week)
+    if not state.get("prompt_out"):
+        return
+    st.markdown("**" + MAPS_STOP_SHARING_PROMPT + "**")
+    st.link_button(
+        MAPS_STOP_SHARING_LABEL,
+        MAPS_LOCATION_SHARE_URL,
+        key=key_prefix + "share_stop",
+        type="primary",
+        width="stretch",
+    )
+    st.caption(MAPS_STOP_SHARING_CAPTION)
+
+
+def show_maps_location_link(label, caption, key):
+    """Open Google Maps in the Maps app or browser. Does not read location."""
+    st.link_button(
+        label,
+        MAPS_LOCATION_SHARE_URL,
+        key=key,
+        type="primary",
+        width="stretch",
+    )
+    st.caption(caption)
+
+
 def show_employee_section_switch(selected):
     """Time Sheet / Receipts buttons on each employee page. Returns the open section."""
     section = st.session_state.get("employees_section") or "Time Sheet"
@@ -9219,6 +9672,11 @@ def show_employees_page():
         if st.button("Back", key="employees_back", use_container_width=True):
             st.session_state.employees_selected = None
             st.rerun()
+        show_maps_location_link(
+            MAPS_SHARE_MY_LOCATION_LABEL,
+            MAPS_SHARE_MY_LOCATION_CAPTION,
+            "employees_share_location",
+        )
         if show_employee_section_switch(selected) == "Receipts":
             show_employee_receipts(selected)
             return
@@ -9229,6 +9687,11 @@ def show_employees_page():
         return
 
     st.title("Employees")
+    show_maps_location_link(
+        MAPS_SHARE_MY_LOCATION_LABEL,
+        MAPS_SHARE_MY_LOCATION_CAPTION,
+        "employees_share_location",
+    )
 
 YEARLY_ITEMS_SHEET_TITLE = "Yearly Items"
 YEARLY_ITEMS_COLUMNS = [
