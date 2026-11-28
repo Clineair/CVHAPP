@@ -22,7 +22,7 @@ def _exec_equipment_helpers():
         "STATUS_RESOLVED", "REPORTERS", "ACTIVE_VALUES", "HEADER_PAGES", "BLT_LABEL", "BLT_URL", "BLT_HELP", "BLT_COLOR", "BLT_CHECKS_SHEET_TITLE", "BLT_CHECKS_COLUMNS", "BLT_CHECK_RESULTS", "BLT_CHECK_MONTHS", "BLT_CHECK_PDF_NOTE", "BLT_CHECK_PDF_FALLBACK_NOTE", "BLT_CHECK_PDF_UPLOAD_FAILED_NOTE", "BLT_CHECK_PDF_MAX_BYTES", "BLT_CHECKS_CACHE_TTL_SECONDS", "BLT_CHECK_TABLE_COLUMNS", "SHEETS_DATA_TTL_SECONDS", "SHEETS_RETRY_ATTEMPTS", "SHEETS_RETRY_DELAYS", "SHEETS_BUSY_MESSAGE", "FRAT_CACHE_KEY",
         "OFFICIAL_EQUIPMENT_NAMES", "REGISTRATION_EXPIRE_COL", "ANNUAL_MAINT_COL",
         "TONNAGE_APPLIES_COL", "TONNAGE_EXPIRE_COL", "TONNAGE_DEFAULT_UNITS", "DATE_STATUS_COLORS", "EQUIPMENT_BUTTON_YELLOW", "EQUIPMENT_BUTTON_DARK_TEXT", "EQUIPMENT_BUTTON_LIGHT_TEXT",
-        "IFTA_UNITS", "DRIVERS", "EMPLOYEES", "IFTA_TRIPS_SHEET_TITLE", "IFTA_FUEL_SHEET_TITLE", "IFTA_TRIPS_COLUMNS", "IFTA_FUEL_COLUMNS", "IFTA_RECEIPT_COLUMN", "IFTA_DEFAULT_JURISDICTION", "IFTA_JURISDICTIONS",
+        "IFTA_UNITS", "DRIVERS", "EMPLOYEES", "MAPS_LOCATION_SHARE_URL", "MAPS_SHARE_MY_LOCATION_LABEL", "MAPS_SHARE_MY_LOCATION_CAPTION", "MAPS_CREW_MAP_LABEL", "MAPS_CREW_MAP_CAPTION", "MAPS_START_SHARING_PROMPT", "MAPS_STOP_SHARING_PROMPT", "MAPS_STOP_SHARING_LABEL", "MAPS_STOP_SHARING_CAPTION", "TIMESHEET_LOCATION_UNAVAILABLE", "TIMESHEET_LOCATION_KINDS", "IFTA_TRIPS_SHEET_TITLE", "IFTA_FUEL_SHEET_TITLE", "IFTA_TRIPS_COLUMNS", "IFTA_FUEL_COLUMNS", "IFTA_RECEIPT_COLUMN", "IFTA_DEFAULT_JURISDICTION", "IFTA_JURISDICTIONS",
         "DOM_AIRCRAFT", "DOM_ACTION_ANNUAL", "DOM_ACTION_SYSTEM_MAINT", "SYSTEM_MAINT_SHEET_TITLE", "SYSTEM_MAINT_COLUMNS", "YEARLY_ITEMS_SHEET_TITLE", "YEARLY_ITEMS_COLUMNS", "YEARLY_ITEM_GROUPS", "TIME_OFF_SHEET_TITLE", "TIME_OFF_COLUMNS", "TIME_OFF_TYPES", "TIME_OFF_TYPE_FULL", "TIME_OFF_TYPE_PARTIAL", "TIME_OFF_TYPE_VACATION", "TIME_OFF_TYPE_PROJECT", "TIME_OFF_TYPE_HOLIDAY", "TIME_OFF_ALL_EMPLOYEES", "TIME_OFF_PROJECTS", "TIME_OFF_STATUS_ACTIVE", "TIME_OFF_STATUS_CANCELLED", "TIME_OFF_ACTION_CREATE", "TIME_OFF_ACTION_CANCEL", "TIME_OFF_MAX_PAST_DAYS", "TIME_OFF_MAX_FUTURE_DAYS", "TIME_OFF_MAX_SPAN_DAYS", "TIMESHEET_EMPLOYEES", "TIMESHEET_SHEET_TITLE", "TIMESHEET_DAYS", "TIMESHEET_DAY_FIELDS", "TIMESHEET_WORKED_HOUR_FIELDS", "TIMESHEET_TOTAL_HOUR_ROWS", "TIMESHEET_LEAVE_FIELDS", "TIMESHEET_LEAVE_HOURS_MAX", "TIMESHEET_EMAIL_TO", "TIMESHEET_IRS_BUSINESS_MILEAGE_RATES", "TIMESHEET_IRS_MILEAGE_RATES_START", "TIMESHEET_IRS_MILEAGE_RATES_END", "TIMESHEET_IRS_MILEAGE_SOURCE_URL", "TIMESHEET_MILEAGE_SHEET_TITLE", "TIMESHEET_MILEAGE_COLUMNS", "TIMESHEET_MILEAGE_SOURCE_IRS", "TIMESHEET_MILEAGE_SOURCE_COMPANY", "TIMESHEET_MILEAGE_SOURCE_SAVED",
         "ANTHONY_TIMESHEET_EMPLOYEE", "ANTHONY_TIMESHEET_SHEET_TITLE", "ANTHONY_TIMESHEET_TEMPLATE", "ANTHONY_TIMESHEET_DAYS", "ANTHONY_TIMESHEET_DAY_FIELDS", "ANTHONY_TIMESHEET_GRID_ROWS", "ANTHONY_TIMESHEET_WEEK_ROWS", "ANTHONY_TIMESHEET_NUMERIC_FIELDS", "ANTHONY_TIMESHEET_DISPLAY_LABELS", "ANTHONY_TIMESHEET_PDF_HEADER_FONT", "ANTHONY_TIMESHEET_PDF_VALUE_FONT", "ANTHONY_TIMESHEET_PDF_LEGEND_FONT", "ANTHONY_TIMESHEET_PDF_INITIALS_FONT", "ANTHONY_TIMESHEET_XLSX_HEADER_FONT", "ANTHONY_TIMESHEET_XLSX_VALUE_FONT", "ANTHONY_TIMESHEET_SCREEN_LABEL_PX",
         "TIMESHEET_AUTH_REQUIRED_KEYS", "TIMESHEET_AUTH_SHARED_KEYS", "TIMESHEET_AUTH_PROVIDER_KEYS",
@@ -94,7 +94,7 @@ def _exec_equipment_helpers():
         "load_anthony_timesheet_records_readonly", "save_anthony_timesheet_record",
         "anthony_timesheet_pdf_filename", "anthony_timesheet_xlsx_filename",
         "build_anthony_timesheet_xlsx", "build_anthony_timesheet_pdf",
-        "timesheet_day_column", "timesheet_columns", "timesheet_leave_columns", "timesheet_leave_hours", "timesheet_weekly_hour_totals", "timesheet_hour_total_lines", "timesheet_day_hour_breakdown", "timesheet_hour_summary_rows", "timesheet_hour_summary_display_rows", "timesheet_hour_summary_short_date", "timesheet_hour_summary_html", "timesheet_day_expander_title", "ensure_timesheet_leave_columns", "timesheet_parse_number",
+        "timesheet_day_column", "timesheet_location_columns", "timesheet_location_column", "_timesheet_pacific", "timesheet_location_stamp", "timesheet_stamp_from_geolocation", "timesheet_apply_location_stamps", "timesheet_location_stamps_from_record", "timesheet_day_label_for_date", "timesheet_columns", "timesheet_leave_columns", "ensure_timesheet_location_columns", "timesheet_leave_hours", "timesheet_weekly_hour_totals", "timesheet_hour_total_lines", "timesheet_day_hour_breakdown", "timesheet_hour_summary_rows", "timesheet_hour_summary_display_rows", "timesheet_hour_summary_short_date", "timesheet_hour_summary_html", "timesheet_day_expander_title", "ensure_timesheet_leave_columns", "timesheet_parse_number",
         "timesheet_format_hours", "timesheet_format_money", "timesheet_format_rate", "timesheet_format_mileage_rate", "timesheet_mileage_amount",
         "timesheet_irs_business_mileage_period", "timesheet_irs_business_mileage_rate",
         "timesheet_irs_mileage_supported_range_text", "timesheet_irs_mileage_unsupported_reason",
@@ -109,7 +109,7 @@ def _exec_equipment_helpers():
         "new_timesheet_entry_id", "_timesheet_sort_key", "latest_timesheet_record",
         "build_timesheet_record", "ensure_timesheets_worksheet",
         "load_timesheet_records", "load_timesheet_records_readonly",
-        "save_timesheet_record", "_local_module_signature_cache", "_local_module_path", "_local_module_mtime_size", "_local_module_hash", "_record_local_module_signature", "_reload_local_modules_if_changed", "_ensure_current_mail_modules", "_timesheet_col_letter", "_replace_sheet_row", "_upsert_week_row", "timesheet_gmail_configured",
+        "save_timesheet_record", "save_timesheet_location_stamp", "_local_module_signature_cache", "_local_module_path", "_local_module_mtime_size", "_local_module_hash", "_record_local_module_signature", "_reload_local_modules_if_changed", "_ensure_current_mail_modules", "_timesheet_col_letter", "_replace_sheet_row", "_upsert_week_row", "timesheet_gmail_configured",
         "timesheet_secret_section", "timesheet_section_has_keys", "timesheet_auth_configured",
         "timesheet_auth_login_providers", "timesheet_trusted_signin_issuer",
         "timesheet_employee_email_map", "timesheet_user_info", "timesheet_verified_signin_email",
@@ -122,7 +122,7 @@ def _exec_equipment_helpers():
         "timesheet_bundle_path", "timesheet_template_labels",
         "timesheet_grid_totals",
         "build_timesheet_xlsx", "timesheet_pdf_filename", "timesheet_xlsx_filename",
-        "build_timesheet_pdf", "_timesheet_wrap_label",
+        "build_timesheet_pdf", "_draw_timesheet_location_lines", "_timesheet_wrap_label",
         "new_time_off_entry_id", "parse_time_off_time", "format_time_off_time",
         "format_time_off_time_display", "time_off_date_bounds", "time_off_shift_month",
         "time_off_calendar_weeks", "time_off_short_name", "time_off_type_label",
@@ -871,6 +871,29 @@ class PlaceholderAndLogicTests(unittest.TestCase):
             self.s["BLT_HELP"],
             "EPA Bulletins Live! Two – check pesticide use limitations",
         )
+        self.assertEqual(self.s["MAPS_LOCATION_SHARE_URL"], "https://www.google.com/maps/@?api=1&map_action=map")
+        self.assertIn("api=1", self.s["MAPS_LOCATION_SHARE_URL"])
+        self.assertIn("map_action=map", self.s["MAPS_LOCATION_SHARE_URL"])
+        self.assertNotIn("query=", self.s["MAPS_LOCATION_SHARE_URL"])
+        self.assertNotIn("center=", self.s["MAPS_LOCATION_SHARE_URL"])
+        self.assertNotIn("destination=", self.s["MAPS_LOCATION_SHARE_URL"])
+        self.assertNotIn("ls=1", self.s["MAPS_LOCATION_SHARE_URL"])
+        self.assertEqual(self.s["MAPS_SHARE_MY_LOCATION_LABEL"], "Share my location")
+        self.assertEqual(
+            self.s["MAPS_SHARE_MY_LOCATION_CAPTION"],
+            "Opens Google Maps. Tap your profile picture → Location sharing → "
+            "New share → Until you turn this off → share with clineair891@gmail.com.",
+        )
+        self.assertIn("clineair891@gmail.com", self.s["MAPS_SHARE_MY_LOCATION_CAPTION"])
+        self.assertEqual(self.s["MAPS_CREW_MAP_LABEL"], "Crew map")
+        self.assertEqual(
+            self.s["MAPS_CREW_MAP_CAPTION"],
+            "Shows everyone sharing their location with you in Google Maps.",
+        )
+        source = APP.read_text()
+        self.assertNotIn("locationsharing/read", source)
+        self.assertNotIn("navigator.geolocation", source)
+        self.assertNotIn("getCurrentPosition", source)
         self.assertEqual(self.s["BLT_COLOR"], "#1d4ed8")
         self.assertNotEqual(self.s["BLT_COLOR"], self.s["DATE_STATUS_COLORS"]["ok"])
         self.assertEqual(self.s["BLT_CHECKS_SHEET_TITLE"], "BLT Checks")
@@ -887,8 +910,115 @@ class PlaceholderAndLogicTests(unittest.TestCase):
             "Bulletin PDF",
         ])
         self.assertEqual(self.s["BLT_CHECK_RESULTS"], ["No PULAs", "PULA limits apply"])
+        self.assertNotIn("watchPosition", APP.read_text())
 
-
+    def test_timesheet_clock_stamps_are_one_reading_and_do_not_change_initials(self):
+        from datetime import date, datetime
+        import fitz
+        import timesheet_company_mail
+        s = self.s
+        when = datetime(2026, 11, 28, 16, 5, tzinfo=ZoneInfo("America/Los_Angeles"))
+        # 16:05 Pacific stays 16:05. A UTC instant is converted.
+        utc = datetime(2026, 11, 28, 16, 5, tzinfo=ZoneInfo("UTC"))
+        stamp = s["timesheet_location_stamp"](47.6, -120.5, 12, when=utc)
+        self.assertEqual(stamp["lat"], "47.600000")
+        self.assertEqual(stamp["lon"], "-120.500000")
+        self.assertEqual(stamp["accuracy"], "12")
+        self.assertEqual(stamp["time"], "2026-11-28 08:05:00")
+        fine = s["timesheet_location_stamp"](47.6, -120.5, 12.4, when=when)
+        self.assertEqual(fine["accuracy"], "12.4")
+        self.assertEqual(fine["time"], "2026-11-28 16:05:00")
+        denied = s["timesheet_stamp_from_geolocation"]({"error": {"code": 1, "message": "denied"}}, when=when)
+        self.assertEqual(denied["lat"], "not available")
+        self.assertEqual(denied["lon"], "")
+        self.assertEqual(denied["time"], "2026-11-28 16:05:00")
+        self.assertIsNone(s["timesheet_stamp_from_geolocation"](None, when=when))
+        self.assertEqual(
+            s["timesheet_stamp_from_geolocation"]("nope", when=when)["lat"],
+            "not available",
+        )
+        day = s["timesheet_day_label_for_date"](date(2026, 11, 28), date(2026, 11, 22))
+        self.assertEqual(day, "Sat")
+        self.assertEqual(s["timesheet_day_label_for_date"](date(2026, 11, 21), date(2026, 11, 22)), "")
+        plain = s["build_timesheet_record"](
+            "Carl Mulvaney", date(2026, 11, 22),
+            day_values={"Sat": {"CVH Hours": "8"}},
+            initials="CM", when=when, entry_id="TS-LOC-1", today=date(2026, 11, 28),
+        )
+        stamped = s["build_timesheet_record"](
+            "Carl Mulvaney", date(2026, 11, 22),
+            day_values={"Sat": {"CVH Hours": "8"}},
+            initials="CM", when=when, entry_id="TS-LOC-1", today=date(2026, 11, 28),
+            location_stamps={"Sat": {"in": stamp, "out": denied}},
+        )
+        self.assertEqual(stamped["Sat CVH Hours"], "8")
+        self.assertEqual(stamped["Sat Clock In Lat"], "47.600000")
+        self.assertEqual(stamped["Sat Clock In Lon"], "-120.500000")
+        self.assertEqual(stamped["Sat Clock In Accuracy"], "12")
+        self.assertEqual(stamped["Sat Clock In Time"], "2026-11-28 08:05:00")
+        self.assertEqual(stamped["Sat Clock Out Lat"], "not available")
+        self.assertEqual(stamped["Sat Clock Out Time"], "2026-11-28 16:05:00")
+        self.assertEqual(stamped["Sun Clock In Lat"], "")
+        self.assertIn("Sat Clock In Lat", s["timesheet_columns"]())
+        self.assertIn("Sat Clock Out Time", s["timesheet_location_columns"]())
+        self.assertEqual(s["timesheet_content_hash"](plain), s["timesheet_content_hash"](stamped))
+        self.assertTrue(s["timesheet_initials_valid"](stamped))
+        self.assertTrue(s["timesheet_initials_match_current"](plain, stamped))
+        self.assertEqual(s["timesheet_location_stamps_from_record"](stamped)["Sat"]["in"]["lat"], "47.600000")
+        entries = timesheet_company_mail.location_stamp_entries(stamped)
+        self.assertEqual(entries[0]["label"], "Clock-in location")
+        self.assertIn("47.600000, -120.500000", entries[0]["text"])
+        self.assertIn("±12 m", entries[0]["text"])
+        self.assertEqual(
+            entries[0]["url"],
+            "https://www.google.com/maps/search/?api=1&query=47.600000%2C-120.500000",
+        )
+        self.assertEqual(entries[1]["text"], "Clock-out location: not available · 2026-11-28 16:05:00 PT")
+        self.assertEqual(entries[1]["url"], "")
+        body = timesheet_company_mail.email_body(stamped)
+        self.assertIn("Clock-in location: 47.600000, -120.500000", body)
+        self.assertIn(entries[0]["url"], body)
+        self.assertIn("Patti,", body)
+        self.assertNotIn("Clock-in location", timesheet_company_mail.email_body(plain))
+        pdf = s["build_timesheet_pdf"](stamped)
+        doc = fitz.open(stream=pdf, filetype="pdf")
+        text = " ".join(page.get_text() for page in doc)
+        links = [link.get("uri") or "" for link in doc[0].get_links()]
+        doc.close()
+        self.assertIn("Clock-in location", text)
+        self.assertIn("Clock-out location: not available", text)
+        self.assertIn(entries[0]["url"], links)
+        anthony = s["build_anthony_timesheet_record"](
+            "Anthony Root", date(2026, 11, 22),
+            initials="AR", when=when, entry_id="ANT-LOC-1", today=date(2026, 11, 28),
+            location_stamps={"Sat": {"in": stamp}},
+        )
+        self.assertEqual(anthony["Sat Clock In Lat"], "47.600000")
+        self.assertEqual(s["timesheet_content_hash"](anthony), s["timesheet_content_hash"](
+            s["build_anthony_timesheet_record"](
+                "Anthony Root", date(2026, 11, 22),
+                initials="AR", when=when, entry_id="ANT-LOC-1", today=date(2026, 11, 28),
+            )
+        ))
+        book = FakeSpreadsheet()
+        self.assertFalse(s["save_timesheet_location_stamp"](
+            "Carl Mulvaney", date(2026, 11, 22), "Sat", "out", denied, spreadsheet=book, today=date(2026, 11, 28),
+        ))
+        s["save_timesheet_record"](plain, book)
+        self.assertTrue(s["save_timesheet_location_stamp"](
+            "Carl Mulvaney", date(2026, 11, 22), "Sat", "in", stamp, spreadsheet=book, today=date(2026, 11, 28),
+        ))
+        sheet = book.sheets["Time Sheets"]
+        header = sheet.rows[0]
+        self.assertEqual(header[:5], ["Timestamp", "Entry ID", "Action", "Employee", "Week Of"])
+        row = sheet.rows[1]
+        self.assertEqual(row[header.index("Sat CVH Hours")], "8")
+        self.assertEqual(row[header.index("Sat Clock In Lat")], "47.600000")
+        self.assertEqual(row[header.index("Initials")], "CM")
+        self.assertEqual(sheet.rows[0].count("Sat Clock In Lat"), 1)
+        old = list(header)
+        self.assertFalse(s["ensure_timesheet_location_columns"](sheet))
+        self.assertEqual(sheet.rows[0], old)
 
     def test_blt_checks_tab_create_append_and_leaves_other_tabs_alone(self):
         from datetime import datetime
@@ -5134,6 +5264,160 @@ class HeaderAndEquipmentPageTests(unittest.TestCase):
         next(b for b in at.button if b.label == "🚁 Pilot").click().run()
         self.assertFalse(list(at.exception))
         self.assertTrue(any("Pilot Performance" in (t.value or "") for t in at.title))
+
+    def test_employees_location_links_open_maps_without_storing_location(self):
+        from streamlit.testing.v1 import AppTest
+
+        share_caption = (
+            "Opens Google Maps. Tap your profile picture → Location sharing → "
+            "New share → Until you turn this off → share with clineair891@gmail.com."
+        )
+        crew_caption = "Shows everyone sharing their location with you in Google Maps."
+        maps_url = "https://www.google.com/maps/@?api=1&map_action=map"
+
+        def _link(at, label):
+            return next((b for b in at.link_button if b.proto.label == label), None)
+
+        at = AppTest.from_string(equipment_offline_app(), default_timeout=30).run()
+        at.button(key="nav_employees").click().run()
+        self.assertFalse(list(at.exception))
+        share = _link(at, "Share my location")
+        self.assertIsNotNone(share)
+        self.assertEqual(share.proto.url, maps_url)
+        self.assertEqual(share.proto.type, "primary")
+        self.assertEqual(share.key, "employees_share_location")
+        captions = [c.value or "" for c in at.caption]
+        self.assertIn(share_caption, captions)
+        self.assertIsNone(_link(at, "Crew map"))
+        book = at.session_state.get("_workbook")
+        if book is not None:
+            self.assertEqual(set(book.sheets), {"Sheet1"})
+        self.assertFalse(any("lat" in str(k).lower() or "geo" in str(k).lower() for k in at.session_state.keys()))
+
+        at.button(key="employee_btn_Ron_Cline").click().run()
+        self.assertFalse(list(at.exception))
+        share = _link(at, "Share my location")
+        self.assertIsNotNone(share)
+        self.assertEqual(share.proto.url, maps_url)
+        self.assertIn(share_caption, [c.value or "" for c in at.caption])
+        self.assertIsNone(_link(at, "Crew map"))
+        self.assertTrue(any(t.value == "Weekly Time Sheet" for t in at.subheader))
+
+        at.button(key="employees_back").click().run()
+        at.button(key="employees_calendar").click().run()
+        self.assertFalse(list(at.exception))
+        self.assertTrue(any(t.value == "Calendar" for t in at.title))
+        self.assertIsNone(_link(at, "Share my location"))
+        self.assertIsNone(_link(at, "Crew map"))
+
+        at.button(key="nav_employees").click().run()
+        at.button(key="employees_receipts_summary").click().run()
+        self.assertFalse(list(at.exception))
+        self.assertTrue(any(t.value == "Live receipts" for t in at.title))
+        crew = _link(at, "Crew map")
+        self.assertIsNotNone(crew)
+        self.assertEqual(crew.proto.url, maps_url)
+        self.assertEqual(crew.proto.type, "primary")
+        self.assertEqual(crew.key, "employees_crew_map")
+        self.assertIn(crew_caption, [c.value or "" for c in at.caption])
+        self.assertIsNone(_link(at, "Share my location"))
+        self.assertNotIn("query=", crew.proto.url)
+        self.assertNotIn("center=", crew.proto.url)
+        book = at.session_state.get("_workbook")
+        if book is not None:
+            self.assertEqual(set(book.sheets), {"Sheet1"})
+
+    def test_timesheet_clock_prompts_save_one_location_reading(self):
+        from datetime import datetime, timedelta
+        from streamlit.testing.v1 import AppTest
+        import timesheet_pin
+        from streamlit.runtime.secrets import secrets_singleton
+
+        pin_map = {
+            "timesheet_pin": {"cookie_secret": "test-cookie-secret-0123456789"},
+            "timesheet_pins": {
+                name: timesheet_pin.make_pin_hash("2468" + name[-1])
+                for name in timesheet_pin.PIN_EMPLOYEES
+            },
+        }
+        maps_url = "https://www.google.com/maps/@?api=1&map_action=map"
+        share_caption = (
+            "Opens Google Maps. Tap your profile picture → Location sharing → "
+            "New share → Until you turn this off → share with clineair891@gmail.com."
+        )
+        stop_caption = "Tap your share with clineair891@gmail.com → Stop."
+        previous = secrets_singleton._programmatic_secrets
+        secrets_singleton.merge_programmatic_secrets(pin_map)
+        try:
+            at = AppTest.from_string(equipment_offline_app(), default_timeout=30).run()
+            at.session_state["timesheet_pin_employee"] = "Carl Mulvaney"
+            at.session_state["_timesheet_location_mock"] = {
+                "coords": {"latitude": 47.6, "longitude": -120.5, "accuracy": 8},
+            }
+            at.button(key="nav_employees").click().run()
+            at.button(key="employee_btn_Carl_Mulvaney").click().run()
+            self.assertFalse(list(at.exception))
+            self.assertTrue(any(b.label == "Clock in" for b in at.button))
+            at.button(key=[b.key for b in at.button if b.label == "Clock in"][0]).click().run()
+            self.assertFalse(list(at.exception))
+            md = " ".join(m.value or "" for m in at.markdown)
+            self.assertIn("Start sharing your location", md)
+            share = [b for b in at.link_button if b.proto.label == "Share my location"]
+            self.assertGreaterEqual(len(share), 2)
+            self.assertTrue(all(b.proto.url == maps_url for b in share))
+            self.assertIn(share_caption, [c.value or "" for c in at.caption])
+            self.assertFalse(any(b.label == "Clock in" for b in at.button))
+            at.button(key=[b.key for b in at.button if b.label == "Save week"][0]).click().run()
+            self.assertFalse(list(at.exception))
+            self.assertTrue(any("Saved time sheet for week of " in (s.value or "") for s in at.success))
+            md = " ".join(m.value or "" for m in at.markdown)
+            self.assertIn("Stop sharing your location", md)
+            self.assertIn("Clock-in location", md)
+            self.assertIn("Clock-out location", md)
+            self.assertIn("47.600000, -120.500000", md)
+            stop = next(b for b in at.link_button if b.proto.label == "Open location sharing")
+            self.assertEqual(stop.proto.url, maps_url)
+            self.assertIn(stop_caption, [c.value or "" for c in at.caption])
+            book = at.session_state["_workbook"]
+            sheet = book.sheets["Time Sheets"]
+            header = sheet.rows[0]
+            today = datetime.now(ZoneInfo("America/Los_Angeles")).date()
+            week = today - timedelta(days=(today.weekday() + 1) % 7)
+            labels = ("Sun", "Mon", "Tues", "Wed", "Thur", "Fri", "Sat")
+            day = labels[(today - week).days]
+            row = sheet.rows[1]
+            self.assertEqual(row[header.index(day + " Clock In Lat")], "47.600000")
+            self.assertEqual(row[header.index(day + " Clock In Lon")], "-120.500000")
+            self.assertEqual(row[header.index(day + " Clock In Accuracy")], "8")
+            self.assertRegex(row[header.index(day + " Clock In Time")], r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$")
+            self.assertEqual(row[header.index(day + " Clock Out Lat")], "47.600000")
+            self.assertEqual(row[header.index(day + " Clock Out Accuracy")], "8")
+            self.assertNotIn("query=", stop.proto.url)
+            self.assertEqual(set(book.sheets) - {"Sheet1", "Time Sheets"}, set())
+
+            at.session_state["_timesheet_location_mock"] = {"error": {"code": 1, "message": "denied"}}
+            at.button(key="employee_btn_Ron_Cline").click().run()
+            at.session_state["timesheet_pin_employee"] = "Ron Cline"
+            at.button(key="employee_btn_Ron_Cline").click().run()
+            self.assertFalse(list(at.exception))
+            clock = next(b for b in at.button if b.label == "Clock in")
+            clock.click().run()
+            self.assertFalse(list(at.exception))
+            self.assertIn("Start sharing your location", " ".join(m.value or "" for m in at.markdown))
+            next(b for b in at.button if b.label == "Save week").click().run()
+            self.assertFalse(list(at.exception))
+            self.assertTrue(any("Saved time sheet for week of " in (s.value or "") for s in at.success))
+            ron_sheet = at.session_state["_workbook"].sheets["Time Sheets"]
+            ron_header = ron_sheet.rows[0]
+            ron_row = ron_sheet.rows[-1]
+            self.assertEqual(ron_row[ron_header.index("Employee")], "Ron Cline")
+            self.assertEqual(ron_row[ron_header.index(day + " Clock In Lat")], "not available")
+            self.assertEqual(ron_row[ron_header.index(day + " Clock Out Lat")], "not available")
+            self.assertEqual(ron_row[ron_header.index(day + " Clock In Lon")], "")
+            self.assertIn("Stop sharing your location", " ".join(m.value or "" for m in at.markdown))
+            self.assertIn(stop_caption, [c.value or "" for c in at.caption])
+        finally:
+            secrets_singleton._programmatic_secrets = previous
 
     def test_employees_calendar_saves_filters_and_cancels_on_fake_sheet(self):
         import re

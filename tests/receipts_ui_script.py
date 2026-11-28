@@ -172,12 +172,15 @@ want = {
     "show_receipt_entry", "show_saved_receipts_picker",
     "show_receipt_list", "receipt_summary_period_options", "show_receipts_summary_office",
     "show_employee_receipts", "employee_button_key", "_cell", "show_receipts_office_gate",
-    "show_receipts_summary_page", "_receipts_office_filter_names",
+    "show_receipts_summary_page", "_receipts_office_filter_names", "show_maps_location_link",
     "_begin_receipt_delete", "_clear_receipt_delete_state", "show_receipt_delete_confirm",
 }
 nodes = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in want]
 nodes += [n for n in tree.body if isinstance(n, ast.Assign) and any(
-    isinstance(t, ast.Name) and t.id in ("RECEIPTS_CACHE_TTL_SECONDS", "RECEIPT_VIEWS", "EMPLOYEES") for t in n.targets)]
+    isinstance(t, ast.Name) and t.id in (
+        "RECEIPTS_CACHE_TTL_SECONDS", "RECEIPT_VIEWS", "EMPLOYEES",
+        "MAPS_LOCATION_SHARE_URL", "MAPS_CREW_MAP_LABEL", "MAPS_CREW_MAP_CAPTION",
+    ) for t in n.targets)]
 class FixedDateTime(datetime):
     """Keep the live-receipts UI tests on a known Pacific day (Fri Nov 20, 2026)."""
 
