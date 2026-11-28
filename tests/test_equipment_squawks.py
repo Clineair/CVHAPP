@@ -886,10 +886,7 @@ class PlaceholderAndLogicTests(unittest.TestCase):
         )
         self.assertIn("clineair891@gmail.com", self.s["MAPS_SHARE_MY_LOCATION_CAPTION"])
         self.assertEqual(self.s["MAPS_CREW_MAP_LABEL"], "Crew map")
-        self.assertEqual(
-            self.s["MAPS_CREW_MAP_CAPTION"],
-            "Shows everyone sharing their location with you in Google Maps.",
-        )
+        self.assertEqual(self.s["MAPS_CREW_MAP_CAPTION"], "People sharing with you.")
         source = APP.read_text()
         self.assertNotIn("locationsharing/read", source)
         self.assertNotIn("navigator.geolocation", source)
@@ -4952,6 +4949,15 @@ class HeaderAndEquipmentPageTests(unittest.TestCase):
         self.assertLess(labels.index("Bulletins Live Two"), labels.index(employees_label))
         self.assertIn("Log a BL2 check", labels)
         self.assertLess(labels.index(employees_label), labels.index("Log a BL2 check"))
+        crew = next(b for b in at.link_button if b.proto.label == "Crew map")
+        self.assertEqual(crew.key, "nav_crew_map")
+        self.assertEqual(crew.proto.type, "primary")
+        self.assertEqual(crew.proto.url, "https://www.google.com/maps/@?api=1&map_action=map")
+        self.assertIn("People sharing with you.", [c.value or "" for c in at.caption])
+        self.assertIn(".st-key-nav_crew_map", css)
+        self.assertIn("background-color: #007BFF", css)
+        self.assertLess(labels.index(employees_label), labels.index("Crew map"))
+        self.assertLess(labels.index("Crew map"), labels.index("Log a BL2 check"))
 
     def test_blt_check_log_form_saves_to_blt_checks_tab_only(self):
         from streamlit.testing.v1 import AppTest
@@ -5272,13 +5278,19 @@ class HeaderAndEquipmentPageTests(unittest.TestCase):
             "Opens Google Maps. Tap your profile picture → Location sharing → "
             "New share → Until you turn this off → share with clineair891@gmail.com."
         )
-        crew_caption = "Shows everyone sharing their location with you in Google Maps."
+        crew_caption = "People sharing with you."
         maps_url = "https://www.google.com/maps/@?api=1&map_action=map"
 
         def _link(at, label):
             return next((b for b in at.link_button if b.proto.label == label), None)
 
         at = AppTest.from_string(equipment_offline_app(), default_timeout=30).run()
+        crew = _link(at, "Crew map")
+        self.assertIsNotNone(crew)
+        self.assertEqual(crew.proto.url, maps_url)
+        self.assertEqual(crew.proto.type, "primary")
+        self.assertEqual(crew.key, "nav_crew_map")
+        self.assertIn(crew_caption, [c.value or "" for c in at.caption])
         at.button(key="nav_employees").click().run()
         self.assertFalse(list(at.exception))
         share = _link(at, "Share my location")
@@ -5288,7 +5300,7 @@ class HeaderAndEquipmentPageTests(unittest.TestCase):
         self.assertEqual(share.key, "employees_share_location")
         captions = [c.value or "" for c in at.caption]
         self.assertIn(share_caption, captions)
-        self.assertIsNone(_link(at, "Crew map"))
+        self.assertEqual(_link(at, "Crew map").key, "nav_crew_map")
         book = at.session_state.get("_workbook")
         if book is not None:
             self.assertEqual(set(book.sheets), {"Sheet1"})
@@ -5300,7 +5312,7 @@ class HeaderAndEquipmentPageTests(unittest.TestCase):
         self.assertIsNotNone(share)
         self.assertEqual(share.proto.url, maps_url)
         self.assertIn(share_caption, [c.value or "" for c in at.caption])
-        self.assertIsNone(_link(at, "Crew map"))
+        self.assertEqual(_link(at, "Crew map").key, "nav_crew_map")
         self.assertTrue(any(t.value == "Weekly Time Sheet" for t in at.subheader))
 
         at.button(key="employees_back").click().run()
@@ -5308,17 +5320,16 @@ class HeaderAndEquipmentPageTests(unittest.TestCase):
         self.assertFalse(list(at.exception))
         self.assertTrue(any(t.value == "Calendar" for t in at.title))
         self.assertIsNone(_link(at, "Share my location"))
-        self.assertIsNone(_link(at, "Crew map"))
+        self.assertEqual(_link(at, "Crew map").key, "nav_crew_map")
 
         at.button(key="nav_employees").click().run()
         at.button(key="employees_receipts_summary").click().run()
         self.assertFalse(list(at.exception))
         self.assertTrue(any(t.value == "Live receipts" for t in at.title))
-        crew = _link(at, "Crew map")
-        self.assertIsNotNone(crew)
-        self.assertEqual(crew.proto.url, maps_url)
-        self.assertEqual(crew.proto.type, "primary")
-        self.assertEqual(crew.key, "employees_crew_map")
+        crew_links = [b for b in at.link_button if b.proto.label == "Crew map"]
+        self.assertEqual(len(crew_links), 1)
+        self.assertEqual(crew_links[0].key, "nav_crew_map")
+        self.assertEqual(crew_links[0].proto.url, maps_url)
         self.assertIn(crew_caption, [c.value or "" for c in at.caption])
         self.assertIsNone(_link(at, "Share my location"))
         self.assertNotIn("query=", crew.proto.url)

@@ -245,6 +245,11 @@ HEADER_PAGES = ["Monthly Safety Meeting", "Yearly Items", "Equipment", "DOM", "E
 BLT_LABEL = "Bulletins Live Two"
 BLT_URL = "https://www.epa.gov/endangered-species/bulletins-live-two-view-bulletins"
 BLT_HELP = "EPA Bulletins Live! Two – check pesticide use limitations"
+# Same documented Maps URL as the employee share button. Opens the Maps app
+# on Android and iOS when it is installed. No location is read here.
+MAPS_LOCATION_SHARE_URL = "https://www.google.com/maps/@?api=1&map_action=map"
+MAPS_CREW_MAP_LABEL = "Crew map"
+MAPS_CREW_MAP_CAPTION = "People sharing with you."
 BLT_COLOR = "#1d4ed8"
 BLT_CHECKS_SHEET_TITLE = "BLT Checks"
 BLT_CHECKS_COLUMNS = [
@@ -349,6 +354,25 @@ st.markdown("""
         overflow-wrap: normal !important;
         hyphens: none !important;
     }
+    /* Same blue and size as the other primary header buttons. */
+    .st-key-nav_crew_map a,
+    .st-key-nav_crew_map button,
+    .st-key-nav_crew_map a[data-baseweb="button"],
+    .st-key-nav_crew_map button[data-baseweb="button"],
+    .st-key-nav_crew_map a[data-testid="stBaseLinkButton-primary"] {
+        background-color: #007BFF !important;
+        color: #ffffff !important;
+        border-color: #007BFF !important;
+        white-space: normal !important;
+        line-height: 1.15;
+        height: auto;
+        min-height: 2.4rem;
+        overflow: visible !important;
+        text-overflow: clip !important;
+        word-break: normal !important;
+        overflow-wrap: normal !important;
+        hyphens: none !important;
+    }
     /* Logo top-left, buttons to its right. Do not wrap the logo below the buttons. */
     [data-testid="stVerticalBlock"]:has(#cvh-app-header) > [data-testid="stHorizontalBlock"]:has(img),
     [data-testid="stMainBlockContainer"] [data-testid="stHorizontalBlock"]:has(img) {
@@ -384,7 +408,10 @@ st.markdown("""
     [data-testid="stMainBlockContainer"] [data-testid="stHorizontalBlock"]:has(img) .stButton button *,
     [data-testid="stMainBlockContainer"] [data-testid="stHorizontalBlock"]:has(img) .st-key-nav_blt a,
     [data-testid="stMainBlockContainer"] [data-testid="stHorizontalBlock"]:has(img) .st-key-nav_blt a *,
-    [data-testid="stMainBlockContainer"] [data-testid="stHorizontalBlock"]:has(img) .st-key-nav_blt button {
+    [data-testid="stMainBlockContainer"] [data-testid="stHorizontalBlock"]:has(img) .st-key-nav_blt button,
+    [data-testid="stMainBlockContainer"] [data-testid="stHorizontalBlock"]:has(img) .st-key-nav_crew_map a,
+    [data-testid="stMainBlockContainer"] [data-testid="stHorizontalBlock"]:has(img) .st-key-nav_crew_map a *,
+    [data-testid="stMainBlockContainer"] [data-testid="stHorizontalBlock"]:has(img) .st-key-nav_crew_map button {
         font-size: 0.68rem;
         min-height: 2.15rem;
         padding: 0.2rem 0.16rem;
@@ -404,7 +431,10 @@ st.markdown("""
         [data-testid="stMainBlockContainer"] [data-testid="stHorizontalBlock"]:has(img) .stButton button *,
         [data-testid="stMainBlockContainer"] [data-testid="stHorizontalBlock"]:has(img) .st-key-nav_blt a,
         [data-testid="stMainBlockContainer"] [data-testid="stHorizontalBlock"]:has(img) .st-key-nav_blt a *,
-        [data-testid="stMainBlockContainer"] [data-testid="stHorizontalBlock"]:has(img) .st-key-nav_blt button {
+        [data-testid="stMainBlockContainer"] [data-testid="stHorizontalBlock"]:has(img) .st-key-nav_blt button,
+        [data-testid="stMainBlockContainer"] [data-testid="stHorizontalBlock"]:has(img) .st-key-nav_crew_map a,
+        [data-testid="stMainBlockContainer"] [data-testid="stHorizontalBlock"]:has(img) .st-key-nav_crew_map a *,
+        [data-testid="stMainBlockContainer"] [data-testid="stHorizontalBlock"]:has(img) .st-key-nav_crew_map button {
             font-size: 0.6rem;
             min-height: 2.05rem;
             padding: 0.16rem 0.1rem;
@@ -439,10 +469,10 @@ with header_right:
                 st.session_state.employees_show_calendar = False
                 st.session_state.employees_show_receipts_summary = False
             st.rerun()
-    # Three wrapping rows so the header fits a phone-width screen.
+    # Wrapping rows so the header fits a phone-width screen.
     # Order: Pilot, Driver, Emergency, Bulletins Live Two, then the section buttons,
-    # with BL2 between Emergency and EMPLOYEES. Log a BL2 check sits in the
-    # same header, immediately under that grid.
+    # with BL2 between Emergency and EMPLOYEES. Crew map is the same size as
+    # those buttons. Log a BL2 check sits in the same header, under that grid.
     r1c1, r1c2, r1c3 = st.columns(3)
     with r1c1:
         if st.button("🚁 Pilot", use_container_width=True, type="primary"):
@@ -475,6 +505,16 @@ with header_right:
         _header_btn("DOM", "DOM", "nav_dom")
     with r3c3:
         _header_btn("EMPLOYEES", "EMPLOYEES", "nav_employees")
+    r4c1, _r4c2, _r4c3 = st.columns(3)
+    with r4c1:
+        st.link_button(
+            MAPS_CREW_MAP_LABEL,
+            MAPS_LOCATION_SHARE_URL,
+            key="nav_crew_map",
+            type="primary",
+            width="stretch",
+        )
+        st.caption(MAPS_CREW_MAP_CAPTION)
     opened_blt_log = bool(st.session_state.get("blt_check_show_form"))
     blt_log_toggle = "Close check log" if opened_blt_log else "Log a BL2 check"
     if st.button(blt_log_toggle, key="blt_check_toggle", use_container_width=True):
@@ -1167,22 +1207,14 @@ EMPLOYEES = [
     "Skylar Fingerle",
 ]
 # Location sharing stays in Google Maps. These links only open Maps.
-# CVHAPP does not request, store, or display anyone's location.
-# This is Google's documented cross-platform Maps URL: with the Maps app
-# installed it opens that app on Android and iOS, otherwise Maps in the
-# browser, and it shows a plain map (no pin, search, or directions).
-# Google does not publish a URL for the Location sharing screen. The
-# unofficial https://maps.google.com/maps?ls=1 form is not a Maps URL
-# parameter — without api=1, extra parameters are ignored — and it loads
-# a normal map. The captions below are the taps inside Maps.
-MAPS_LOCATION_SHARE_URL = "https://www.google.com/maps/@?api=1&map_action=map"
+# CVHAPP does not track anyone. The share URL is defined with the header
+# buttons. Google does not publish a URL for the Location sharing screen.
+# The captions below are the taps inside Maps.
 MAPS_SHARE_MY_LOCATION_LABEL = "Share my location"
 MAPS_SHARE_MY_LOCATION_CAPTION = (
     "Opens Google Maps. Tap your profile picture → Location sharing → "
     "New share → Until you turn this off → share with clineair891@gmail.com."
 )
-MAPS_CREW_MAP_LABEL = "Crew map"
-MAPS_CREW_MAP_CAPTION = "Shows everyone sharing their location with you in Google Maps."
 MAPS_START_SHARING_PROMPT = "Start sharing your location"
 MAPS_STOP_SHARING_PROMPT = "Stop sharing your location"
 MAPS_STOP_SHARING_LABEL = "Open location sharing"
@@ -9095,11 +9127,6 @@ def show_receipts_office_gate(key_prefix="rc_office"):
 def show_receipts_summary_page():
     """Live receipts for Patti and Ron: look at any range and email a summary."""
     st.title("Live receipts")
-    show_maps_location_link(
-        MAPS_CREW_MAP_LABEL,
-        MAPS_CREW_MAP_CAPTION,
-        "employees_crew_map",
-    )
     user = show_receipts_office_gate()
     if not user:
         return
