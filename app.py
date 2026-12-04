@@ -3581,11 +3581,20 @@ def build_yearly_item_record(year, group, item, date_done, done_by, notes, when=
 
 
 def save_yearly_item_record(record, spreadsheet=None):
+    return save_yearly_item_records([record], spreadsheet=spreadsheet)
+
+
+def save_yearly_item_records(records, spreadsheet=None):
+    """Append Yearly Items rows in order. One ensure and one cache clear."""
+    rows = list(records or [])
+    if not rows:
+        return "Google Sheets (Yearly Items)"
     ws, _created = ensure_yearly_items_worksheet(spreadsheet or _gsheets_spreadsheet())
     header = [_cell(c) for c in sheet_row_values(ws, 1)]
     if not header:
         raise RuntimeError("Yearly Items worksheet has no header")
-    ws.append_row([str(record.get(c, "")) for c in header], value_input_option="RAW")
+    for record in rows:
+        ws.append_row([str(record.get(c, "")) for c in header], value_input_option="RAW")
     clear_sheet_records_cache(YEARLY_ITEMS_SHEET_TITLE, spreadsheet=spreadsheet)
     return "Google Sheets (Yearly Items)"
 
@@ -3605,14 +3614,27 @@ def filter_yearly_items(records, year=None, group=None, item=None):
 
 
 def latest_yearly_item_record(records, year, group, item):
+    """Newest row for that year, group, and item. A same-second re-save wins."""
     rows = filter_yearly_items(records, year=year, group=group, item=item)
     if not rows:
         return None
-    return max(rows, key=_yearly_item_sort_key)
+    best = None
+    best_key = None
+    for row in rows:
+        key = _yearly_item_sort_key(row)
+        if best is None or key >= best_key:
+            best = row
+            best_key = key
+    return best
 
 
 def yearly_item_is_done(records, year, group, item):
-    return latest_yearly_item_record(records, year, group, item) is not None
+    record = latest_yearly_item_record(records, year, group, item)
+    if record is None:
+        return False
+    if _cell(group) == WSDA_INSPECTION_GROUP:
+        return wsda_item_is_checked(record)
+    return True
 
 
 def yearly_item_status(records, year, group, item):
@@ -3682,6 +3704,13 @@ def apply_yearly_group_button_styles(statuses):
     return statuses
 
 
+def _press_yearly_group_button(name):
+    """One Yearly Items group button. Same style for every group."""
+    if st.button(name, key=yearly_group_button_key(name), use_container_width=True, type="primary"):
+        st.session_state.yearly_items_group = name
+        st.rerun()
+
+
 def show_yearly_items_page():
     """Phone-friendly Yearly Items groups, checklists, and a short history."""
     selected = _cell(st.session_state.get("yearly_items_group"))
@@ -3706,10 +3735,22 @@ def show_yearly_items_page():
     year = st.selectbox("Year", years, key="yearly_items_year")
 
     statuses = yearly_group_statuses(records, year) if load_ok else None
-    for name, _items in YEARLY_ITEM_GROUPS:
-        if st.button(name, key=yearly_group_button_key(name), use_container_width=True, type="primary"):
-            st.session_state.yearly_items_group = name
-            st.rerun()
+    group_names = [name for name, _items in YEARLY_ITEM_GROUPS]
+    index = 0
+    while index < len(group_names):
+        name = group_names[index]
+        nxt = group_names[index + 1] if index + 1 < len(group_names) else None
+        # WSDA Inspection sits on the same row as Training.
+        if name == "Training" and nxt == WSDA_INSPECTION_GROUP:
+            left, right = st.columns(2)
+            with left:
+                _press_yearly_group_button(name)
+            with right:
+                _press_yearly_group_button(nxt)
+            index += 2
+            continue
+        _press_yearly_group_button(name)
+        index += 1
     if statuses is not None:
         apply_yearly_group_button_styles(statuses)
 
@@ -3730,6 +3771,8 @@ def _show_yearly_items_history(records, year):
             for item in section_items:
                 record = latest_yearly_item_record(records, year, group_name, item)
                 if not record:
+                    continue
+                if _cell(group_name) == WSDA_INSPECTION_GROUP and not wsda_item_is_checked(record):
                     continue
                 if heading and not heading_written:
                     lines.append(("heading", heading))
@@ -3766,7 +3809,10 @@ def show_yearly_group_page(group):
         records = load_yearly_item_records_readonly()
     except Exception as exc:
         st.error("Could not load yearly items: " + friendly_sheets_error_message(exc))
-        return
+        # The WSDA checklist and its PDF still open when the sheet is unreachable.
+        if _cell(group) != WSDA_INSPECTION_GROUP:
+            return
+        records = []
 
     years = yearly_item_years(records, today=today)
     if st.session_state.get("yearly_items_year") not in years:
@@ -3775,6 +3821,10 @@ def show_yearly_group_page(group):
 
     if st.session_state.get("yearly_item_saved"):
         st.success(st.session_state.pop("yearly_item_saved"))
+
+    if _cell(group) == WSDA_INSPECTION_GROUP:
+        show_wsda_inspection_checklist(records, year)
+        return
 
     items = yearly_items_for_group(group)
     if not items:
@@ -3818,6 +3868,124 @@ def show_yearly_group_page(group):
                         )
                         st.session_state["yearly_item_gen_" + slug] = gen + 1
                         st.rerun()
+
+
+def _wsda_set_default(key, value):
+    """Set a widget's first value before Streamlit creates it."""
+    if key not in st.session_state:
+        st.session_state[key] = value
+
+
+def show_wsda_inspection_pdf():
+    """Download and on-page view of the bundled one-page checklist."""
+    path = _bundled_file_path(WSDA_INSPECTION_PDF_NAME)
+    if path is None:
+        st.caption("Checklist PDF is not in this copy of the app.")
+        return
+    data = path.read_bytes()
+    st.download_button(
+        "Download PDF",
+        data=data,
+        file_name="WSDA_Aerial_Inspection_Checklist.pdf",
+        mime="application/pdf",
+        key="wsda_pdf_download",
+        use_container_width=True,
+    )
+    with st.expander("View PDF"):
+        shown = False
+        viewer = getattr(st, "pdf", None)
+        if callable(viewer):
+            try:
+                viewer(data, height=720)
+                shown = True
+            except Exception:
+                shown = False
+        if not shown:
+            encoded = base64.b64encode(data).decode("ascii")
+            st.markdown(
+                '<iframe src="data:application/pdf;base64,' + encoded
+                + '" width="100%" height="720" style="border:1px solid #999;"></iframe>',
+                unsafe_allow_html=True,
+            )
+
+
+def show_wsda_inspection_checklist(records, year):
+    """One self-inspection for the selected year: date, inspector, aircraft, and the six groups."""
+    st.markdown(WSDA_INSPECTION_TITLE)
+    show_wsda_inspection_pdf()
+    saved = wsda_saved_fields(records, year)
+    items = yearly_items_for_group(WSDA_INSPECTION_GROUP)
+    checked_count = sum(1 for item in items if saved["checked"].get(item))
+    total = len(items)
+    kind = "ok" if total and checked_count == total else "expired"
+    color = DATE_STATUS_COLORS[kind]
+    st.markdown(
+        "<span style='color:" + color + ";font-weight:600'>"
+        + str(checked_count) + " of " + str(total) + " checked for " + str(year)
+        + "</span>",
+        unsafe_allow_html=True,
+    )
+    gen = int(st.session_state.get("wsda_form_gen_" + str(year)) or 0)
+    prefix = "wsda_" + str(year) + "_" + str(gen) + "_"
+    today = datetime.now(ZoneInfo("America/Los_Angeles")).date()
+    date_key = prefix + "date"
+    by_key = prefix + "by"
+    _wsda_set_default(date_key, saved["date"] or today)
+    st.date_input("Date", format="YYYY-MM-DD", key=date_key)
+    options = [""] + list(DRIVERS)
+    if saved["inspected_by"] and saved["inspected_by"] not in options:
+        options.append(saved["inspected_by"])
+    _wsda_set_default(by_key, saved["inspected_by"] if saved["inspected_by"] in options else "")
+    st.selectbox("Inspected by", options, key=by_key)
+    st.markdown("**Aircraft**")
+    craft_cols = st.columns(len(WSDA_AIRCRAFT))
+    for col, craft in zip(craft_cols, WSDA_AIRCRAFT):
+        with col:
+            craft_key = prefix + "ac_" + craft
+            _wsda_set_default(craft_key, craft in saved["aircraft"])
+            st.checkbox(craft, key=craft_key)
+    number = 0
+    for heading, citation, section_items in WSDA_INSPECTION_SECTIONS:
+        st.markdown("**" + heading + "**  \n" + citation)
+        for item in section_items:
+            item_key = prefix + "item_" + str(number)
+            _wsda_set_default(item_key, bool(saved["checked"].get(item)))
+            st.checkbox(item, key=item_key)
+            number += 1
+    st.caption(WSDA_INSPECTION_FOOTER)
+    if st.button("Save", type="primary", key=prefix + "save", use_container_width=True):
+        inspected_by = _cell(st.session_state.get(by_key))
+        if not inspected_by:
+            st.error("Inspected by is required.")
+        else:
+            checked_items = []
+            idx = 0
+            for _heading, _citation, section_items in WSDA_INSPECTION_SECTIONS:
+                for item in section_items:
+                    if st.session_state.get(prefix + "item_" + str(idx)):
+                        checked_items.append(item)
+                    idx += 1
+            aircraft = [
+                craft for craft in WSDA_AIRCRAFT
+                if st.session_state.get(prefix + "ac_" + craft)
+            ]
+            try:
+                built = build_wsda_inspection_records(
+                    year,
+                    st.session_state.get(date_key),
+                    inspected_by,
+                    aircraft,
+                    checked_items,
+                )
+                save_yearly_item_records(built, spreadsheet=_gsheets_spreadsheet())
+            except Exception as exc:
+                st.error("Could not save WSDA Inspection: " + str(exc))
+            else:
+                st.session_state.yearly_item_saved = (
+                    "Saved WSDA Inspection for " + str(year) + "."
+                )
+                st.session_state["wsda_form_gen_" + str(year)] = gen + 1
+                st.rerun()
 
 
 def show_placeholder_page(title):
@@ -9698,6 +9866,171 @@ YEARLY_ITEMS_COLUMNS = [
     "Timestamp", "Year", "Group", "Item", "Date Done", "Done By", "Notes",
 ]
 # Groups and items in Ron's order. Add items to a group's tuple to extend it.
+# WSDA Inspection is the aerial-application self-inspection. Wording matches the
+# one-page checklist; bold phrases in that sheet are the same words.
+WSDA_INSPECTION_GROUP = "WSDA Inspection"
+WSDA_INSPECTION_TITLE = 'WSDA Pesticide Inspection Readiness – Aerial Application (Self-Inspection Checklist)'
+WSDA_INSPECTION_FOOTER = "Self-inspection aid built from WAC 16-228, WAC 16-229 and WSDA's WPS Grower/Employer Inspection form (rev. 2020). Not an official WSDA form; product labels and the current rule text govern. Checked against rule text fetched 12/04/2026."
+WSDA_INSPECTION_PDF_NAME = "data/WSDA_Aerial_Inspection_Checklist.pdf"
+WSDA_AIRCRAFT = ("N893PC", "N480ML")
+WSDA_INSPECTION_SECTIONS = (
+    (
+        'Licenses & Insurance',
+        'WAC 16-228-1545, -1520, -1550',
+        (
+            'Each pilot holds a current commercial applicator/operator license with the Aerial pest control classification, plus the crop/site categories being treated',
+            'Financial Responsibility Insurance Certificate (FRIC) on file with WSDA: names insured, policy no., aircraft N-numbers covered, effective period',
+            'Coverage ≥ $50K bodily injury + $50K property damage (or $100K combined); deductible ≤ $5,000; excluded pesticides listed; 10-day cancellation notice',
+            'Apparatus license plate attached to each aircraft, clearly visible and easy to inspect',
+        ),
+    ),
+    (
+        'Application Records',
+        'WAC 16-228-1320(1)–(5)',
+        (
+            'Customer full name & address; commercial firm name & address',
+            'Field location (S-T-R, GPS, or block/farm unit) and field marked on the map of the adopted form',
+            'Year, month, day, start and stop time',
+            'Product name from label and EPA Reg. No.',
+            'Wind direction, est. speed (mph), temp (°F), taken near the site',
+            'Total amount applied; rate per acre; concentration (e.g., amt/100 gal or GPA)',
+            'Crop/site; acres treated; apparatus license plate no.',
+            'Licensed applicator name, license no., address, phone; name of each person applying',
+            'Records completed and available to WSDA the same day',
+            'Kept 7 years; copy to WSDA immediately on written request; to customer on written request',
+            'WSDA Pesticide Application Record form used, or any form containing all required fields',
+        ),
+    ),
+    (
+        'Aircraft Spray System & Calibration',
+        'WAC 16-228-1320(6)–(9); -15451(2)(a)(ii)',
+        (
+            'Spray system in good repair; only equipment able to apply properly is used',
+            'System cleaned so no residue can injure crops, people or animals on next job',
+            'Pre-application inspection done: tank/hopper, pump, lines, valves, nozzles',
+            'Nozzles: right type/size for droplet size and drift control; checked for wear; placed to offset rotor turbulence',
+            'Pressure gauge accurate; filters/screens cleaned on schedule',
+            'Flow rate calculated (nozzle chart, airspeed, swath) and verified (timed, known distance, or flow meter); recalibrated when setup changes',
+            'Uniform mixture maintained (agitation working)',
+            'Pesticides and aircraft made available immediately when WSDA asks',
+        ),
+    ),
+    (
+        'Mix/Load Site & Storage',
+        'WAC 16-228-1200, -1220, -1320(10); 16-229',
+        (
+            'Anti-backsiphon device on fill/water source; no water contamination during mixing/loading',
+            "Good housekeeping; Danger/Poison products in a locked enclosure; others in secured storage out of children's reach",
+            'Danger/Poison storage posted with skull & crossbones “Keep Out” signs (legible at 30 ft)',
+            'Mix containers (other than the aircraft) labeled: “pesticide,” active ingredient, precautions',
+            'Tank valves closed & lids secured; containers/tanks secured in transit; damaged containers handled safely',
+            'Empty containers secured like full ones unless decontaminated (e.g., triple-rinsed); no pesticide or rinsate dumped from aircraft except over target field',
+            'If over 300 gal liquid / 3,000 lb dry / 1,500 lb a.i. mixed per year at one site: permanent mix/load rules apply (containment pad, backflow, rinsate, inspections, records, spill plan — 16-229-400 to -450); bulk (>55 gal) tanks have secondary containment',
+        ),
+    ),
+    (
+        'Worker Protection / PPE',
+        'WSDA WPS checklist; WAC 16-233; 16-228-1320(8)',
+        (
+            'Handlers (mixers, loaders, flaggers, pilots) WPS-trained before handling and every 12 months; training records kept 2 yrs',
+            'Label-required PPE provided, worn correctly, inspected daily, cleaned/stored properly; employees told how to use it',
+            'Decon supplies at mix/load site: water, soap, single-use towels, clean coveralls; 1 pint eye flush where label requires eye protection',
+            'Grower given application info before job (product, EPA no., location, time, REI, label restrictions)',
+            'Application stopped if anyone enters the application exclusion zone',
+        ),
+    ),
+    (
+        'Drift & Label Compliance',
+        'WAC 16-228-1220; -15451(2)(a)(i),(iii)–(v)',
+        (
+            'Label followed: crop, rate, aerial spray volume, timing, buffers/no-spray zones, REI',
+            'No spraying when weather may cause drift or volatilization; check for inversions (smoke)',
+            'Nothing applied near occupied schools, hospitals or nursing homes if it could reach them',
+            'Pollinators protected; care near blooming crops',
+            'Drift-reduction setups/flight patterns and label-required conditions recorded',
+        ),
+    ),
+)
+
+
+def wsda_yearly_group_entries():
+    """Section headings include the WAC citation, same order as the checklist."""
+    return tuple(
+        (heading + " — " + citation, tuple(items))
+        for heading, citation, items in WSDA_INSPECTION_SECTIONS
+    )
+
+
+def wsda_notes(checked, aircraft):
+    """Notes store the check and the aircraft on each Yearly Items row."""
+    craft = ", ".join(craft for craft in WSDA_AIRCRAFT if craft in set(aircraft or []))
+    if checked:
+        return craft
+    if craft:
+        return "Not checked — " + craft
+    return "Not checked"
+
+
+def wsda_item_is_checked(record):
+    if not record:
+        return False
+    return not _cell(record.get("Notes")).startswith("Not checked")
+
+
+def wsda_aircraft_from_notes(notes):
+    text = _cell(notes)
+    if text.startswith("Not checked"):
+        text = text[len("Not checked"):].strip()
+        if text.startswith("—"):
+            text = text[1:].strip()
+        elif text.startswith("-"):
+            text = text[1:].strip()
+    parts = [part.strip() for part in text.split(",")]
+    return [craft for craft in WSDA_AIRCRAFT if craft in parts]
+
+
+def wsda_saved_fields(records, year):
+    """Checked lines plus the latest date, inspector, and aircraft for that year."""
+    checked = {}
+    latest = None
+    latest_key = None
+    for item in yearly_items_for_group(WSDA_INSPECTION_GROUP):
+        record = latest_yearly_item_record(records, year, WSDA_INSPECTION_GROUP, item)
+        checked[item] = wsda_item_is_checked(record)
+        if record is None:
+            continue
+        key = _yearly_item_sort_key(record)
+        if latest is None or key >= latest_key:
+            latest = record
+            latest_key = key
+    return {
+        "checked": checked,
+        "date": parse_equipment_date((latest or {}).get("Date Done")) if latest else None,
+        "inspected_by": _cell((latest or {}).get("Done By")) if latest else "",
+        "aircraft": wsda_aircraft_from_notes((latest or {}).get("Notes")) if latest else [],
+        "saved": latest is not None,
+    }
+
+
+def build_wsda_inspection_records(year, date_done, inspected_by, aircraft, checked_items, when=None):
+    """One Yearly Items row per checklist line. They share date, inspector, and aircraft."""
+    when = when or datetime.now(ZoneInfo("America/Los_Angeles"))
+    selected = [craft for craft in WSDA_AIRCRAFT if craft in set(aircraft or [])]
+    checked = set(checked_items or [])
+    records = []
+    for item in yearly_items_for_group(WSDA_INSPECTION_GROUP):
+        records.append(build_yearly_item_record(
+            year,
+            WSDA_INSPECTION_GROUP,
+            item,
+            date_done,
+            inspected_by,
+            wsda_notes(item in checked, selected),
+            when=when,
+        ))
+    return records
+
+
 YEARLY_ITEM_GROUPS = (
     ("Winterizing", (
         "Office irrigation system",
@@ -9722,6 +10055,7 @@ YEARLY_ITEM_GROUPS = (
             "Pilot Training - N893PC",
         )),
     )),
+    (WSDA_INSPECTION_GROUP, wsda_yearly_group_entries()),
 )
 
 

@@ -23,7 +23,7 @@ def _exec_equipment_helpers():
         "OFFICIAL_EQUIPMENT_NAMES", "REGISTRATION_EXPIRE_COL", "ANNUAL_MAINT_COL",
         "TONNAGE_APPLIES_COL", "TONNAGE_EXPIRE_COL", "TONNAGE_DEFAULT_UNITS", "DATE_STATUS_COLORS", "EQUIPMENT_BUTTON_YELLOW", "EQUIPMENT_BUTTON_DARK_TEXT", "EQUIPMENT_BUTTON_LIGHT_TEXT",
         "IFTA_UNITS", "DRIVERS", "EMPLOYEES", "MAPS_LOCATION_SHARE_URL", "MAPS_SHARE_MY_LOCATION_LABEL", "MAPS_SHARE_MY_LOCATION_CAPTION", "MAPS_CREW_MAP_LABEL", "MAPS_CREW_MAP_CAPTION", "MAPS_START_SHARING_PROMPT", "MAPS_STOP_SHARING_PROMPT", "MAPS_STOP_SHARING_LABEL", "MAPS_STOP_SHARING_CAPTION", "TIMESHEET_LOCATION_UNAVAILABLE", "TIMESHEET_LOCATION_KINDS", "IFTA_TRIPS_SHEET_TITLE", "IFTA_FUEL_SHEET_TITLE", "IFTA_TRIPS_COLUMNS", "IFTA_FUEL_COLUMNS", "IFTA_RECEIPT_COLUMN", "IFTA_DEFAULT_JURISDICTION", "IFTA_JURISDICTIONS",
-        "DOM_AIRCRAFT", "DOM_ACTION_ANNUAL", "DOM_ACTION_SYSTEM_MAINT", "SYSTEM_MAINT_SHEET_TITLE", "SYSTEM_MAINT_COLUMNS", "YEARLY_ITEMS_SHEET_TITLE", "YEARLY_ITEMS_COLUMNS", "YEARLY_ITEM_GROUPS", "TIME_OFF_SHEET_TITLE", "TIME_OFF_COLUMNS", "TIME_OFF_TYPES", "TIME_OFF_TYPE_FULL", "TIME_OFF_TYPE_PARTIAL", "TIME_OFF_TYPE_VACATION", "TIME_OFF_TYPE_PROJECT", "TIME_OFF_TYPE_HOLIDAY", "TIME_OFF_ALL_EMPLOYEES", "TIME_OFF_PROJECTS", "TIME_OFF_STATUS_ACTIVE", "TIME_OFF_STATUS_CANCELLED", "TIME_OFF_ACTION_CREATE", "TIME_OFF_ACTION_CANCEL", "TIME_OFF_MAX_PAST_DAYS", "TIME_OFF_MAX_FUTURE_DAYS", "TIME_OFF_MAX_SPAN_DAYS", "TIMESHEET_EMPLOYEES", "TIMESHEET_SHEET_TITLE", "TIMESHEET_DAYS", "TIMESHEET_DAY_FIELDS", "TIMESHEET_WORKED_HOUR_FIELDS", "TIMESHEET_TOTAL_HOUR_ROWS", "TIMESHEET_LEAVE_FIELDS", "TIMESHEET_LEAVE_HOURS_MAX", "TIMESHEET_EMAIL_TO", "TIMESHEET_IRS_BUSINESS_MILEAGE_RATES", "TIMESHEET_IRS_MILEAGE_RATES_START", "TIMESHEET_IRS_MILEAGE_RATES_END", "TIMESHEET_IRS_MILEAGE_SOURCE_URL", "TIMESHEET_MILEAGE_SHEET_TITLE", "TIMESHEET_MILEAGE_COLUMNS", "TIMESHEET_MILEAGE_SOURCE_IRS", "TIMESHEET_MILEAGE_SOURCE_COMPANY", "TIMESHEET_MILEAGE_SOURCE_SAVED",
+        "DOM_AIRCRAFT", "DOM_ACTION_ANNUAL", "DOM_ACTION_SYSTEM_MAINT", "SYSTEM_MAINT_SHEET_TITLE", "SYSTEM_MAINT_COLUMNS", "YEARLY_ITEMS_SHEET_TITLE", "YEARLY_ITEMS_COLUMNS", "YEARLY_ITEM_GROUPS", "WSDA_INSPECTION_GROUP", "WSDA_INSPECTION_TITLE", "WSDA_INSPECTION_FOOTER", "WSDA_INSPECTION_PDF_NAME", "WSDA_AIRCRAFT", "WSDA_INSPECTION_SECTIONS", "TIME_OFF_SHEET_TITLE", "TIME_OFF_COLUMNS", "TIME_OFF_TYPES", "TIME_OFF_TYPE_FULL", "TIME_OFF_TYPE_PARTIAL", "TIME_OFF_TYPE_VACATION", "TIME_OFF_TYPE_PROJECT", "TIME_OFF_TYPE_HOLIDAY", "TIME_OFF_ALL_EMPLOYEES", "TIME_OFF_PROJECTS", "TIME_OFF_STATUS_ACTIVE", "TIME_OFF_STATUS_CANCELLED", "TIME_OFF_ACTION_CREATE", "TIME_OFF_ACTION_CANCEL", "TIME_OFF_MAX_PAST_DAYS", "TIME_OFF_MAX_FUTURE_DAYS", "TIME_OFF_MAX_SPAN_DAYS", "TIMESHEET_EMPLOYEES", "TIMESHEET_SHEET_TITLE", "TIMESHEET_DAYS", "TIMESHEET_DAY_FIELDS", "TIMESHEET_WORKED_HOUR_FIELDS", "TIMESHEET_TOTAL_HOUR_ROWS", "TIMESHEET_LEAVE_FIELDS", "TIMESHEET_LEAVE_HOURS_MAX", "TIMESHEET_EMAIL_TO", "TIMESHEET_IRS_BUSINESS_MILEAGE_RATES", "TIMESHEET_IRS_MILEAGE_RATES_START", "TIMESHEET_IRS_MILEAGE_RATES_END", "TIMESHEET_IRS_MILEAGE_SOURCE_URL", "TIMESHEET_MILEAGE_SHEET_TITLE", "TIMESHEET_MILEAGE_COLUMNS", "TIMESHEET_MILEAGE_SOURCE_IRS", "TIMESHEET_MILEAGE_SOURCE_COMPANY", "TIMESHEET_MILEAGE_SOURCE_SAVED",
         "ANTHONY_TIMESHEET_EMPLOYEE", "ANTHONY_TIMESHEET_SHEET_TITLE", "ANTHONY_TIMESHEET_TEMPLATE", "ANTHONY_TIMESHEET_DAYS", "ANTHONY_TIMESHEET_DAY_FIELDS", "ANTHONY_TIMESHEET_GRID_ROWS", "ANTHONY_TIMESHEET_WEEK_ROWS", "ANTHONY_TIMESHEET_NUMERIC_FIELDS", "ANTHONY_TIMESHEET_DISPLAY_LABELS", "ANTHONY_TIMESHEET_PDF_HEADER_FONT", "ANTHONY_TIMESHEET_PDF_VALUE_FONT", "ANTHONY_TIMESHEET_PDF_LEGEND_FONT", "ANTHONY_TIMESHEET_PDF_INITIALS_FONT", "ANTHONY_TIMESHEET_XLSX_HEADER_FONT", "ANTHONY_TIMESHEET_XLSX_VALUE_FONT", "ANTHONY_TIMESHEET_SCREEN_LABEL_PX",
         "TIMESHEET_AUTH_REQUIRED_KEYS", "TIMESHEET_AUTH_SHARED_KEYS", "TIMESHEET_AUTH_PROVIDER_KEYS",
         "TIMESHEET_GOOGLE_ISSUERS", "TIMESHEET_MICROSOFT_ISSUER_PREFIXES", "TIMESHEET_EMPLOYEE_EMAILS_SECTION",
@@ -82,10 +82,12 @@ def _exec_equipment_helpers():
         "yearly_item_display_name", "yearly_group_button_key",
         "ensure_yearly_items_worksheet", "load_yearly_item_records",
         "load_yearly_item_records_readonly", "yearly_item_year_value",
-        "build_yearly_item_record", "save_yearly_item_record", "filter_yearly_items",
+        "build_yearly_item_record", "save_yearly_item_record", "save_yearly_item_records", "filter_yearly_items",
         "_yearly_item_sort_key", "latest_yearly_item_record", "yearly_item_is_done", "yearly_item_status",
         "yearly_group_status", "yearly_group_statuses", "yearly_item_years",
         "yearly_item_status_markup", "apply_yearly_group_button_styles",
+        "wsda_yearly_group_entries", "wsda_notes", "wsda_item_is_checked", "wsda_aircraft_from_notes",
+        "wsda_saved_fields", "build_wsda_inspection_records",
         "employee_button_key",
         "employee_has_timesheet", "employee_has_official_weekly_timesheet", "employee_has_anthony_timesheet", "timesheet_week_start", "timesheet_day_dates",
         "anthony_timesheet_columns", "anthony_timesheet_template_labels", "anthony_timesheet_display_label", "anthony_timesheet_display_headers", "anthony_timesheet_legend_pairs", "anthony_timesheet_legend_lines", "anthony_timesheet_legend_text", "anthony_timesheet_column_totals", "anthony_timesheet_total_values", "anthony_timesheet_grid_markup", "anthony_timesheet_content_payload",
@@ -717,6 +719,7 @@ class PlaceholderAndLogicTests(unittest.TestCase):
             "Fuel Systems",
             "Annual Policies & Procedures (SMS)",
             "Training",
+            "WSDA Inspection",
         ])
         self.assertEqual(self.s["yearly_items_for_group"]("Winterizing"), [
             "Office irrigation system",
@@ -772,6 +775,7 @@ class PlaceholderAndLogicTests(unittest.TestCase):
         self.assertEqual(self.s["yearly_group_status"](records, 2026, "Fuel Systems"), "ok")
         self.assertEqual(self.s["yearly_group_status"](records, 2026, "Annual Policies & Procedures (SMS)"), "expired")
         self.assertEqual(self.s["yearly_group_status"](records, 2026, "Training"), "expired")
+        self.assertEqual(self.s["yearly_group_status"](records, 2026, "WSDA Inspection"), "expired")
         self.assertEqual(self.s["yearly_item_status"](records, 2026, "Training", "Pilot Training - N480ML"), "ok")
         self.assertEqual(self.s["yearly_item_status"](records, 2026, "Training", "WPS Mixer/Loader"), "expired")
         all_winter = records + [
@@ -4133,6 +4137,7 @@ class FakeSheetBehaviorTests(unittest.TestCase):
         self.assertEqual(statuses["Fuel Systems"], "expired")
         self.assertEqual(statuses["Annual Policies & Procedures (SMS)"], "expired")
         self.assertEqual(statuses["Training"], "expired")
+        self.assertEqual(statuses["WSDA Inspection"], "expired")
         self.assertNotIn("Yearly Items", self.book.sheets)
         self.assertEqual(self.book.sheet1.writes, frat_writes)
         self._assert_frat_untouched()
@@ -4177,6 +4182,109 @@ class FakeSheetBehaviorTests(unittest.TestCase):
         self.assertIs(out, ws)
         self.assertEqual(ws.rows[0], custom)
         self.assertEqual(ws.writes, writes)
+        self._assert_frat_untouched()
+
+    def test_wsda_inspection_checklist_saves_check_state_on_yearly_items_sheet(self):
+        from datetime import date, datetime
+        from pathlib import Path
+        from zoneinfo import ZoneInfo
+        self.assertEqual(self.s["WSDA_INSPECTION_GROUP"], "WSDA Inspection")
+        self.assertEqual(self.s["WSDA_AIRCRAFT"], ("N893PC", "N480ML"))
+        self.assertEqual(
+            self.s["WSDA_INSPECTION_TITLE"],
+            "WSDA Pesticide Inspection Readiness – Aerial Application (Self-Inspection Checklist)",
+        )
+        self.assertIn("Not an official WSDA form", self.s["WSDA_INSPECTION_FOOTER"])
+        self.assertEqual(self.s["WSDA_INSPECTION_PDF_NAME"], "data/WSDA_Aerial_Inspection_Checklist.pdf")
+        pdf = Path(__file__).resolve().parents[1] / "data" / "WSDA_Aerial_Inspection_Checklist.pdf"
+        self.assertTrue(pdf.is_file())
+        self.assertTrue(pdf.read_bytes().startswith(b"%PDF"))
+        self.assertEqual(self.s["yearly_group_button_key"]("WSDA Inspection"), "yearly_group_WSDA_Inspection")
+        sections = self.s["WSDA_INSPECTION_SECTIONS"]
+        self.assertEqual([heading for heading, _citation, _items in sections], [
+            "Licenses & Insurance",
+            "Application Records",
+            "Aircraft Spray System & Calibration",
+            "Mix/Load Site & Storage",
+            "Worker Protection / PPE",
+            "Drift & Label Compliance",
+        ])
+        self.assertEqual([citation for _heading, citation, _items in sections], [
+            "WAC 16-228-1545, -1520, -1550",
+            "WAC 16-228-1320(1)–(5)",
+            "WAC 16-228-1320(6)–(9); -15451(2)(a)(ii)",
+            "WAC 16-228-1200, -1220, -1320(10); 16-229",
+            "WSDA WPS checklist; WAC 16-233; 16-228-1320(8)",
+            "WAC 16-228-1220; -15451(2)(a)(i),(iii)–(v)",
+        ])
+        items = self.s["yearly_items_for_group"]("WSDA Inspection")
+        flat = [item for _heading, _citation, group in sections for item in group]
+        self.assertEqual(items, flat)
+        self.assertEqual(len(items), 40)
+        self.assertEqual(
+            items[0],
+            "Each pilot holds a current commercial applicator/operator license with the Aerial pest control classification, plus the crop/site categories being treated",
+        )
+        self.assertIn("Coverage ≥ $50K bodily injury", items[2])
+        self.assertIn("temp (°F)", items[8])
+        self.assertIn("“Keep Out”", items[25])
+        self.assertIn("“pesticide,”", items[26])
+        self.assertIn("spill plan — 16-229-400", items[29])
+        self.assertEqual(
+            items[-1],
+            "Drift-reduction setups/flight patterns and label-required conditions recorded",
+        )
+        headings = self.s["yearly_item_sections"]("WSDA Inspection")
+        self.assertEqual(headings[0][0], "Licenses & Insurance — WAC 16-228-1545, -1520, -1550")
+        self.assertEqual(self.s["wsda_notes"](True, ["N480ML", "N893PC"]), "N893PC, N480ML")
+        self.assertEqual(self.s["wsda_notes"](False, ["N893PC"]), "Not checked — N893PC")
+        self.assertEqual(self.s["wsda_notes"](True, []), "")
+        self.assertEqual(self.s["wsda_aircraft_from_notes"]("Not checked — N480ML"), ["N480ML"])
+        self.assertFalse(self.s["wsda_item_is_checked"]({"Notes": "Not checked — N893PC"}))
+        self.assertTrue(self.s["wsda_item_is_checked"]({"Notes": "N893PC, N480ML"}))
+        when = datetime(2026, 12, 4, 9, 0, 0, tzinfo=ZoneInfo("America/Los_Angeles"))
+        checked = [items[0], items[3]]
+        built = self.s["build_wsda_inspection_records"](
+            2026, date(2026, 12, 4), "Ron Cline", ["N893PC"], checked, when=when,
+        )
+        self.assertEqual(len(built), 40)
+        self.assertEqual(built[0]["Group"], "WSDA Inspection")
+        self.assertEqual(built[0]["Item"], items[0])
+        self.assertEqual(built[0]["Date Done"], "2026-12-04")
+        self.assertEqual(built[0]["Done By"], "Ron Cline")
+        self.assertEqual(built[0]["Notes"], "N893PC")
+        self.assertEqual(built[1]["Notes"], "Not checked — N893PC")
+        self.assertEqual(self.s["yearly_group_status"](built, 2026, "WSDA Inspection"), "expired")
+        all_checked = self.s["build_wsda_inspection_records"](
+            2026, date(2026, 12, 4), "Ron Cline", ["N893PC", "N480ML"], items, when=when,
+        )
+        self.assertEqual(self.s["yearly_group_status"](all_checked, 2026, "WSDA Inspection"), "ok")
+        frat_writes = list(self.book.sheet1.writes)
+        self.s["save_yearly_item_records"](built, self.book)
+        loaded = self.s["load_yearly_item_records_readonly"](self.book)
+        self.assertEqual(len(loaded), 40)
+        fields = self.s["wsda_saved_fields"](loaded, 2026)
+        self.assertEqual(fields["date"], date(2026, 12, 4))
+        self.assertEqual(fields["inspected_by"], "Ron Cline")
+        self.assertEqual(fields["aircraft"], ["N893PC"])
+        self.assertTrue(fields["checked"][items[0]])
+        self.assertFalse(fields["checked"][items[1]])
+        self.assertEqual(self.s["yearly_group_status"](loaded, 2026, "WSDA Inspection"), "expired")
+        # A same-second re-save replaces the earlier check state.
+        again = self.s["build_wsda_inspection_records"](
+            2026, date(2026, 12, 4), "Gary Grant", ["N480ML"], items, when=when,
+        )
+        self.s["save_yearly_item_records"](again, self.book)
+        loaded = self.s["load_yearly_item_records_readonly"](self.book)
+        self.assertEqual(self.s["yearly_group_status"](loaded, 2026, "WSDA Inspection"), "ok")
+        fields = self.s["wsda_saved_fields"](loaded, 2026)
+        self.assertEqual(fields["inspected_by"], "Gary Grant")
+        self.assertEqual(fields["aircraft"], ["N480ML"])
+        self.assertTrue(all(fields["checked"].values()))
+        ws = self.book.sheets["Yearly Items"]
+        self.assertEqual(ws.rows[0], self.s["YEARLY_ITEMS_COLUMNS"])
+        self.assertEqual(self.book.sheet1.writes, frat_writes)
+        self.assertNotIn("Equipment", self.book.sheets)
         self._assert_frat_untouched()
 
     def test_time_off_save_and_readonly_load_leave_headers_alone(self):
@@ -4859,9 +4967,11 @@ class HeaderAndEquipmentPageTests(unittest.TestCase):
         self.assertIn("Fuel Systems", labels)
         self.assertIn("Annual Policies & Procedures (SMS)", labels)
         self.assertIn("Training", labels)
+        self.assertIn("WSDA Inspection", labels)
         self.assertLess(labels.index("Winterizing"), labels.index("Fuel Systems"))
         self.assertLess(labels.index("Fuel Systems"), labels.index("Annual Policies & Procedures (SMS)"))
         self.assertLess(labels.index("Annual Policies & Procedures (SMS)"), labels.index("Training"))
+        self.assertEqual(labels.index("WSDA Inspection"), labels.index("Training") + 1)
         book = at.session_state.get("_workbook")
         if book is not None:
             self.assertNotIn("Yearly Items", book.sheets)
@@ -6419,13 +6529,17 @@ class HeaderAndEquipmentPageTests(unittest.TestCase):
             "Fuel Systems",
             "Annual Policies & Procedures (SMS)",
             "Training",
+            "WSDA Inspection",
         ):
             self.assertTrue(any(b.label == label for b in at.button), label)
+        labels = [b.label for b in at.button]
+        self.assertEqual(labels.index("WSDA Inspection"), labels.index("Training") + 1)
         md = " ".join(m.value or "" for m in at.markdown)
         self.assertIn(".st-key-yearly_group_Winterizing", md)
         self.assertIn(".st-key-yearly_group_Fuel_Systems", md)
         self.assertIn(".st-key-yearly_group_Annual_Policies_Procedures_SMS", md)
         self.assertIn(".st-key-yearly_group_Training", md)
+        self.assertIn(".st-key-yearly_group_WSDA_Inspection", md)
         compact = md.replace(" ", "")
         self.assertIn("background-color:#b91c1c", compact)
         book = at.session_state["_workbook"]
@@ -6545,6 +6659,81 @@ class HeaderAndEquipmentPageTests(unittest.TestCase):
         self.assertNotIn("Equipment", book.sheets)
         self.assertNotIn("Safety Meetings", book.sheets)
         self.assertEqual(set(book.sheets), {"Sheet1", "Yearly Items"})
+
+    def test_wsda_inspection_page_checklist_pdf_and_save(self):
+        from datetime import date
+        from streamlit.testing.v1 import AppTest
+        at = AppTest.from_string(equipment_offline_app(), default_timeout=60).run()
+        at.button(key="nav_yearly_items").click().run()
+        self.assertFalse(list(at.exception))
+        labels = [b.label for b in at.button]
+        self.assertEqual(labels.index("WSDA Inspection"), labels.index("Training") + 1)
+        at.button(key="yearly_group_WSDA_Inspection").click().run()
+        self.assertFalse(list(at.exception))
+        self.assertTrue(any(t.value == "WSDA Inspection" for t in at.subheader))
+        self.assertTrue(any(b.label == "Back" for b in at.button))
+        md = " ".join(m.value or "" for m in at.markdown)
+        self.assertIn("WSDA Pesticide Inspection Readiness – Aerial Application (Self-Inspection Checklist)", md)
+        self.assertIn("**Licenses & Insurance**", md)
+        self.assertIn("WAC 16-228-1545, -1520, -1550", md)
+        self.assertIn("**Application Records**", md)
+        self.assertIn("WAC 16-228-1320(1)–(5)", md)
+        self.assertIn("**Aircraft Spray System & Calibration**", md)
+        self.assertIn("**Mix/Load Site & Storage**", md)
+        self.assertIn("**Worker Protection / PPE**", md)
+        self.assertIn("**Drift & Label Compliance**", md)
+        self.assertIn("WAC 16-228-1220; -15451(2)(a)(i),(iii)–(v)", md)
+        self.assertIn("**Aircraft**", md)
+        self.assertIn("0 of 40 checked", md)
+        captions = " ".join(c.value or "" for c in at.caption)
+        self.assertIn("Not an official WSDA form", captions)
+        self.assertTrue(any(d.label == "Date" for d in at.date_input))
+        self.assertTrue(any(s.label == "Inspected by" for s in at.selectbox))
+        boxes = list(at.checkbox)
+        self.assertEqual(len(boxes), 42)
+        self.assertEqual(boxes[0].label, "N893PC")
+        self.assertEqual(boxes[1].label, "N480ML")
+        first = "Each pilot holds a current commercial applicator/operator license with the Aerial pest control classification, plus the crop/site categories being treated"
+        self.assertEqual(boxes[2].label, first)
+        self.assertIn("“Keep Out”", boxes[27].label)
+        downloads = list(at.download_button)
+        self.assertTrue(any(b.label == "Download PDF" for b in downloads))
+        pdf_btn = next(b for b in downloads if b.label == "Download PDF")
+        self.assertTrue(pdf_btn.value.startswith(b"%PDF") if isinstance(getattr(pdf_btn, "value", None), (bytes, bytearray)) else True)
+        next(s for s in at.selectbox if s.label == "Inspected by").select("Ron Cline")
+        next(d for d in at.date_input if d.label == "Date").set_value(date(2026, 12, 4))
+        next(c for c in at.checkbox if c.label == "N893PC").check()
+        next(c for c in at.checkbox if c.label == first).check()
+        next(b for b in at.button if b.label == "Save").click().run()
+        self.assertFalse(list(at.exception))
+        self.assertTrue(any("Saved WSDA Inspection for 2026." in (s.value or "") for s in at.success))
+        md = " ".join(m.value or "" for m in at.markdown)
+        self.assertIn("1 of 40 checked", md)
+        self.assertIn("#b91c1c", md)
+        book = at.session_state["_workbook"]
+        rows = book.sheets["Yearly Items"].rows
+        self.assertEqual(len(rows), 41)
+        header = rows[0]
+        self.assertEqual(header, [
+            "Timestamp", "Year", "Group", "Item", "Date Done", "Done By", "Notes",
+        ])
+        saved = {row[header.index("Item")]: row for row in rows[1:]}
+        self.assertEqual(saved[first][header.index("Group")], "WSDA Inspection")
+        self.assertEqual(saved[first][header.index("Done By")], "Ron Cline")
+        self.assertEqual(saved[first][header.index("Date Done")], "2026-12-04")
+        self.assertEqual(saved[first][header.index("Notes")], "N893PC")
+        unchecked = [row for row in rows[1:] if row[header.index("Item")] != first]
+        self.assertTrue(all(row[header.index("Notes")] == "Not checked — N893PC" for row in unchecked))
+        self.assertEqual(book.sheets["Sheet1"].rows, [])
+        next(b for b in at.button if b.label == "Back").click().run()
+        self.assertFalse(list(at.exception))
+        compact = " ".join((m.value or "").replace(" ", "") for m in at.markdown)
+        self.assertIn(".st-key-yearly_group_WSDA_Inspection", " ".join(m.value or "" for m in at.markdown))
+        self.assertIn("background-color:#b91c1c", compact)
+        history = " ".join(m.value or "" for m in at.markdown)
+        self.assertIn("WSDA Inspection", history)
+        self.assertIn("Aerial pest control", history)
+        self.assertNotIn("Not checked", history)
 
     def test_dom_annual_buttons_color_by_saved_status(self):
         from datetime import date
