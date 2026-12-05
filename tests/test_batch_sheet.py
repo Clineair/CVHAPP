@@ -1,4 +1,5 @@
 """Batch Sheet load math and the approved Batch 85 layout. No network."""
+import ast
 from decimal import Decimal
 from pathlib import Path
 import unittest
@@ -7,6 +8,17 @@ import batch_sheet as bs
 
 ROOT = Path(__file__).resolve().parents[1]
 APPROVED = Path(__file__).resolve().parent / "fixtures" / "batch_85_approved.html"
+
+
+def _drivers_in_app():
+    """The IFTA DRIVERS list in app.py. Batch Sheet must use this, not a copy."""
+    module = ast.parse((ROOT / "app.py").read_text(encoding="utf-8"))
+    for node in module.body:
+        if isinstance(node, ast.Assign):
+            for target in node.targets:
+                if isinstance(target, ast.Name) and target.id == "DRIVERS":
+                    return ast.literal_eval(node.value)
+    raise AssertionError("app.py has no DRIVERS list")
 
 
 def product(name, rate, unit, rei=None):
@@ -211,7 +223,9 @@ class ProductOrderTests(unittest.TestCase):
 
 class LayoutTests(unittest.TestCase):
     def test_approved_batch_85_html(self):
-        html = bs.render_batch_sheet_html("Heli4", "N893PC", "85", batch_85_jobs(), logo_src="flaglogo.png")
+        html = bs.render_batch_sheet_html(
+            "Heli4", "N893PC", "85", batch_85_jobs(), logo_src="flaglogo.png", driver="Ron Cline"
+        )
         self.assertEqual(html, APPROVED.read_text(encoding="utf-8"))
         self.assertIn(bs.SHEET_CSS, html)
         self.assertIn(bs.SHEET_FOOTER, html)
@@ -253,6 +267,12 @@ class LayoutTests(unittest.TestCase):
         from weasyprint import HTML
         document = HTML(string=html).render()
         self.assertEqual(len(document.pages), 1)
+        longest = bs.render_batch_sheet_html(
+            "Heli4", "N893PC", "85", batch_85_jobs(), logo_src="flaglogo.png",
+            driver="Robert Rackley",
+        )
+        self.assertIn('<div class="meta">Driver: Robert Rackley</div>', longest)
+        self.assertEqual(len(HTML(string=longest).render().pages), 1)
 
 
 class ManualEntryTests(unittest.TestCase):
@@ -309,14 +329,18 @@ class AppHookTests(unittest.TestCase):
         aircraft = block.index('st.selectbox("Select Aircraft"')
         far = block.index('st.segmented_control("Operation (FAR Part)"')
         bnsf = block.index('st.button("BNSF"')
-        drive = block.index('st.segmented_control(\n            "Drive Name"')
+        mixtruck = block.index('st.segmented_control(\n            "Mixtruck"')
+        driver = block.index('st.segmented_control(\n            "Driver Name"')
         button = block.index('st.button("Batch Sheet"')
         panel = block.index("batch_sheet.render_batch_sheet_panel")
         self.assertLess(aircraft, far)
         self.assertLess(far, bnsf)
-        self.assertLess(bnsf, drive)
-        self.assertLess(drive, button)
+        self.assertLess(bnsf, mixtruck)
+        self.assertLess(mixtruck, driver)
+        self.assertLess(driver, button)
         self.assertLess(button, panel)
+        self.assertIn("list(DRIVERS)", block)
+        self.assertIn("batch_sheet.DRIVER_REQUIRED_PROMPT", block)
         self.assertIn("pilot_menu_batch_sheet", block)
         self.assertEqual(block.count("batch_sheet.render_batch_sheet_panel"), 1)
         self.assertIn("import batch_sheet", source)
@@ -330,13 +354,19 @@ class AppHookTests(unittest.TestCase):
         self.assertFalse(list(at.exception))
         self.assertFalse(any(getattr(widget, "key", "") == "pilot_batch_sheet_open_btn" for widget in at.button))
         self.assertFalse(any(getattr(widget, "label", "") == "Drive Name" for widget in at.selectbox))
-        self.assertFalse(any(getattr(widget, "label", "") == "Drive Name" for widget in at.segmented_control))
+        self.assertFalse(any(getattr(widget, "label", "") == "Mixtruck" for widget in at.segmented_control))
+        self.assertFalse(any(getattr(widget, "label", "") == "Driver Name" for widget in at.segmented_control))
         at.segmented_control[0].set_value("Part 137").run()
         self.assertFalse(list(at.exception), [str(item) for item in at.exception])
         self.assertTrue(any(getattr(widget, "key", "") == "pilot_batch_sheet_open_btn" for widget in at.button))
-        drive = next(widget for widget in at.segmented_control if widget.label == "Drive Name")
+        drive = next(widget for widget in at.segmented_control if widget.label == "Mixtruck")
         self.assertEqual(list(drive.options), ["Heli2", "Heli3", "Heli4"])
         self.assertEqual(drive.value, "Heli4")
+        driver = next(widget for widget in at.segmented_control if widget.label == "Driver Name")
+        self.assertEqual(list(driver.options), _drivers_in_app())
+        self.assertIsNone(driver.value)
+        self.assertNotIn("Skylar Fingerle", list(driver.options))
+        self.assertTrue(any(bs.DRIVER_REQUIRED_PROMPT in (item.value or "") for item in at.info))
         self.assertTrue(any("batch tank 200 gal" in (item.value or "") and "pull 20" in (item.value or "") for item in at.caption))
         drive.set_value("Heli2").run()
         self.assertTrue(any("batch tank 160 gal" in (item.value or "") and "pull 20" in (item.value or "") for item in at.caption))

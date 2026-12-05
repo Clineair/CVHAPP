@@ -1,6 +1,6 @@
 # Batch Sheet
 
-Pilot → choose the aircraft → Operation **Part 137** → **Drive Name** (Heli2, Heli3, or Heli4) → **Batch Sheet**. Heli4 is the default.
+Pilot → choose the aircraft → Operation **Part 137** → **Mixtruck** (Heli2, Heli3, or Heli4) → **Driver Name** → **Batch Sheet**. Heli4 is the default mixtruck. No driver is selected until someone taps one. The names are the IFTA driver list (`DRIVERS` in app.py). Generate asks for a driver if that row is still empty. The sheet header shows Driver next to Mixtruck and Aircraft.
 
 The sheet is the mix card for one AgriSmart Flight Plan Online batch. It lists each job, then the mix for that job: loads, batches, product per batch, mixing order, and REI.
 
@@ -38,7 +38,7 @@ Aircraft max load defaults to 64 gal. N893PC is 64 gal.
 ## Checklist before the first real batch
 
 1. Put `FPO_USERNAME` and `FPO_PASSWORD` at the top of the CVHAPP app secrets, above any `[bracket]` line. Save, then click **Try FPO again**. A reboot is only needed if that still does not see them.
-2. Open Pilot, select the aircraft, select Part 137, pick Heli2, Heli3, or Heli4, and open Batch Sheet.
+2. Open Pilot, select the aircraft, select Part 137, pick a mixtruck and a driver, and open Batch Sheet. Generate stays blocked until a driver is selected.
 3. The list should show Number, Schedule Date, Status, Pilot, Total Acres, Customers, and Products. Billed and Paid stay hidden until **Show billed and paid** is on.
 4. Load a batch you already know (Batch 85 is the sample in the tests). Check job numbers, acres, growers, and fields.
 5. GPA and each product rate should be filled in from Flight Plan Online. Crop and pest fill in when the job page has them. Fix anything that is blank.
