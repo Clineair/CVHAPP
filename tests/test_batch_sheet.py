@@ -1,0 +1,349 @@
+"""Batch Sheet load math and the approved Batch 85 layout. No network."""
+from decimal import Decimal
+from pathlib import Path
+import unittest
+
+import batch_sheet as bs
+
+ROOT = Path(__file__).resolve().parents[1]
+APPROVED = Path(__file__).resolve().parent / "fixtures" / "batch_85_approved.html"
+
+
+def product(name, rate, unit, rei=None):
+    return bs.product_from_rate(name, rate, unit, rei_hours=rei)
+
+
+def batch_85_jobs():
+    """Approved sheet inputs. FPO listed GPA 5.0; this sheet was flown at 4.0 GPA."""
+    return [
+        bs.JobInput(
+            job_number="3416597",
+            customer="Robert Schnebly",
+            acres=Decimal("91"),
+            gpa=Decimal("4"),
+            products=[
+                product("InterLock", "2.813", "flozs"),
+                product("Patriot", "0.1", "ounces"),
+                product("Preference", "2.813", "flozs"),
+                product("Stinger", "10.549", "flozs"),
+            ],
+            crop="Grass hay",
+            pest="Mayweed",
+            fields=["3", "5", "7", "9"],
+            note="Please let Bob know a day ahead of time so he can make sure cows aren’t out in a field",
+            days_to_harvest="none (grass hay at these rates)",
+            application_window="Dec 2–7 (assigned Dec 4)",
+        ),
+        bs.JobInput(
+            job_number="3416705",
+            customer="Tyler Deaton",
+            acres=Decimal("84"),
+            gpa=Decimal("4"),
+            products=[
+                product("Patriot", "0.1", "ounces"),
+                product("Prowl H2O", "4.0", "pints"),
+                product("Stinger", Decimal(832) / Decimal(84), "flozs"),
+                product("Preference", Decimal(256) / Decimal(84), "flozs"),
+                product("InterLock", Decimal(256) / Decimal(84), "flozs"),
+            ],
+            crop="Grass hay",
+            pest="Thistle",
+            fields=["Dave 54", "Dave 30"],
+            days_to_harvest="none for grass-only hay (14 days if a mixed alfalfa stand)",
+            application_window="Dec 3–8 (assigned Dec 4)",
+        ),
+        bs.JobInput(
+            job_number="3416714",
+            customer="Tyler Deaton",
+            acres=Decimal("55"),
+            gpa=Decimal("4"),
+            products=[
+                product("Patriot", "0.1", "ounces"),
+                product("Stinger", Decimal(544) / Decimal(55), "flozs"),
+                product("Preference", Decimal(160) / Decimal(55), "flozs"),
+                product("InterLock", Decimal(160) / Decimal(55), "flozs"),
+            ],
+            crop="Grass hay",
+            pest="Thistle",
+            fields=["B-3", "B-4"],
+            days_to_harvest="none (grass hay at these rates)",
+            application_window="Dec 3–8 (assigned Dec 4)",
+        ),
+    ]
+
+
+class TruckAndAircraftTests(unittest.TestCase):
+    def test_truck_constants_and_aircraft_default(self):
+        self.assertEqual(bs.TRUCKS["Heli2"], {"batch_tank_gal": 160, "pull_gal": 20, "max_loads_per_batch": 8})
+        self.assertEqual(bs.TRUCKS["Heli3"], {"batch_tank_gal": 200, "pull_gal": 25, "max_loads_per_batch": 8})
+        self.assertEqual(bs.TRUCKS["Heli4"], {"batch_tank_gal": 200, "pull_gal": 20, "max_loads_per_batch": 10})
+        self.assertEqual(bs.max_load_for("N893PC"), 64)
+        self.assertEqual(bs.max_load_for("N893PC – Robinson R44"), 64)
+        self.assertEqual(bs.max_load_for("N480ML"), bs.DEFAULT_MAX_LOAD_GAL)
+        self.assertEqual(bs.DEFAULT_MAX_LOAD_GAL, 64)
+
+    def test_gate_matches_far_137_after_an_aircraft_is_chosen(self):
+        self.assertFalse(bs.pilot_menu_batch_sheet("", "Part 137")["button"])
+        self.assertFalse(bs.pilot_menu_batch_sheet("Robinson R44 Raven II", "Part 135")["button"])
+        self.assertFalse(bs.pilot_menu_batch_sheet("Robinson R44 Raven II", "Part 91")["button"])
+        closed = bs.pilot_menu_batch_sheet("Robinson R44 Raven II", "Part 137", opened=False)
+        self.assertTrue(closed["button"])
+        self.assertFalse(closed["pages"])
+        opened = bs.pilot_menu_batch_sheet("Robinson R44 Raven II", "Part 137", opened=True)
+        self.assertTrue(opened["pages"])
+
+
+class LoadMathTests(unittest.TestCase):
+    def test_heli4_91_acres_at_4_gpa(self):
+        plan = bs.plan_loads(91, "4.0", 64, 20, 10)
+        self.assertEqual(plan["loads"], 6)
+        self.assertEqual(plan["acres_per_load_text"], "15.17")
+        self.assertEqual(plan["gal_per_load"], 61)
+        self.assertEqual(plan["gal_per_acre_text"], "4.02")
+        self.assertEqual(plan["split"], [6])
+        self.assertEqual(plan["phrase"], "1 batch total, 6 loads per batch")
+        self.assertEqual(plan["batch_gallons"], [120])
+        self.assertEqual(plan["top_off"], 41)
+
+    def test_heli4_84_and_55_acres_at_4_gpa(self):
+        mid = bs.plan_loads(84, 4, 64, 20, 10)
+        self.assertEqual((mid["loads"], mid["acres_per_load_text"], mid["gal_per_load"], mid["gal_per_acre_text"]), (6, "14", 56, "4.00"))
+        self.assertEqual(mid["batch_gallons"], [120])
+        self.assertEqual(mid["top_off"], 36)
+        small = bs.plan_loads(55, 4, 64, 20, 10)
+        self.assertEqual((small["loads"], small["acres_per_load_text"], small["gal_per_load"], small["gal_per_acre_text"]), (4, "13.75", 55, "4.00"))
+        self.assertEqual(small["phrase"], "1 batch total, 4 loads per batch")
+        self.assertEqual(small["batch_gallons"], [80])
+        self.assertEqual(small["top_off"], 35)
+
+    def test_fpo_gpa_5_is_a_different_plan_than_the_approved_sheet(self):
+        plan = bs.plan_loads(91, "5.0", 64, 20, 10)
+        self.assertEqual(plan["loads"], 8)
+        self.assertEqual(plan["acres_per_load_text"], "11.38")
+        self.assertEqual(plan["gal_per_load"], 57)
+        self.assertEqual(plan["batch_gallons"], [160])
+        self.assertEqual(plan["top_off"], 37)
+
+    def test_heli3_pull_changes_the_batch_and_the_top_off(self):
+        plan = bs.plan_loads(91, 4, 64, bs.TRUCKS["Heli3"]["pull_gal"], bs.TRUCKS["Heli3"]["max_loads_per_batch"])
+        self.assertEqual(plan["loads"], 6)
+        self.assertEqual(plan["gal_per_load"], 61)
+        self.assertEqual(plan["top_off"], 36)
+        self.assertEqual(plan["batch_gallons"], [150])
+
+    def test_loads_split_evenly_and_the_uneven_phrase(self):
+        even = bs.plan_loads(224, 4, 64, 20, 8)
+        self.assertEqual(even["loads"], 14)
+        self.assertEqual(even["split"], [7, 7])
+        self.assertEqual(even["phrase"], "2 batches total, 7 loads per batch")
+        uneven = bs.plan_loads(225, 4, 64, 20, 8)
+        self.assertEqual(uneven["loads"], 15)
+        self.assertEqual(uneven["split"], [8, 7])
+        self.assertEqual(uneven["phrase"], "2 batches: 8 + 7 loads")
+        self.assertEqual(uneven["batch_gallons"], [160, 140])
+        self.assertEqual(bs.batch_phrase([8, 6]), "2 batches: 8 + 6 loads")
+
+    def test_fluid_ounces_roll_into_gallons_only_at_128(self):
+        self.assertEqual(bs.format_fluid_ounces(Decimal("959.959")), "7 gal 64 oz")
+        self.assertEqual(bs.format_fluid_ounces(Decimal("255.983")), "2 gal 0 oz")
+        self.assertEqual(bs.format_fluid_ounces(Decimal("127.4")), "0 gal 127 oz")
+        self.assertEqual(bs.format_fluid_ounces(Decimal("128")), "1 gal 0 oz")
+        self.assertEqual(bs.format_fluid_ounces(Decimal("5376")), "42 gal 0 oz")
+
+    def test_product_amounts_for_the_three_batch_85_jobs(self):
+        said = False
+        expected = [
+            ["9.1 oz", "7 gal 64 oz", "2 gal 0 oz", "2 gal 0 oz"],
+            ["8.4 oz", "42 gal 0 oz", "6 gal 64 oz", "2 gal 0 oz", "2 gal 0 oz"],
+            ["5.5 oz", "4 gal 32 oz", "1 gal 32 oz", "1 gal 32 oz"],
+        ]
+        for job, amounts in zip(batch_85_jobs(), expected):
+            plan, said = bs.plan_job(job, "Heli4", 64, said)
+            self.assertEqual(plan.batches[0].amounts, amounts)
+            self.assertEqual(plan.batches[0].label, "1 batch")
+
+
+class ProductOrderTests(unittest.TestCase):
+    def test_units_and_adjuvant_rei(self):
+        parsed = bs.parse_products(
+            "InterLock (2.813 flozs); Patriot (0.1 ounces); Preference (2.813 flozs); "
+            "Stinger (10.549 flozs); Prowl H2O (4.0 pints); Crosshair (1 quart); "
+            "Example (1 lb)"
+        )
+        by_name = {item.name: item for item in parsed}
+        self.assertEqual(by_name["Patriot"].kind, "dry")
+        self.assertEqual(by_name["Patriot"].base_per_acre, Decimal("0.1"))
+        self.assertEqual(by_name["Patriot"].rei_hours, Decimal(4))
+        self.assertEqual(by_name["Stinger"].rei_hours, Decimal(12))
+        self.assertEqual(by_name["Prowl H2O"].kind, "liquid")
+        self.assertEqual(by_name["Prowl H2O"].base_per_acre, Decimal(64))
+        self.assertEqual(by_name["Prowl H2O"].rei_hours, Decimal(24))
+        self.assertTrue(by_name["InterLock"].adjuvant)
+        self.assertIsNone(by_name["InterLock"].rei_hours)
+        self.assertTrue(by_name["Preference"].adjuvant)
+        self.assertTrue(by_name["Crosshair"].adjuvant)
+        self.assertEqual(by_name["Crosshair"].base_per_acre, Decimal(32))
+        self.assertEqual(by_name["Example"].kind, "dry")
+        self.assertEqual(by_name["Example"].base_per_acre, Decimal(16))
+        self.assertIsNone(bs.known_rei_hours("Panoramic 2 SL"))
+        unknown = product("Panoramic 2 SL", "2", "ounces")
+        self.assertIsNone(unknown.rei_hours)
+        self.assertEqual(product("Panoramic 2 SL", "2", "ounces", rei="4").rei_hours, Decimal(4))
+
+    def test_mix_order_is_dry_then_liquid_then_adjuvant_with_interlock_last(self):
+        products = bs.parse_products(
+            "InterLock (2.813 flozs); Preference (2.813 flozs); Stinger (10.549 flozs); Patriot (0.1 ounces)"
+        )
+        self.assertEqual([item.name for item in bs.mix_order(products)], ["Patriot", "Stinger", "Preference", "InterLock"])
+
+    def test_half_gallon_product_and_quarts(self):
+        job = bs.JobInput(
+            job_number="1",
+            customer="Grower",
+            acres=Decimal("2"),
+            gpa=Decimal("4"),
+            products=[product("Carrier", "0.5", "gallons"), product("Boost", "1", "quart")],
+        )
+        plan, _said = bs.plan_job(job, "Heli4", 64)
+        self.assertEqual(plan.batches[0].amounts[0], "1 gal 0 oz")
+        self.assertEqual(plan.batches[0].amounts[1], "0 gal 64 oz")
+
+
+class LayoutTests(unittest.TestCase):
+    def test_approved_batch_85_html(self):
+        html = bs.render_batch_sheet_html("Heli4", "N893PC", "85", batch_85_jobs(), logo_src="flaglogo.png")
+        self.assertEqual(html, APPROVED.read_text(encoding="utf-8"))
+        self.assertIn(bs.SHEET_CSS, html)
+        self.assertIn(bs.SHEET_FOOTER, html)
+        self.assertNotIn("add products first", html.casefold())
+        self.assertNotIn("then fill with water", html.casefold())
+        for line in html.splitlines():
+            if "water" in line.casefold() and "ounces" not in line.casefold():
+                self.assertNotRegex(line, r"\d+\s*oz")
+
+    def test_two_batches_use_two_rows_and_the_split_in_the_heading(self):
+        job = bs.JobInput(
+            job_number="9",
+            customer="Grower",
+            acres=Decimal("225"),
+            gpa=Decimal("4"),
+            products=[product("Stinger", "1", "pints")],
+            crop="Wheat",
+            pest="Rye",
+            fields=["1", "2"],
+        )
+        html = bs.render_batch_sheet_html("Heli2", "N893PC", "10", [job], logo_src="")
+        self.assertNotIn("<img", html)
+        self.assertIn("<b>2 batches: 8 + 7 loads</b>", html)
+        self.assertIn("<b>Batch 1</b>", html)
+        self.assertIn("<b>Batch 2</b>", html)
+        self.assertIn("Fill with water to <b>160 gal</b>", html)
+        self.assertIn("Fill with water to <b>140 gal</b>", html)
+        self.assertIn("☐", html)
+        self.assertEqual(html.count("☐"), 2)
+
+    def test_logo_embeds_when_the_flag_file_is_present(self):
+        src = bs.bundled_logo_src()
+        self.assertTrue(src.startswith("data:image/png;base64,"))
+
+    def test_pdf_is_one_landscape_page(self):
+        html = APPROVED.read_text(encoding="utf-8")
+        pdf = bs.html_to_pdf(html)
+        self.assertTrue(pdf.startswith(b"%PDF"))
+        from weasyprint import HTML
+        document = HTML(string=html).render()
+        self.assertEqual(len(document.pages), 1)
+
+
+class ManualEntryTests(unittest.TestCase):
+    def test_rows_become_jobs(self):
+        rows = bs.jobs_from_manual_rows([
+            {
+                "Job #": "3416597",
+                "Grower": "Robert Schnebly",
+                "Customer": "Valley Ag Service",
+                "Crop": "Grass hay",
+                "Pest": "Mayweed",
+                "Fields": "3, 5, 7, 9",
+                "Acres": "91",
+                "GPA": "4",
+                "Products": "Patriot (0.1 ounces); Stinger (10.549 flozs)",
+                "Note": "Call Bob",
+                "Days to harvest": "none",
+                "Application window": "Dec 2–7",
+            },
+            {"Job #": "", "Acres": ""},
+        ])
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["display_name"], "Robert Schnebly")
+        self.assertEqual(rows[0]["customer"], "Valley Ag Service")
+        spec = bs.job_input_from_form({
+            "job_number": rows[0]["job_number"],
+            "customer": rows[0]["display_name"],
+            "acres": rows[0]["acres"],
+            "gpa": rows[0]["gpa"],
+            "fields_text": rows[0]["fields_text"],
+            "crop": rows[0]["crop"],
+            "pest": rows[0]["pest"],
+            "note": rows[0]["note"],
+            "days_to_harvest": rows[0]["days_to_harvest"],
+            "application_window": rows[0]["application_window"],
+            "products": [
+                {"name": "Patriot", "rate": "0.1", "unit": "ounces", "rei_hours": "4"},
+                {"name": "Stinger", "rate": "10.549", "unit": "flozs", "rei_hours": "12"},
+            ],
+        })
+        plan, _said = bs.plan_job(spec, "Heli4", 64)
+        self.assertEqual(plan.loads, 6)
+        self.assertEqual(plan.gal_per_load, 61)
+        self.assertEqual(plan.top_off, 41)
+        self.assertEqual(plan.batches[0].gallons, 120)
+
+
+class AppHookTests(unittest.TestCase):
+    def test_batch_sheet_follows_the_bnsf_gate(self):
+        source = (ROOT / "app.py").read_text(encoding="utf-8")
+        pilot = source.index('if st.session_state.current_mode == "Pilot":')
+        frat = source.index('st.tabs(["📋 FRAT", "🗂️ FRAT History"])', pilot)
+        block = source[pilot:frat]
+        aircraft = block.index('st.selectbox("Select Aircraft"')
+        far = block.index('st.segmented_control("Operation (FAR Part)"')
+        bnsf = block.index('st.button("BNSF"')
+        drive = block.index('st.selectbox("Drive Name"')
+        button = block.index('st.button("Batch Sheet"')
+        panel = block.index("batch_sheet.render_batch_sheet_panel")
+        self.assertLess(aircraft, far)
+        self.assertLess(far, bnsf)
+        self.assertLess(bnsf, drive)
+        self.assertLess(drive, button)
+        self.assertLess(button, panel)
+        self.assertIn("pilot_menu_batch_sheet", block)
+        self.assertEqual(block.count("batch_sheet.render_batch_sheet_panel"), 1)
+        self.assertIn("import batch_sheet", source)
+        self.assertIn("import fpo_client", source)
+
+    def test_part_137_shows_the_button_and_missing_secrets(self):
+        from streamlit.testing.v1 import AppTest
+        from test_aircraft_weights import offline_app
+
+        at = AppTest.from_string(offline_app(), default_timeout=90).run()
+        self.assertFalse(list(at.exception))
+        self.assertFalse(any(getattr(widget, "key", "") == "pilot_batch_sheet_open_btn" for widget in at.button))
+        self.assertFalse(any(getattr(widget, "label", "") == "Drive Name" for widget in at.selectbox))
+        at.segmented_control[0].set_value("Part 137").run()
+        self.assertFalse(list(at.exception), [str(item) for item in at.exception])
+        self.assertTrue(any(getattr(widget, "key", "") == "pilot_batch_sheet_open_btn" for widget in at.button))
+        drive = next(widget for widget in at.selectbox if widget.label == "Drive Name")
+        self.assertEqual(list(drive.options), ["Heli2", "Heli3", "Heli4"])
+        at.button(key="pilot_batch_sheet_open_btn").click().run()
+        self.assertFalse(list(at.exception), [str(item) for item in at.exception])
+        self.assertTrue(any(
+            "Add FPO_USERNAME and FPO_PASSWORD in the app's Secrets." in (item.value or "")
+            for item in at.error
+        ))
+        at.segmented_control[0].set_value("Part 135").run()
+        self.assertFalse(any(getattr(widget, "key", "") == "pilot_batch_sheet_open_btn" for widget in at.button))
+
+
+if __name__ == "__main__":
+    unittest.main()
