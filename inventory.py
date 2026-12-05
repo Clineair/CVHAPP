@@ -9,6 +9,9 @@ and is not used here.
 
 from __future__ import annotations
 
+import hashlib
+import json
+import re
 import uuid
 from datetime import datetime
 from decimal import Decimal, ROUND_HALF_UP
@@ -41,6 +44,7 @@ KNOWN_PRODUCTS = (
 )
 
 UNITS = ("gal", "qt", "pt", "fl oz", "oz (dry)", "lb", "jug/case")
+TICKET_TYPES = ("jpg", "jpeg", "png", "heic", "webp", "pdf")
 LOCATIONS = ("Heli2", "Heli3", "Heli4", "Shop (891 Prater)")
 OWNERSHIP = ("Customer-provided", "CVH-owned")
 OTHER_PRODUCT = "Other"
@@ -88,6 +92,7 @@ USAGE_COLUMNS = (
     "Source",
 )
 PICKUPS_SHEET = "Inventory_Pickups"
+LOADED_SHEET = "Inventory_Loaded_Jobs"
 PICKUP_COLUMNS = (
     "Entry ID",
     "Timestamp",
@@ -102,6 +107,20 @@ PICKUP_COLUMNS = (
     "initials",
     "released_by",
     "Notes",
+)
+LOADED_COLUMNS = (
+    "Record",
+    "Batch #",
+    "Job #",
+    "Grower",
+    "Customer",
+    "Acres",
+    "Products",
+    "Products JSON",
+    "Provided by",
+    "File hash",
+    "Loaded at",
+    "Jobs summary",
 )
 SPRAY_TRUCKS = ("Heli2", "Heli3", "Heli4")
 
@@ -334,17 +353,126 @@ def supplier_for_jobs(jobs):
     return ""
 
 
-def delivery_lines_for_jobs(jobs):
-    """Same product and unit across the selected jobs becomes one row.
+_SHEET_INVENTORY_UNIT = {
+    "floz": "fl oz",
+    "pint": "pt",
+    "quart": "qt",
+    "gallon": "gal",
+    "ounce": "oz (dry)",
+    "lb": "lb",
+}
+_NEEDED_WORD = {
+    "gal": "gallons",
+    "qt": "qt",
+    "pt": "pt",
+    "fl oz": "fl oz",
+    "oz (dry)": "oz",
+    "lb": "lb",
+    "jug/case": "jug/case",
+}
 
-    Needed is rate per acre times that job's acres, added together. The product
-    name is the same one Job sprayed uses, so a later spray subtracts this delivery.
+
+def inventory_unit_for_sheet(unit):
+    import batch_sheet
+
+    return _SHEET_INVENTORY_UNIT.get(batch_sheet.normalize_unit(str(unit or "")), "")
+
+
+def needed_label(quantity, inventory_unit):
+    word = _NEEDED_WORD.get(inventory_unit, inventory_unit or "")
+    return format_quantity(quantity) + (" " + word if word else "")
+
+
+def _optional_decimal(value):
+    text = str(value if value is not None else "").strip()
+    if not text:
+        return None
+    try:
+        return Decimal(text)
+    except Exception:
+        return None
+
+
+def _needed_from_product(product, acres):
+    """Gallons column when it is above zero. Otherwise Total Volume. Otherwise rate times acres."""
+    name = str(product.get("name") or "").strip()
+    if not name:
+        return None
+    gallons = _optional_decimal(product.get("gallons"))
+    if gallons is not None and gallons > 0:
+        return {"product": name, "needed": gallons, "unit": "gal", "label": needed_label(gallons, "gal")}
+    total = _optional_decimal(product.get("total_volume"))
+    total_unit = str(product.get("total_unit") or "").strip()
+    if total is not None and total_unit:
+        unit = inventory_unit_for_sheet(total_unit)
+        if unit:
+            return {"product": name, "needed": total, "unit": unit, "label": needed_label(total, unit)}
+    rate = _optional_decimal(product.get("rate"))
+    rate_unit = str(product.get("unit") or "").strip()
+    if rate is None or not rate_unit:
+        return None
+    try:
+        acres_d = Decimal(str(acres or "0"))
+    except Exception:
+        acres_d = Decimal(0)
+    quantity = rate * acres_d
+    unit = inventory_unit_for_sheet(rate_unit)
+    if not unit:
+        return None
+    return {"product": name, "needed": quantity, "unit": unit, "label": needed_label(quantity, unit)}
+
+
+def products_needed(job):
+    """One Products Needed row per product on the job."""
+    products = job.get("products") if isinstance(job, dict) else None
+    if products:
+        rows = []
+        for product in products:
+            if not isinstance(product, dict):
+                continue
+            line = _needed_from_product(product, job.get("acres"))
+            if line:
+                rows.append(line)
+        if rows:
+            return rows
+    rows = []
+    for item in spray_amounts(job.get("products_text"), job.get("acres") or "0"):
+        rows.append({
+            "product": item["product"],
+            "needed": item["quantity"],
+            "unit": item["unit"],
+            "label": needed_label(item["quantity"], item["unit"]),
+        })
+    return rows
+
+
+def job_needed_heading(job):
+    name = str(job.get("grower") or job.get("customer") or "Job").strip() or "Job"
+    return name + " Job# " + str(job.get("job_number") or "").strip()
+
+
+def unique_jobs(jobs):
+    """One row per FPO job number. A repeated upload must not count twice."""
+    seen = set()
+    rows = []
+    for job in jobs or []:
+        number = str(job.get("job_number") or "").strip()
+        if not number or number in seen:
+            continue
+        seen.add(number)
+        rows.append(job)
+    return rows
+
+
+def delivery_lines_for_jobs(jobs):
+    """Combined Products Needed. Gallons add together. Ounces add separately.
+
+    The same job number is counted once. Product names match Job sprayed.
     """
     buckets = {}
     order = []
-    for job in jobs or []:
-        acres = Decimal(str(job.get("acres") or "0"))
-        for item in spray_amounts(job.get("products_text"), acres):
+    for job in unique_jobs(jobs):
+        for item in products_needed(job):
             key = (canon_name(item["product"]), item["unit"])
             if key not in buckets:
                 buckets[key] = {
@@ -356,7 +484,7 @@ def delivery_lines_for_jobs(jobs):
                 }
                 order.append(key)
             row = buckets[key]
-            row["needed"] += item["quantity"]
+            row["needed"] += item["needed"]
             number = str(job.get("job_number") or "").strip()
             batch = str(job.get("batch_number") or "").strip()
             if number and number not in row["job_numbers"]:
@@ -368,9 +496,131 @@ def delivery_lines_for_jobs(jobs):
         row = buckets[key]
         row["jobs"] = ", ".join(row["job_numbers"])
         row["batches"] = ", ".join(row["batch_numbers"])
-        row["needed_text"] = format_quantity(row["needed"]) + " " + row["unit"]
+        row["label"] = needed_label(row["needed"], row["unit"])
+        row["needed_text"] = row["label"]
         lines.append(row)
     return lines
+
+
+def file_digest(data):
+    return hashlib.sha256(data or b"").hexdigest()
+
+
+def merge_loaded_jobs(existing, incoming, file_hash=""):
+    """Add a Loading Sheet once. A later file for the same batch adds only new jobs.
+
+    Identity is the batch number plus the FPO job numbers. With no batch number,
+    the file hash is the identity.
+    """
+    existing = unique_jobs(existing)
+    incoming = unique_jobs(incoming)
+    known_numbers = {str(job.get("job_number") or "") for job in existing}
+    known_hashes = {str(job.get("file_hash") or "") for job in existing if job.get("file_hash")}
+    batch_ids = []
+    for job in incoming:
+        batch = str(job.get("batch_number") or "").strip()
+        if batch and batch not in batch_ids:
+            batch_ids.append(batch)
+    if not incoming:
+        note = "That sheet is already loaded — nothing added." if file_hash and file_hash in known_hashes else ""
+        return {"jobs": existing, "added": [], "note": note}
+    if not batch_ids and file_hash and file_hash in known_hashes:
+        return {"jobs": existing, "added": [], "note": "That sheet is already loaded — nothing added."}
+    added = []
+    for job in incoming:
+        if str(job.get("job_number") or "") in known_numbers:
+            continue
+        copy = dict(job)
+        if file_hash:
+            copy["file_hash"] = file_hash
+        added.append(copy)
+        known_numbers.add(str(copy.get("job_number") or ""))
+    if not added:
+        if len(batch_ids) == 1:
+            note = "Batch " + batch_ids[0] + " is already loaded — nothing added."
+        else:
+            note = "Those jobs are already loaded — nothing added."
+        return {"jobs": existing, "added": [], "note": note}
+    note = ""
+    if len(added) < len(incoming):
+        numbers = ", ".join(str(job.get("job_number") or "") for job in added)
+        if len(batch_ids) == 1:
+            note = "Added job " + numbers + " to batch " + batch_ids[0] + "."
+        else:
+            note = "Added job " + numbers + "."
+    return {"jobs": existing + added, "added": added, "note": note}
+
+
+def repeated_delivery_warnings(deliveries, pending):
+    """Job and product pairs that already have a delivery row."""
+    seen = set()
+    for record in deliveries or []:
+        product = canon_name(record.get("Product"))
+        for job in re.split(r"\s*,\s*", str(record.get("Job #") or "")):
+            job = job.strip()
+            if job and product:
+                seen.add((job, product))
+    warnings = []
+    announced = set()
+    for item in pending or []:
+        job = str(item.get("job_number") or "").strip()
+        product = str(item.get("product") or "").strip()
+        key = (job, canon_name(product))
+        if key in seen and key not in announced:
+            announced.add(key)
+            warnings.append(product + " for job " + job + " was already delivered.")
+    return warnings
+
+
+def delivery_repeat_signature(entries):
+    parts = []
+    for entry in entries or []:
+        parts.append("|".join([
+            str(entry.get("job_number") or "").strip(),
+            canon_name(entry.get("product")),
+            format_quantity(entry.get("quantity") or 0),
+            str(entry.get("unit") or "").strip(),
+        ]))
+    return "\n".join(sorted(parts))
+
+
+def last_sheet_text(last):
+    """Plain text for the Last sheet loaded box. Empty record is 'None yet'."""
+    if not last or not (last.get("batch_number") or last.get("jobs")):
+        return "None yet"
+    lines = []
+    batch = str(last.get("batch_number") or "").strip()
+    lines.append("Batch " + batch if batch else "No batch number")
+    for job in last.get("jobs") or []:
+        number = str(job.get("job_number") or "").strip()
+        grower = str(job.get("grower") or "").strip()
+        lines.append((number + " " + grower).strip())
+    loaded = str(last.get("loaded_at") or "").strip()
+    if loaded:
+        lines.append(loaded + " Pacific")
+    return "\n".join(lines)
+
+
+def jobs_summary(jobs):
+    parts = []
+    for job in jobs or []:
+        number = str(job.get("job_number") or "").strip()
+        if not number:
+            continue
+        grower = str(job.get("grower") or "").strip()
+        parts.append((number + " " + grower).strip())
+    return "; ".join(parts)
+
+
+def parse_jobs_summary(text):
+    jobs = []
+    for part in str(text or "").split(";"):
+        part = " ".join(part.split())
+        if not part:
+            continue
+        number, _, grower = part.partition(" ")
+        jobs.append({"job_number": number, "grower": grower})
+    return jobs
 
 
 def delivery_records_for_lines(lines, amounts, units, lots, epas, shared):
@@ -459,6 +709,25 @@ def fifo_vendor(product, deliveries, usages, pickups=None):
     return ordered[0] if ordered else ""
 
 
+def _snapshot_products(products):
+    rows = []
+    for product in products or []:
+        if not isinstance(product, dict):
+            continue
+        name = str(product.get("name") or "").strip()
+        if not name:
+            continue
+        rows.append({
+            "name": name,
+            "rate": str(product.get("rate") or "").strip(),
+            "unit": str(product.get("unit") or "").strip(),
+            "total_volume": str(product.get("total_volume") or "").strip(),
+            "total_unit": str(product.get("total_unit") or "").strip(),
+            "gallons": str(product.get("gallons") or "").strip(),
+        })
+    return rows
+
+
 def snapshot_jobs(jobs, batch_number=""):
     """Plain job rows Inventory can list after a batch sheet or a Loading Sheets PDF."""
     import batch_sheet
@@ -472,8 +741,11 @@ def snapshot_jobs(jobs, batch_number=""):
                 "customer": str(job.get("customer") or "").strip(),
                 "acres": str(job.get("acres") or "").strip(),
                 "products_text": str(job.get("products_text") or "").strip(),
+                "products": _snapshot_products(job.get("products")),
                 "batch_number": str(job.get("batch_number") or batch_number or "").strip(),
                 "provided_by": str(job.get("provided_by") or "").strip(),
+                "file_hash": str(job.get("file_hash") or "").strip(),
+                "loaded_at": str(job.get("loaded_at") or "").strip(),
             })
             continue
         parts = []
@@ -744,6 +1016,115 @@ def save_delivery(record, spreadsheet):
     return record
 
 
+def _products_json(products):
+    return json.dumps(_snapshot_products(products), separators=(",", ":"))
+
+
+def loaded_job_record(job, file_hash="", loaded_at=""):
+    return {
+        "Record": "job",
+        "Batch #": str(job.get("batch_number") or "").strip(),
+        "Job #": str(job.get("job_number") or "").strip(),
+        "Grower": str(job.get("grower") or "").strip(),
+        "Customer": str(job.get("customer") or "").strip(),
+        "Acres": str(job.get("acres") or "").strip(),
+        "Products": str(job.get("products_text") or "").strip(),
+        "Products JSON": _products_json(job.get("products")),
+        "Provided by": str(job.get("provided_by") or "").strip(),
+        "File hash": str(file_hash or job.get("file_hash") or "").strip(),
+        "Loaded at": str(loaded_at or job.get("loaded_at") or "").strip(),
+        "Jobs summary": "",
+    }
+
+
+def last_sheet_record(last):
+    return {
+        "Record": "last",
+        "Batch #": str((last or {}).get("batch_number") or "").strip(),
+        "Job #": "",
+        "Grower": "",
+        "Customer": "",
+        "Acres": "",
+        "Products": "",
+        "Products JSON": "",
+        "Provided by": "",
+        "File hash": str((last or {}).get("file_hash") or "").strip(),
+        "Loaded at": str((last or {}).get("loaded_at") or "").strip(),
+        "Jobs summary": jobs_summary((last or {}).get("jobs")),
+    }
+
+
+def save_loaded_jobs(jobs, spreadsheet, file_hash="", loaded_at=""):
+    if not jobs:
+        return []
+    ws, _created = ensure_inventory_worksheet(spreadsheet, LOADED_SHEET, LOADED_COLUMNS)
+    saved = []
+    for job in jobs:
+        record = loaded_job_record(job, file_hash, loaded_at)
+        _append_record(ws, LOADED_COLUMNS, record)
+        saved.append(record)
+    return saved
+
+
+def save_last_sheet(last, spreadsheet):
+    ws, _created = ensure_inventory_worksheet(spreadsheet, LOADED_SHEET, LOADED_COLUMNS)
+    record = last_sheet_record(last)
+    _append_record(ws, LOADED_COLUMNS, record)
+    return record
+
+
+def load_loaded_records(spreadsheet):
+    ws = _worksheet(spreadsheet, LOADED_SHEET)
+    if ws is None:
+        return []
+    return _records_from_values(ws.get_all_values(), LOADED_COLUMNS)
+
+
+def jobs_from_loaded_records(records):
+    jobs = []
+    for record in records or []:
+        if (record.get("Record") or "job") != "job":
+            continue
+        if not str(record.get("Job #") or "").strip():
+            continue
+        products = []
+        raw = record.get("Products JSON") or ""
+        if raw:
+            try:
+                parsed = json.loads(raw)
+            except Exception:
+                parsed = []
+            if isinstance(parsed, list):
+                products = _snapshot_products(parsed)
+        jobs.append({
+            "job_number": str(record.get("Job #") or "").strip(),
+            "grower": str(record.get("Grower") or "").strip(),
+            "customer": str(record.get("Customer") or "").strip(),
+            "acres": str(record.get("Acres") or "").strip(),
+            "products_text": str(record.get("Products") or "").strip(),
+            "products": products,
+            "batch_number": str(record.get("Batch #") or "").strip(),
+            "provided_by": str(record.get("Provided by") or "").strip(),
+            "file_hash": str(record.get("File hash") or "").strip(),
+            "loaded_at": str(record.get("Loaded at") or "").strip(),
+        })
+    return unique_jobs(jobs)
+
+
+def last_sheet_from_records(records):
+    lasts = [record for record in records or [] if record.get("Record") == "last" and (record.get("Loaded at") or record.get("Batch #") or record.get("Jobs summary"))]
+    if not lasts:
+        return None
+    lasts.sort(key=lambda record: record.get("Loaded at") or "")
+    latest = lasts[-1]
+    return {
+        "batch_number": str(latest.get("Batch #") or "").strip(),
+        "loaded_at": str(latest.get("Loaded at") or "").strip(),
+        "file_hash": str(latest.get("File hash") or "").strip(),
+        "jobs": parse_jobs_summary(latest.get("Jobs summary")),
+    }
+
+
 def build_pickup_record(vendor, product, quantity, unit, picked_up_by_name, initials, released_by="", notes="", when=None, entry_date=None):
     when = when or datetime.now(PACIFIC)
     entry_date = entry_date or pacific_today(when)
@@ -869,6 +1250,7 @@ def render_inventory(drivers, spreadsheet_fn):
     """Log a delivery or show what is on hand. Button rows, no dropdowns."""
     import streamlit as st
 
+    _hydrate_loaded_jobs(spreadsheet_fn)
     mode = st.segmented_control(
         "Inventory",
         ["Log delivery", "On hand", "Job sprayed", "Residual product"],
@@ -907,7 +1289,7 @@ def _sheet_message(exc):
     return (
         "Could not open the inventory sheet. Deliveries and usage are stored on the "
         "CVH FRAT Log spreadsheet (the frat_sheet_id secret, or the sheet named "
-        "CVH FRAT Log) in new tabs Inventory_Deliveries, Inventory_Usage, and Inventory_Pickups. "
+        "CVH FRAT Log) in new tabs Inventory_Deliveries, Inventory_Usage, Inventory_Pickups, and Inventory_Loaded_Jobs. "
         "Share that spreadsheet with the service account as Editor if a save fails."
         + detail
     )
@@ -919,18 +1301,27 @@ def _render_log_form(drivers, spreadsheet_fn):
     if st.session_state.get("inventory_saved"):
         st.success(st.session_state.pop("inventory_saved"))
     st.subheader("From FPO job")
-    st.caption("Upload a Loading Sheets PDF, or use jobs already loaded for Job sprayed. Tap one or more jobs, then type the amount that was delivered.")
-    upload = st.file_uploader(
-        "Upload FPO Loading Sheets PDF",
-        type=["pdf"],
-        key="inventory_delivery_pdf",
-    )
+    st.caption("Upload a Loading Sheets PDF, or use jobs already loaded for Job sprayed. Tap one or more jobs, then type the amount that was delivered. The box starts empty.")
+    if st.session_state.get("inventory_load_note"):
+        st.info(st.session_state.pop("inventory_load_note"))
+    if st.session_state.get("inventory_repeat_warning"):
+        st.warning(st.session_state.get("inventory_repeat_warning"))
+    upload_col, last_col = st.columns(2)
+    with upload_col:
+        upload = st.file_uploader(
+            "Upload FPO Loading Sheets PDF",
+            type=["pdf"],
+            key="inventory_delivery_pdf",
+        )
+    with last_col:
+        st.markdown("**Last sheet loaded**")
+        st.text(last_sheet_text(st.session_state.get("inventory_last_sheet")))
     if upload is not None:
         token = (upload.name, getattr(upload, "size", None))
         if st.session_state.get("inventory_delivery_pdf_token") != token:
             st.session_state["inventory_delivery_pdf_token"] = token
-            _remember_jobs_from_pdf(upload.getvalue())
-    known_jobs = [job for job in (st.session_state.get("inventory_pending_jobs") or []) if job.get("job_number")]
+            _remember_jobs_from_pdf(upload.getvalue(), spreadsheet_fn)
+    known_jobs = unique_jobs(st.session_state.get("inventory_pending_jobs"))
     selected_jobs = []
     if known_jobs:
         labels = {str(job["job_number"]): job_choice_label(job) for job in known_jobs}
@@ -947,28 +1338,42 @@ def _render_log_form(drivers, spreadsheet_fn):
         selected_jobs = [job for job in known_jobs if str(job.get("job_number")) in chosen_numbers]
     else:
         st.info("No FPO jobs yet. Upload a Loading Sheets PDF here, or generate a batch sheet.")
-    lines = delivery_lines_for_jobs(selected_jobs)
     suggested = supplier_for_jobs(selected_jobs)
     source = tuple(str(job.get("job_number") or "") for job in selected_jobs)
     if suggested and st.session_state.get("inventory_fpo_supplier_for") != source:
         st.session_state["inventory_supplier"] = suggested
         st.session_state["inventory_fpo_supplier_for"] = source
     amount_keys = []
-    for line in lines:
-        key = canon_name(line["product"]).replace(" ", "_") + "_" + line["unit"].replace(" ", "_")
-        st.markdown("**" + line["product"] + "**")
-        st.caption("Job needs " + line["needed_text"] + " for " + line["jobs"] + ".")
-        amount_key = "inventory_fpo_qty_" + key
-        unit_key = "inventory_fpo_unit_" + key
-        if unit_key not in st.session_state:
-            st.session_state[unit_key] = line["unit"] if line["unit"] in UNITS else None
-        if amount_key not in st.session_state:
-            st.session_state[amount_key] = 0.0
-        st.number_input("Amount delivered", min_value=0.0, step=0.25, key=amount_key)
-        st.segmented_control("Unit", list(UNITS), key=unit_key, wrap=True)
-        st.text_input("Lot # (optional)", key="inventory_fpo_lot_" + key)
-        st.text_input("EPA Reg # (optional)", key="inventory_fpo_epa_" + key)
-        amount_keys.append(amount_key)
+    entries = []
+    for job in selected_jobs:
+        lines = products_needed(job)
+        if not lines:
+            continue
+        st.markdown("**" + job_needed_heading(job) + "**")
+        st.markdown("Products Needed:")
+        for line in lines:
+            suffix = _entry_suffix(job, line)
+            amount_key = "inventory_fpo_qty_" + suffix
+            unit_key = "inventory_fpo_unit_" + suffix
+            if unit_key not in st.session_state:
+                st.session_state[unit_key] = line["unit"] if line["unit"] in UNITS else None
+            name_col, amount_col = st.columns([3, 2])
+            with name_col:
+                st.markdown(line["product"] + " - " + line["label"])
+            with amount_col:
+                number_kwargs = {"min_value": 0.0, "step": 0.25, "key": amount_key, "placeholder": "Amount"}
+                if amount_key not in st.session_state:
+                    number_kwargs["value"] = None
+                st.number_input("Delivered", **number_kwargs)
+            st.segmented_control("Unit", list(UNITS), key=unit_key, wrap=True)
+            st.text_input("Lot # (optional)", key="inventory_fpo_lot_" + suffix)
+            st.text_input("EPA Reg # (optional)", key="inventory_fpo_epa_" + suffix)
+            amount_keys.append(amount_key)
+            entries.append((job, line, suffix))
+    if len(selected_jobs) > 1:
+        st.markdown("**Combined**")
+        for line in delivery_lines_for_jobs(selected_jobs):
+            st.markdown(line["product"] + " - " + line["label"])
     extra = list(st.session_state.get("inventory_custom_products") or [])
     try:
         for record in load_deliveries(_sheet_call(spreadsheet_fn)):
@@ -996,14 +1401,21 @@ def _render_log_form(drivers, spreadsheet_fn):
     notes = st.text_area("Notes", key="inventory_notes")
     ticket = st.file_uploader(
         "Delivery ticket photo (optional)",
-        type=["jpg", "jpeg", "png", "heic", "webp"],
+        type=list(TICKET_TYPES),
         key="inventory_ticket",
     )
-    st.caption("The photo name is saved with the delivery. The picture itself is not uploaded to Drive yet.")
-    if lines and st.button("Save delivery", key="inventory_fpo_save", type="primary", use_container_width=True):
+    st.caption("A photo or a PDF is fine. The file name is saved with the delivery. The file itself is not uploaded to Drive yet.")
+    if entries and st.button("Save delivery", key="inventory_fpo_save", type="primary", use_container_width=True):
         _save_fpo_job_delivery(
-            lines, supplier, delivered_to, ownership, customer, received_by,
-            notes, ticket, spreadsheet_fn, amount_keys, drivers,
+            entries, supplier, delivered_to, ownership, customer, received_by,
+            notes, ticket, spreadsheet_fn, amount_keys, drivers, confirm=False,
+        )
+    if entries and st.session_state.get("inventory_repeat_warning") and st.button(
+        "Save this delivery anyway", key="inventory_fpo_save_anyway", use_container_width=True,
+    ):
+        _save_fpo_job_delivery(
+            entries, supplier, delivered_to, ownership, customer, received_by,
+            notes, ticket, spreadsheet_fn, amount_keys, drivers, confirm=True,
         )
     with st.expander("Add a product not on a job"):
         _render_manual_product(
@@ -1024,54 +1436,106 @@ def _shared_delivery_missing(supplier, delivered_to, ownership, received_by, dri
     return missing
 
 
-def _save_fpo_job_delivery(lines, supplier, delivered_to, ownership, customer, received_by, notes, ticket, spreadsheet_fn, amount_keys, drivers):
+def _entry_suffix(job, line):
+    number = str(job.get("job_number") or "")
+    name = canon_name(line["product"]).replace(" ", "_")
+    unit = (line["unit"] or "unit").replace(" ", "_")
+    return number + "_" + name + "_" + unit
+
+
+def _pending_fpo_entries(entries):
+    import streamlit as st
+
+    pending = []
+    for job, line, suffix in entries:
+        raw = st.session_state.get("inventory_fpo_qty_" + suffix)
+        try:
+            quantity = Decimal(str(raw)) if raw not in (None, "") else Decimal(0)
+        except Exception:
+            quantity = Decimal(0)
+        if quantity <= 0:
+            continue
+        unit = st.session_state.get("inventory_fpo_unit_" + suffix) or line["unit"]
+        pending.append({
+            "job": job,
+            "line": line,
+            "suffix": suffix,
+            "job_number": str(job.get("job_number") or "").strip(),
+            "product": line["product"],
+            "quantity": quantity,
+            "unit": unit,
+            "lot": st.session_state.get("inventory_fpo_lot_" + suffix, ""),
+            "epa": st.session_state.get("inventory_fpo_epa_" + suffix, ""),
+        })
+    return pending
+
+
+def _save_fpo_job_delivery(entries, supplier, delivered_to, ownership, customer, received_by, notes, ticket, spreadsheet_fn, amount_keys, drivers, confirm=False):
     import streamlit as st
 
     missing = _shared_delivery_missing(supplier, delivered_to, ownership, received_by, drivers)
     if missing:
         st.error("Choose " + ", ".join(missing) + " before saving.")
         return
-    amounts = {}
-    units = {}
-    lots = {}
-    epas = {}
-    for line in lines:
-        key = (canon_name(line["product"]), line["unit"])
-        widget = canon_name(line["product"]).replace(" ", "_") + "_" + line["unit"].replace(" ", "_")
-        amounts[key] = st.session_state.get("inventory_fpo_qty_" + widget, 0)
-        units[key] = st.session_state.get("inventory_fpo_unit_" + widget) or line["unit"]
-        lots[key] = st.session_state.get("inventory_fpo_lot_" + widget, "")
-        epas[key] = st.session_state.get("inventory_fpo_epa_" + widget, "")
-    records = delivery_records_for_lines(
-        lines, amounts, units, lots, epas,
-        {
-            "supplier": supplier,
-            "delivered_to": delivered_to,
-            "ownership": ownership,
-            "customer": customer,
-            "received_by": received_by,
-            "notes": notes,
-            "ticket_filename": getattr(ticket, "name", "") or "",
-            "entry_date": st.session_state.get("inventory_date") or pacific_today(),
-        },
-    )
-    if not records:
+    pending = _pending_fpo_entries(entries)
+    if not pending:
         st.error("Enter an amount delivered for at least one product.")
         return
+    signature = delivery_repeat_signature(pending)
     try:
         spreadsheet = _sheet_call(spreadsheet_fn)
+        existing = load_deliveries(spreadsheet)
+    except Exception as exc:
+        st.error(_sheet_message(exc.__cause__ if isinstance(exc, RuntimeError) and exc.__cause__ else exc))
+        return
+    warnings = repeated_delivery_warnings(existing, pending)
+    if warnings and not (confirm and st.session_state.get("inventory_repeat_signature") == signature):
+        st.session_state["inventory_repeat_warning"] = (
+            " ".join(warnings) + " Save again only if this is another delivery."
+        )
+        st.session_state["inventory_repeat_signature"] = signature
+        st.rerun()
+        return
+    shared = {
+        "supplier": supplier,
+        "delivered_to": delivered_to,
+        "ownership": ownership,
+        "customer": customer,
+        "received_by": received_by,
+        "notes": notes,
+        "ticket_filename": getattr(ticket, "name", "") or "",
+        "entry_date": st.session_state.get("inventory_date") or pacific_today(),
+    }
+    records = []
+    for item in pending:
+        records.append(build_delivery_record(
+            shared["supplier"], item["product"], item["quantity"], item["unit"],
+            shared["delivered_to"], shared["ownership"],
+            customer=shared["customer"],
+            job_number=item["job_number"],
+            batch_number=item["job"].get("batch_number") or "",
+            received_by=shared["received_by"],
+            lot_number=item["lot"],
+            epa_reg=item["epa"],
+            notes=shared["notes"],
+            ticket_filename=shared["ticket_filename"],
+            entry_date=shared["entry_date"],
+        ))
+    try:
         for record in records:
             save_delivery(record, spreadsheet)
     except Exception as exc:
         st.error(_sheet_message(exc.__cause__ if isinstance(exc, RuntimeError) and exc.__cause__ else exc))
         return
     summary = "; ".join(
-        record["Quantity"] + " " + record["Unit"] + " " + record["Product"] + " (jobs " + record["Job #"] + ")"
+        record["Quantity"] + " " + record["Unit"] + " " + record["Product"] + " (job " + record["Job #"] + ")"
         for record in records
     )
     st.session_state["inventory_saved"] = "Saved delivery from " + records[0]["Supplier"] + ": " + summary + "."
+    st.session_state.pop("inventory_repeat_warning", None)
+    st.session_state.pop("inventory_repeat_signature", None)
     for key in amount_keys:
-        st.session_state[key] = 0.0
+        st.session_state[key] = None
     st.rerun()
 
 
@@ -1142,16 +1606,23 @@ def _render_job_sprayed(drivers, spreadsheet_fn):
     if st.session_state.get("inventory_spray_warning"):
         st.warning(st.session_state.pop("inventory_spray_warning"))
     st.caption("A sprayed job is subtracted from the product that was delivered. Upload the Loading Sheets PDF here, or generate a batch sheet first.")
-    upload = st.file_uploader(
-        "Upload FPO Loading Sheets PDF",
-        type=["pdf"],
-        key="inventory_loading_pdf",
-    )
+    if st.session_state.get("inventory_load_note"):
+        st.info(st.session_state.pop("inventory_load_note"))
+    upload_col, last_col = st.columns(2)
+    with upload_col:
+        upload = st.file_uploader(
+            "Upload FPO Loading Sheets PDF",
+            type=["pdf"],
+            key="inventory_loading_pdf",
+        )
+    with last_col:
+        st.markdown("**Last sheet loaded**")
+        st.text(last_sheet_text(st.session_state.get("inventory_last_sheet")))
     if upload is not None:
         token = (upload.name, getattr(upload, "size", None))
         if st.session_state.get("inventory_pdf_token") != token:
             st.session_state["inventory_pdf_token"] = token
-            _remember_jobs_from_pdf(upload.getvalue())
+            _remember_jobs_from_pdf(upload.getvalue(), spreadsheet_fn)
     jobs = list(st.session_state.get("inventory_pending_jobs") or [])
     usages = []
     sheet_error = ""
@@ -1287,7 +1758,7 @@ def _normalized_text(quantity, unit):
     return ""
 
 
-def _remember_jobs_from_pdf(data):
+def _remember_jobs_from_pdf(data, spreadsheet_fn):
     import streamlit as st
     import loading_sheet_pdf
 
@@ -1296,13 +1767,61 @@ def _remember_jobs_from_pdf(data):
     except Exception:
         st.error("Could not read that PDF. Use the Loading Sheets download from the batch page.")
         return
-    jobs = snapshot_jobs(parsed.get("jobs") or [], parsed.get("batch_number") or "")
-    if not jobs:
+    incoming = snapshot_jobs(parsed.get("jobs") or [], parsed.get("batch_number") or "")
+    if not incoming:
         st.error("That PDF did not include any Loading Sheet job pages.")
         return
-    st.session_state["inventory_pending_jobs"] = jobs
+    digest = file_digest(data)
+    result = merge_loaded_jobs(st.session_state.get("inventory_pending_jobs"), incoming, digest)
+    st.session_state["inventory_pending_jobs"] = result["jobs"]
     st.session_state.pop("inventory_spray_job", None)
-    st.success(f"Loaded {len(jobs)} jobs from batch {parsed.get('batch_number') or ''}.")
+    if result["note"]:
+        st.session_state["inventory_load_note"] = result["note"]
+    if not result["added"]:
+        return
+    loaded_at = format_timestamp()
+    for job in result["added"]:
+        job["loaded_at"] = loaded_at
+        job["file_hash"] = digest
+    batch = parsed.get("batch_number") or result["added"][0].get("batch_number") or ""
+    last = {
+        "batch_number": batch,
+        "loaded_at": loaded_at,
+        "file_hash": digest,
+        "jobs": [
+            {"job_number": job.get("job_number") or "", "grower": job.get("grower") or ""}
+            for job in incoming
+        ],
+    }
+    st.session_state["inventory_last_sheet"] = last
+    try:
+        spreadsheet = _sheet_call(spreadsheet_fn)
+        save_loaded_jobs(result["added"], spreadsheet, digest, loaded_at)
+        save_last_sheet(last, spreadsheet)
+    except Exception as exc:
+        st.error(_sheet_message(exc.__cause__ if isinstance(exc, RuntimeError) and exc.__cause__ else exc))
+        return
+    if not result["note"]:
+        st.session_state["inventory_load_note"] = "Loaded " + str(len(result["added"])) + " jobs from batch " + str(batch) + "."
+
+
+def _hydrate_loaded_jobs(spreadsheet_fn):
+    import streamlit as st
+
+    if st.session_state.get("inventory_jobs_hydrated"):
+        return
+    st.session_state["inventory_jobs_hydrated"] = True
+    try:
+        records = load_loaded_records(_sheet_call(spreadsheet_fn))
+    except Exception:
+        return
+    stored = jobs_from_loaded_records(records)
+    current = list(st.session_state.get("inventory_pending_jobs") or [])
+    if stored or current:
+        st.session_state["inventory_pending_jobs"] = merge_loaded_jobs(stored, current).get("jobs") or []
+    last = last_sheet_from_records(records)
+    if last and not st.session_state.get("inventory_last_sheet"):
+        st.session_state["inventory_last_sheet"] = last
 
 
 def _load_stock(spreadsheet_fn):
