@@ -124,6 +124,7 @@ def _parse_job_page(text):
     fields = _line_value(r"Field\s*name\(s\)\s*:\s*(.+)", text)
     grower = _line_value(r"Grower\s*:\s*(.+)", text)
     customer = _line_value(r"Customer\s*:\s*(.+)", text)
+    provided_by = _line_value(r"Product\s+Provided\s+By\s*:\s*(.+)", text)
     comments = _comments(text)
     window = _application_window(text)
     products = _products(text)
@@ -131,6 +132,7 @@ def _parse_job_page(text):
         "job_number": job_number,
         "batch_number": batch_number,
         "customer": customer,
+        "provided_by": provided_by,
         "grower": grower,
         "display_name": grower or customer,
         "crop": crop,

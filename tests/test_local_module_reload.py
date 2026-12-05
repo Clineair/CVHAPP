@@ -86,6 +86,7 @@ class LocalModuleReloadTests(unittest.TestCase):
                 "driver_checklists",
                 "fpo_client",
                 "loading_sheet_pdf",
+                "inventory",
                 "batch_sheet",
             ),
         )
@@ -96,6 +97,7 @@ class LocalModuleReloadTests(unittest.TestCase):
         import driver_checklists
         import fpo_client
         import loading_sheet_pdf
+        import inventory
         import batch_sheet
         self.assertTrue(hasattr(employee_receipts, "vendor_choice_from_text"))
         self.assertTrue(hasattr(bnsf_weather, "locate_milepost"))
@@ -104,6 +106,7 @@ class LocalModuleReloadTests(unittest.TestCase):
         self.assertTrue(hasattr(driver_checklists, "BNSF_HELI2_SPRAY_CHECKLIST"))
         self.assertTrue(hasattr(fpo_client, "login"))
         self.assertTrue(hasattr(loading_sheet_pdf, "parse_loading_sheet_pdf"))
+        self.assertTrue(hasattr(inventory, "on_hand"))
         self.assertTrue(hasattr(batch_sheet, "plan_loads"))
 
     def test_first_sight_records_signature_and_does_not_reload(self):

@@ -18,6 +18,7 @@ import bnsf_notice
 import driver_checklists
 import fpo_client
 import loading_sheet_pdf
+import inventory
 import batch_sheet
 from zoneinfo import ZoneInfo
 
@@ -34,6 +35,7 @@ _LOCAL_HELPER_MODULES = (
     "driver_checklists",
     "fpo_client",
     "loading_sheet_pdf",
+    "inventory",
     "batch_sheet",
 )
 _LOCAL_MODULE_SIGNATURE_CACHE = "_cvhapp_local_module_signatures"
@@ -12591,15 +12593,25 @@ if st.session_state.current_mode == "Pilot":
         if batch_driver not in DRIVERS:
             batch_driver = None
             st.info(batch_sheet.DRIVER_REQUIRED_PROMPT)
-        if st.button("Batch Sheet", key="pilot_batch_sheet_open_btn", type="primary", use_container_width=True):
-            st.session_state.pilot_batch_sheet_open = True
-            batch_gate = batch_sheet.pilot_menu_batch_sheet(selected_aircraft, part, opened=True)
-        if batch_gate["pages"]:
+        menu_col, sheet_col = st.columns(2)
+        with menu_col:
+            if st.button("Inventory", key="pilot_inventory_open_btn", use_container_width=True):
+                st.session_state.pilot_inventory_open = True
+                st.session_state.pilot_batch_sheet_open = False
+        with sheet_col:
+            if st.button("Batch Sheet", key="pilot_batch_sheet_open_btn", type="primary", use_container_width=True):
+                st.session_state.pilot_batch_sheet_open = True
+                st.session_state.pilot_inventory_open = False
+                batch_gate = batch_sheet.pilot_menu_batch_sheet(selected_aircraft, part, opened=True)
+        if st.session_state.get("pilot_inventory_open"):
+            inventory.render_inventory(DRIVERS, _gsheets_spreadsheet)
+        elif batch_gate["pages"]:
             batch_sheet.render_batch_sheet_panel(
                 batch_drive, aircraft_data["registration"], batch_driver
             )
     else:
         st.session_state.pilot_batch_sheet_open = False
+        st.session_state.pilot_inventory_open = False
     st.subheader(f"Aircraft Configuration – {part}")
     empty_weight = aircraft_empty_weight(aircraft_data, part)
     empty_label = "Aircraft empty weight with spray gear" if part == "Part 137" else "Aircraft empty weight"

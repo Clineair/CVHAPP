@@ -196,6 +196,28 @@ class ParseTests(unittest.TestCase):
         self.assertEqual(products["InterLock"].rate_per_acre, Decimal("2.813"))
         self.assertEqual(job["application_window"], "Dec 2\u20137 (assigned Dec 4)")
 
+    def test_product_provided_by_is_kept_for_the_vendor_match(self):
+        page = "\n".join([
+            "Loading Sheet",
+            "Job #: 1001",
+            "Batch #: 3",
+            "Customer: Valley Ag Service",
+            "Product Provided By: Valley Ag Service",
+            "Grower: Casey Nguyen",
+            "Acres: 10",
+            "Crop: Grass Hay Pest: weeds",
+            "Field name(s): 1",
+            "Product(s) Provided by Customer:",
+            "Stinger 1 gallons 10 10 gallons 10.00",
+            "Carrier:",
+            "Water 4 gallons 10 40.00",
+            "GPA: 5.0",
+            "Comments:",
+        ])
+        job = sheets.parse_loading_sheet_pages([page])["jobs"][0]
+        self.assertEqual(job["provided_by"], "Valley Ag Service")
+        self.assertEqual(job["customer"], "Valley Ag Service")
+
     def test_pdf_round_trip_keeps_the_first_job_rates(self):
         parsed = sheets.parse_loading_sheet_pdf(synthetic_pdf(synthetic_pages()))
         first = next(job for job in parsed["jobs"] if job["job_number"] == "3416597")

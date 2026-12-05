@@ -5,6 +5,7 @@ from pathlib import Path
 import unittest
 
 import batch_sheet as bs
+import inventory as inv
 
 ROOT = Path(__file__).resolve().parents[1]
 APPROVED = Path(__file__).resolve().parent / "fixtures" / "batch_85_approved.html"
@@ -331,13 +332,15 @@ class AppHookTests(unittest.TestCase):
         bnsf = block.index('st.button("BNSF"')
         mixtruck = block.index('st.segmented_control(\n            "Mixtruck"')
         driver = block.index('st.segmented_control(\n            "Driver Name"')
+        inventory_button = block.index('st.button("Inventory"')
         button = block.index('st.button("Batch Sheet"')
         panel = block.index("batch_sheet.render_batch_sheet_panel")
         self.assertLess(aircraft, far)
         self.assertLess(far, bnsf)
         self.assertLess(bnsf, mixtruck)
         self.assertLess(mixtruck, driver)
-        self.assertLess(driver, button)
+        self.assertLess(driver, inventory_button)
+        self.assertLess(inventory_button, button)
         self.assertLess(button, panel)
         self.assertIn("list(DRIVERS)", block)
         self.assertIn("batch_sheet.DRIVER_REQUIRED_PROMPT", block)
@@ -386,6 +389,12 @@ class AppHookTests(unittest.TestCase):
         self.assertTrue(any("above any [bracket] line" in (item.value or "") for item in at.error))
         at.button(key="batch_sheet_try_fpo").click().run()
         self.assertTrue(any("above any [bracket] line" in (item.value or "") for item in at.error))
+        self.assertTrue(any(getattr(widget, "key", "") == "pilot_inventory_open_btn" for widget in at.button))
+        at.button(key="pilot_inventory_open_btn").click().run()
+        self.assertFalse(list(at.exception), [str(item) for item in at.exception])
+        self.assertTrue(any(getattr(widget, "label", "") == "Product delivered from" for widget in at.segmented_control))
+        suppliers = next(widget for widget in at.segmented_control if widget.label == "Product delivered from")
+        self.assertEqual(list(suppliers.options), list(inv.SUPPLIERS))
         at.segmented_control[0].set_value("Part 135").run()
         self.assertFalse(any(getattr(widget, "key", "") == "pilot_batch_sheet_open_btn" for widget in at.button))
 
