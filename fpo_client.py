@@ -104,8 +104,9 @@ class FpoError(Exception):
 
 
 class FpoCredentialsMissing(FpoError):
-    def __init__(self):
-        super().__init__("Add FPO_USERNAME and FPO_PASSWORD in the app's Secrets.")
+    def __init__(self, found_keys=None):
+        self.found_keys = tuple(found_keys or ())
+        super().__init__(credentials_missing_message(self.found_keys))
 
 
 class FpoBlocked(FpoError):
@@ -123,28 +124,131 @@ class FpoReadOnlyError(FpoError):
         super().__init__("Refusing to change anything on FPO.")
 
 
+def credentials_missing_message(found_keys=()):
+    """Pilot-facing text. Key names only — never a secret value."""
+    text = (
+        "Put FPO_USERNAME and FPO_PASSWORD at the very top of Secrets, "
+        "above any [bracket] line."
+    )
+    names = []
+    for name in found_keys or ():
+        label = str(name).strip()
+        if label and label not in names:
+            names.append(label)
+    if names:
+        text += " Found key names: " + ", ".join(names) + "."
+    return text
+
+
 def credentials_from_mapping(secrets):
     """Pull the two secret keys. Never echo the values.
 
-    A missing Streamlit secrets file raises when the mapping is read, not when
-    it is handed over. That failure is the same as the keys being absent.
+    Top-level FPO_USERNAME and FPO_PASSWORD win. If Ron pasted them under an
+    existing [section], TOML nested them, so every nested table is searched
+    too. An [fpo] table may use username and password. Names are matched
+    without regard to case. A missing secrets file raises when the mapping is
+    read; that is the same as the keys being absent.
     """
     try:
         if secrets is None:
             raise FpoCredentialsMissing()
-        username = secrets["FPO_USERNAME"]
-        password = secrets["FPO_PASSWORD"]
+        hits = _credential_hits(secrets)
     except FpoCredentialsMissing:
         raise
     except Exception as exc:
         raise FpoCredentialsMissing() from exc
-    if username is None or password is None:
-        raise FpoCredentialsMissing()
-    username = str(username).strip()
-    password = str(password)
-    if not username or not password.strip():
-        raise FpoCredentialsMissing()
-    return username, password
+    username = _pick_credential(hits, "username")
+    password = _pick_credential(hits, "password")
+    if username is not None and password is not None:
+        return username, password
+    raise FpoCredentialsMissing(found_keys=[hit.path for hit in hits])
+
+
+def _credential_hits(mapping):
+    """Every username/password key we recognize, in walk order. Values stay on the hit."""
+    hits = []
+
+    def walk(node, path, section_name):
+        for key, value in _mapping_items(node):
+            key_text = str(key)
+            canon = _canon_key(key_text)
+            here = path + (key_text,)
+            if _is_table(value):
+                walk(value, here, canon)
+                continue
+            role, rank = _credential_role(canon, section_name, path, len(hits))
+            if role is None:
+                continue
+            text = "" if value is None else str(value).strip()
+            hits.append(_CredentialHit(role, text, ".".join(here), rank))
+
+    walk(mapping, (), "")
+    return hits
+
+
+def _credential_role(canon, section_name, path, order):
+    """(role, rank). Lower rank wins. Top-level FPO_* beats a nested copy, which beats [fpo]."""
+    depth = len(path)
+    if canon == "fpo_username":
+        return "username", (0 if depth == 0 else 1, depth, order)
+    if canon == "fpo_password":
+        return "password", (0 if depth == 0 else 1, depth, order)
+    if section_name == "fpo" and canon == "username":
+        return "username", (2, depth, order)
+    if section_name == "fpo" and canon == "password":
+        return "password", (2, depth, order)
+    return None, None
+
+
+def _pick_credential(hits, role):
+    chosen = [hit for hit in hits if hit.role == role and hit.value]
+    if not chosen:
+        return None
+    chosen.sort(key=lambda hit: hit.rank)
+    return chosen[0].value
+
+
+def _canon_key(key):
+    return re.sub(r"[^a-z0-9]+", "_", str(key).strip().casefold()).strip("_")
+
+
+def _is_table(value):
+    if value is None or isinstance(value, (str, bytes, int, float, bool)):
+        return False
+    return callable(getattr(value, "items", None)) or callable(getattr(value, "keys", None))
+
+
+def _mapping_items(mapping):
+    if isinstance(mapping, dict):
+        return list(mapping.items())
+    items = getattr(mapping, "items", None)
+    if callable(items):
+        try:
+            return list(items())
+        except Exception:
+            return []
+    keys = getattr(mapping, "keys", None)
+    if not callable(keys):
+        return []
+    found = []
+    try:
+        key_list = list(keys())
+    except Exception:
+        return []
+    for key in key_list:
+        try:
+            found.append((key, mapping[key]))
+        except Exception:
+            continue
+    return found
+
+
+class _CredentialHit:
+    def __init__(self, role, value, path, rank):
+        self.role = role
+        self.value = value
+        self.path = path
+        self.rank = rank
 
 
 def is_closed_status(status):

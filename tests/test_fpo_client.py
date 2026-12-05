@@ -171,22 +171,98 @@ class _Session(fpo.FpoSession):
 
 
 class CredentialTests(unittest.TestCase):
-    def test_missing_keys_use_the_pilot_message(self):
+    def test_missing_keys_tell_ron_to_use_the_top_of_secrets(self):
         with self.assertRaises(fpo.FpoCredentialsMissing) as caught:
             fpo.credentials_from_mapping({})
-        self.assertEqual(str(caught.exception), "Add FPO_USERNAME and FPO_PASSWORD in the app's Secrets.")
-        with self.assertRaises(fpo.FpoCredentialsMissing):
+        self.assertIn("very top of Secrets", str(caught.exception))
+        self.assertIn("above any [bracket] line", str(caught.exception))
+        self.assertNotIn("Found key names", str(caught.exception))
+        with self.assertRaises(fpo.FpoCredentialsMissing) as blank:
             fpo.credentials_from_mapping({"FPO_USERNAME": "pilot", "FPO_PASSWORD": "  "})
+        self.assertIn("FPO_USERNAME", str(blank.exception))
+        self.assertIn("FPO_PASSWORD", str(blank.exception))
+        self.assertNotIn("pilot", str(blank.exception))
         with self.assertRaises(fpo.FpoCredentialsMissing):
             fpo.credentials_from_mapping(None)
 
-    def test_present_keys_are_returned_and_not_in_the_error_type(self):
+    def test_top_level_keys_are_stripped(self):
         username, password = fpo.credentials_from_mapping({
             "FPO_USERNAME": " pilot ",
             "FPO_PASSWORD": "s3cret",
         })
         self.assertEqual(username, "pilot")
         self.assertEqual(password, "s3cret")
+
+    def test_keys_nested_under_a_section_still_work(self):
+        username, password = fpo.credentials_from_mapping({
+            "timesheet_pin": {
+                "cookie_secret": "not-the-login",
+                "FPO_USERNAME": " nested-user ",
+                "FPO_PASSWORD": " nested-pass ",
+            }
+        })
+        self.assertEqual((username, password), ("nested-user", "nested-pass"))
+
+    def test_deeper_tables_and_case_insensitive_names(self):
+        username, password = fpo.credentials_from_mapping({
+            "outer": {"inner": {"fpo_username": "deep-user", "Fpo-Password": "deep-pass"}}
+        })
+        self.assertEqual((username, password), ("deep-user", "deep-pass"))
+
+    def test_top_level_wins_over_a_nested_copy(self):
+        username, password = fpo.credentials_from_mapping({
+            "FPO_USERNAME": "top-user",
+            "FPO_PASSWORD": "top-pass",
+            "timesheet_pin": {"FPO_USERNAME": "nested-user", "FPO_PASSWORD": "nested-pass"},
+        })
+        self.assertEqual((username, password), ("top-user", "top-pass"))
+
+    def test_shallow_nested_key_wins_over_a_deeper_one(self):
+        username, password = fpo.credentials_from_mapping({
+            "outer": {
+                "FPO_USERNAME": "shallow-user",
+                "FPO_PASSWORD": "shallow-pass",
+                "inner": {"FPO_USERNAME": "deep-user", "FPO_PASSWORD": "deep-pass"},
+            }
+        })
+        self.assertEqual((username, password), ("shallow-user", "shallow-pass"))
+
+    def test_fpo_section_username_and_password(self):
+        username, password = fpo.credentials_from_mapping({
+            "FPO": {"username": " fpo-user ", "password": " fpo-pass "}
+        })
+        self.assertEqual((username, password), ("fpo-user", "fpo-pass"))
+
+    def test_other_sections_username_is_not_the_fpo_login(self):
+        with self.assertRaises(fpo.FpoCredentialsMissing) as caught:
+            fpo.credentials_from_mapping({
+                "timesheet_company_mail": {
+                    "username": "gmail-user",
+                    "password": "gmail-app-password",
+                }
+            })
+        message = str(caught.exception)
+        self.assertNotIn("gmail-user", message)
+        self.assertNotIn("gmail-app-password", message)
+        self.assertNotIn("Found key names", message)
+
+    def test_partial_find_lists_key_names_and_not_values(self):
+        with self.assertRaises(fpo.FpoCredentialsMissing) as caught:
+            fpo.credentials_from_mapping({
+                "timesheet_pin": {"FPO_PASSWORD": "do-not-show-this"}
+            })
+        message = str(caught.exception)
+        self.assertIn("Found key names: timesheet_pin.FPO_PASSWORD", message)
+        self.assertNotIn("do-not-show-this", message)
+        self.assertEqual(caught.exception.found_keys, ("timesheet_pin.FPO_PASSWORD",))
+
+    def test_blank_top_level_falls_through_to_a_nested_value(self):
+        username, password = fpo.credentials_from_mapping({
+            "FPO_USERNAME": "   ",
+            "FPO_PASSWORD": "   ",
+            "notes": {"fpo_username": "real-user", "fpo_password": "real-pass"},
+        })
+        self.assertEqual((username, password), ("real-user", "real-pass"))
 
 
 class LoginFormTests(unittest.TestCase):
