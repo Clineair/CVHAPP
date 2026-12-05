@@ -22,6 +22,7 @@ TRUCKS = {
     "Heli4": {"batch_tank_gal": 200, "pull_gal": 20, "max_loads_per_batch": 10},
 }
 DRIVE_NAMES = ("Heli2", "Heli3", "Heli4")
+DRIVER_REQUIRED_PROMPT = "Select a driver before generating the batch sheet."
 
 # Per-aircraft hopper limit for one load. Unknown tails use the default.
 AIRCRAFT_MAX_LOAD_GAL = {"N893PC": 64}
@@ -495,7 +496,7 @@ def plan_job(job, truck_name, max_load_gal, dry_note_already=False):
     return plan, dry_note_already
 
 
-def render_batch_sheet_html(mixtruck, aircraft, batch_number, jobs, logo_src="flaglogo.png"):
+def render_batch_sheet_html(mixtruck, aircraft, batch_number, jobs, logo_src="flaglogo.png", driver=""):
     """Approved one-page mix sheet. logo_src '' omits the image."""
     tail = tail_number(aircraft)
     max_load = max_load_for(aircraft)
@@ -524,6 +525,11 @@ def render_batch_sheet_html(mixtruck, aircraft, batch_number, jobs, logo_src="fl
         '  <div class="n">Central Valley Helicopters</div>',
         f'  <div class="meta" style="margin-left:40px">Mixtruck: {escape(str(mixtruck))}</div>',
         f'  <div class="meta">Aircraft: {escape(tail)}</div>',
+    ])
+    driver_name = str(driver or "").strip()
+    if driver_name:
+        lines.append(f'  <div class="meta">Driver: {escape(driver_name)}</div>')
+    lines.extend([
         "</div>",
         _jobs_table(jobs, plans),
         "",
@@ -613,7 +619,7 @@ def drive_summary(drive_name, registration):
     )
 
 
-def render_batch_sheet_panel(drive_name, registration):
+def render_batch_sheet_panel(drive_name, registration, driver=""):
     """Pilot panel: FPO batch list, per-job form, HTML and PDF downloads."""
     import streamlit as st
 
@@ -649,7 +655,7 @@ def render_batch_sheet_panel(drive_name, registration):
         with st.expander("Enter a batch by hand"):
             _manual_entry()
     if st.session_state.get("batch_sheet_jobs"):
-        _job_forms(drive_name, registration)
+        _job_forms(drive_name, registration, driver)
 
 
 def _load_fpo_batches():
@@ -874,7 +880,7 @@ def _frame_from_upload(upload):
     return frame
 
 
-def _job_forms(drive_name, registration):
+def _job_forms(drive_name, registration, driver=""):
     import streamlit as st
     jobs = st.session_state.get("batch_sheet_jobs") or []
     active = st.session_state.get("batch_sheet_active_number") or ""
@@ -890,6 +896,10 @@ def _job_forms(drive_name, registration):
         st.session_state["batch_sheet_show_output"] = True
     if not st.session_state.get("batch_sheet_show_output"):
         return
+    driver_name = str(driver or "").strip()
+    if not driver_name:
+        st.error(DRIVER_REQUIRED_PROMPT)
+        return
     if len(ready) != len(jobs):
         st.error("Fix the job rows above before generating the sheet.")
         return
@@ -902,6 +912,7 @@ def _job_forms(drive_name, registration):
             st.session_state.get("batch_sheet_form_number") or active or "batch",
             specs,
             logo_src=logo,
+            driver=driver_name,
         )
     except (ValueError, ArithmeticError) as exc:
         st.error(str(exc))

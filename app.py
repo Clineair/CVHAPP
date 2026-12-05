@@ -12572,7 +12572,7 @@ if st.session_state.current_mode == "Pilot":
     )
     if batch_gate["button"]:
         batch_drive = st.segmented_control(
-            "Drive Name",
+            "Mixtruck",
             list(batch_sheet.DRIVE_NAMES),
             default="Heli4",
             key="batch_sheet_drive",
@@ -12580,11 +12580,22 @@ if st.session_state.current_mode == "Pilot":
         if batch_drive not in batch_sheet.DRIVE_NAMES:
             batch_drive = "Heli4"
         st.caption(batch_sheet.drive_summary(batch_drive, aircraft_data["registration"]))
+        batch_driver = st.segmented_control(
+            "Driver Name",
+            list(DRIVERS),
+            default=None,
+            key="batch_sheet_driver",
+        )
+        if batch_driver not in DRIVERS:
+            batch_driver = None
+            st.info(batch_sheet.DRIVER_REQUIRED_PROMPT)
         if st.button("Batch Sheet", key="pilot_batch_sheet_open_btn", type="primary", use_container_width=True):
             st.session_state.pilot_batch_sheet_open = True
             batch_gate = batch_sheet.pilot_menu_batch_sheet(selected_aircraft, part, opened=True)
         if batch_gate["pages"]:
-            batch_sheet.render_batch_sheet_panel(batch_drive, aircraft_data["registration"])
+            batch_sheet.render_batch_sheet_panel(
+                batch_drive, aircraft_data["registration"], batch_driver
+            )
     else:
         st.session_state.pilot_batch_sheet_open = False
     st.subheader(f"Aircraft Configuration – {part}")
