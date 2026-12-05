@@ -2,6 +2,8 @@
 
 Pilot → choose the aircraft → Operation **Part 137** → **Mixtruck** (Heli2, Heli3, or Heli4) → **Driver Name** → **Batch Sheet**. Heli4 is the default mixtruck. No driver is selected until someone taps one. The names are the IFTA driver list (`DRIVERS` in app.py). Generate asks for a driver if that row is still empty. The sheet header shows Driver next to Mixtruck and Aircraft.
 
+Generating a sheet does not subtract inventory. Mark the job sprayed under Inventory after it is flown. See `docs/INVENTORY.md`.
+
 The usual path is the Loading Sheets PDF. In Flight Plan Online open the batch, tap Loading Sheets, and upload that PDF. The app reads each job page (acres, products, crop, pest, comments, and the application dates) into the same form as before. Sign-in stays on **Try FPO sign-in** and is not attempted by itself. Paste or CSV is under **Enter a batch by hand**.
 
 ## Secrets Ron needs to add

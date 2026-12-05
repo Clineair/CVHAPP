@@ -683,6 +683,7 @@ def _apply_loading_sheet_pdf(data):
         return
     st.session_state["batch_sheet_pdf_warnings"] = list(parsed.get("warnings") or [])
     _store_jobs(parsed["jobs"], parsed.get("batch_number") or "")
+    _remember_inventory_jobs(parsed["jobs"], parsed.get("batch_number") or "")
     st.rerun()
 
 
@@ -885,6 +886,13 @@ def _manual_entry():
         st.rerun()
 
 
+def _remember_inventory_jobs(jobs, batch_number):
+    import streamlit as st
+    import inventory
+
+    st.session_state["inventory_pending_jobs"] = inventory.snapshot_jobs(jobs, batch_number)
+
+
 def _blank_manual_row():
     return {
         "Job #": "",
@@ -946,8 +954,9 @@ def _job_forms(drive_name, registration, driver=""):
     except (ValueError, ArithmeticError) as exc:
         st.error(str(exc))
         return
-    tail = tail_number(registration)
     batch_label = st.session_state.get("batch_sheet_form_number") or active or "batch"
+    _remember_inventory_jobs(specs, batch_label)
+    tail = tail_number(registration)
     safe_batch = re.sub(r"[^A-Za-z0-9._-]+", "_", str(batch_label)).strip("_") or "batch"
     file_stem = f"Mixtruck_{drive_name}_{tail}_Batch_{safe_batch}"
     st.components.v1.html(html, height=720, scrolling=True)
