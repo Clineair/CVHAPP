@@ -1,6 +1,6 @@
 # Batch Sheet
 
-Pilot → choose the aircraft → Operation **Part 137** → **Drive Name** → **Batch Sheet**.
+Pilot → choose the aircraft → Operation **Part 137** → **Drive Name** (Heli2, Heli3, or Heli4) → **Batch Sheet**. Heli4 is the default.
 
 The sheet is the mix card for one AgriSmart Flight Plan Online batch. It lists each job, then the mix for that job: loads, batches, product per batch, mixing order, and REI.
 
@@ -8,16 +8,16 @@ The sheet is the mix card for one AgriSmart Flight Plan Online batch. It lists e
 
 Streamlit Community Cloud → the **CVHAPP** app (not a test app) → Settings → Secrets.
 
-Add these two lines next to the other secrets. Use the AgriSmart login the pilots already use. Do not put the real values in git or in this file.
+Put these two lines at the **very top** of Secrets, above any `[bracket]` line. In TOML, a key written below a `[section]` belongs to that section, and the app used to miss it. Use the AgriSmart login the pilots already use. Do not put the real values in git or in this file.
 
 ```toml
 FPO_USERNAME = "the FPO username"
 FPO_PASSWORD = "the FPO password"
 ```
 
-`secrets.example.toml` has the same keys with placeholders.
+`secrets.example.toml` has the same keys with placeholders, already above the first `[section]`.
 
-If those keys are missing, the app says: **Add FPO_USERNAME and FPO_PASSWORD in the app's Secrets.**
+The app also looks inside nested sections, and an `[fpo]` section with `username` and `password` works. **Try FPO again** reads Secrets again after you save. It never shows the values. If the keys are still missing, the message names only the key names it did find.
 
 The app only signs in and reads batches. It does not create or edit anything on Flight Plan Online.
 
@@ -37,8 +37,8 @@ Aircraft max load defaults to 64 gal. N893PC is 64 gal.
 
 ## Checklist before the first real batch
 
-1. Confirm `FPO_USERNAME` and `FPO_PASSWORD` are in the CVHAPP app secrets, then reboot the app.
-2. Open Pilot, select the aircraft, select Part 137, pick the drive name, and open Batch Sheet.
+1. Put `FPO_USERNAME` and `FPO_PASSWORD` at the top of the CVHAPP app secrets, above any `[bracket]` line. Save, then click **Try FPO again**. A reboot is only needed if that still does not see them.
+2. Open Pilot, select the aircraft, select Part 137, pick Heli2, Heli3, or Heli4, and open Batch Sheet.
 3. The list should show Number, Schedule Date, Status, Pilot, Total Acres, Customers, and Products. Billed and Paid stay hidden until **Show billed and paid** is on.
 4. Load a batch you already know (Batch 85 is the sample in the tests). Check job numbers, acres, growers, and fields.
 5. GPA and each product rate should be filled in from Flight Plan Online. Crop and pest fill in when the job page has them. Fix anything that is blank.

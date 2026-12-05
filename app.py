@@ -12571,7 +12571,15 @@ if st.session_state.current_mode == "Pilot":
         selected_aircraft, part, opened=st.session_state.get("pilot_batch_sheet_open")
     )
     if batch_gate["button"]:
-        batch_drive = st.selectbox("Drive Name", list(batch_sheet.DRIVE_NAMES), key="batch_sheet_drive")
+        batch_drive = st.segmented_control(
+            "Drive Name",
+            list(batch_sheet.DRIVE_NAMES),
+            default="Heli4",
+            key="batch_sheet_drive",
+        )
+        if batch_drive not in batch_sheet.DRIVE_NAMES:
+            batch_drive = "Heli4"
+        st.caption(batch_sheet.drive_summary(batch_drive, aircraft_data["registration"]))
         if st.button("Batch Sheet", key="pilot_batch_sheet_open_btn", type="primary", use_container_width=True):
             st.session_state.pilot_batch_sheet_open = True
             batch_gate = batch_sheet.pilot_menu_batch_sheet(selected_aircraft, part, opened=True)

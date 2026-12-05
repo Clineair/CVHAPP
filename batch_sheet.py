@@ -601,18 +601,22 @@ def job_input_from_form(data):
     )
 
 
-def render_batch_sheet_panel(drive_name, registration):
-    """Pilot panel: FPO batch list, per-job form, HTML and PDF downloads."""
-    import streamlit as st
-
+def drive_summary(drive_name, registration):
+    """One line under the drive buttons: tank, pull, loads, and aircraft max."""
     truck = truck_for(drive_name)
     max_load = max_load_for(registration)
-    st.caption(
+    return (
         f"{drive_name}: batch tank {truck['batch_tank_gal']} gal, "
         f"pull {truck['pull_gal']} gal/load, "
         f"up to {truck['max_loads_per_batch']} loads per batch. "
         f"Aircraft max load {max_load} gal."
     )
+
+
+def render_batch_sheet_panel(drive_name, registration):
+    """Pilot panel: FPO batch list, per-job form, HTML and PDF downloads."""
+    import streamlit as st
+
     if st.button("Try FPO again", key="batch_sheet_refresh"):
         for key in (
             "batch_sheet_fetch_done",
@@ -651,14 +655,16 @@ def render_batch_sheet_panel(drive_name, registration):
 def _load_fpo_batches():
     import streamlit as st
 
-    st.session_state["batch_sheet_fetch_done"] = True
     st.session_state["batch_sheet_blocked"] = False
     st.session_state["batch_sheet_fpo_error"] = ""
     try:
         username, password = fpo_client.credentials_from_mapping(_secrets_mapping())
     except fpo_client.FpoCredentialsMissing as exc:
+        # Do not remember a miss. The next click reads Secrets again.
         st.session_state["batch_sheet_fpo_error"] = str(exc)
+        st.session_state.pop("batch_sheet_fetch_done", None)
         return
+    st.session_state["batch_sheet_fetch_done"] = True
     try:
         session = _session_from_state()
         if _session_has_login(session):
@@ -692,11 +698,19 @@ def requests_cookie_dict(session):
 
 
 def _secrets_mapping():
+    """st.secrets, re-read from disk. A saved miss must not hide a later edit."""
     import streamlit as st
     try:
-        return st.secrets
+        secrets = st.secrets
     except Exception as exc:
         raise fpo_client.FpoCredentialsMissing() from exc
+    reset = getattr(secrets, "_reset", None)
+    if callable(reset):
+        try:
+            reset()
+        except Exception:
+            pass
+    return secrets
 
 
 def _remember_session(session):
