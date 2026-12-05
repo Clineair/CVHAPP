@@ -17,6 +17,7 @@ import bnsf_daily_report
 import bnsf_notice
 import driver_checklists
 import fpo_client
+import loading_sheet_pdf
 import batch_sheet
 from zoneinfo import ZoneInfo
 
@@ -32,6 +33,7 @@ _LOCAL_HELPER_MODULES = (
     "bnsf_notice",
     "driver_checklists",
     "fpo_client",
+    "loading_sheet_pdf",
     "batch_sheet",
 )
 _LOCAL_MODULE_SIGNATURE_CACHE = "_cvhapp_local_module_signatures"

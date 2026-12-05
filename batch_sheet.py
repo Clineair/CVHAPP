@@ -15,6 +15,7 @@ from html import escape
 from pathlib import Path
 
 import fpo_client
+import loading_sheet_pdf
 
 TRUCKS = {
     "Heli2": {"batch_tank_gal": 160, "pull_gal": 20, "max_loads_per_batch": 8},
@@ -620,10 +621,23 @@ def drive_summary(drive_name, registration):
 
 
 def render_batch_sheet_panel(drive_name, registration, driver=""):
-    """Pilot panel: FPO batch list, per-job form, HTML and PDF downloads."""
+    """Pilot panel: Loading Sheets PDF first, then the editable mix form."""
     import streamlit as st
 
-    if st.button("Try FPO again", key="batch_sheet_refresh"):
+    upload = st.file_uploader(
+        "Upload FPO Loading Sheets PDF",
+        type=["pdf"],
+        key="batch_sheet_loading_pdf",
+    )
+    st.caption("In FPO open the batch, tap Loading Sheets, then upload that PDF here.")
+    if upload is not None:
+        token = (upload.name, getattr(upload, "size", None))
+        if st.session_state.get("batch_sheet_pdf_token") != token:
+            st.session_state["batch_sheet_pdf_token"] = token
+            _apply_loading_sheet_pdf(upload.getvalue())
+    for warning in st.session_state.get("batch_sheet_pdf_warnings") or []:
+        st.warning(warning)
+    if st.button("Try FPO sign-in", key="batch_sheet_try_fpo"):
         for key in (
             "batch_sheet_fetch_done",
             "batch_sheet_batches",
@@ -633,29 +647,43 @@ def render_batch_sheet_panel(drive_name, registration, driver=""):
             "fpo_session",
         ):
             st.session_state.pop(key, None)
+        st.session_state["batch_sheet_fpo_requested"] = True
         st.rerun()
-    if not st.session_state.get("batch_sheet_fetch_done"):
-        _load_fpo_batches()
-    error = st.session_state.get("batch_sheet_fpo_error") or ""
-    blocked = bool(st.session_state.get("batch_sheet_blocked"))
-    manual = False
-    if blocked:
-        st.error("FPO blocked the app's sign-in")
-        st.info("Enter the batch by hand. The sheet can still be generated.")
-        manual = True
-    elif error:
-        st.error(error)
-        manual = True
-    else:
-        _show_batch_list()
-        _load_batch_controls()
-    if manual:
+    if st.session_state.get("batch_sheet_fpo_requested"):
+        if not st.session_state.get("batch_sheet_fetch_done"):
+            _load_fpo_batches()
+        error = st.session_state.get("batch_sheet_fpo_error") or ""
+        blocked = bool(st.session_state.get("batch_sheet_blocked"))
+        if blocked:
+            st.error("FPO blocked the app's sign-in")
+        elif error:
+            st.error(error)
+        elif st.session_state.get("batch_sheet_batches") is not None:
+            _show_batch_list()
+            _load_batch_controls()
+    with st.expander("Enter a batch by hand"):
         _manual_entry()
-    elif st.session_state.get("batch_sheet_batches") is not None:
-        with st.expander("Enter a batch by hand"):
-            _manual_entry()
     if st.session_state.get("batch_sheet_jobs"):
         _job_forms(drive_name, registration, driver)
+
+
+def _apply_loading_sheet_pdf(data):
+    import streamlit as st
+    try:
+        parsed = loading_sheet_pdf.parse_loading_sheet_pdf(data)
+    except Exception:
+        st.session_state["batch_sheet_pdf_warnings"] = [
+            "Could not read that PDF. Use the Loading Sheets download from the batch page."
+        ]
+        return
+    if not parsed.get("jobs"):
+        st.session_state["batch_sheet_pdf_warnings"] = [
+            "That PDF did not include any Loading Sheet job pages."
+        ]
+        return
+    st.session_state["batch_sheet_pdf_warnings"] = list(parsed.get("warnings") or [])
+    _store_jobs(parsed["jobs"], parsed.get("batch_number") or "")
+    st.rerun()
 
 
 def _load_fpo_batches():
@@ -666,9 +694,10 @@ def _load_fpo_batches():
     try:
         username, password = fpo_client.credentials_from_mapping(_secrets_mapping())
     except fpo_client.FpoCredentialsMissing as exc:
-        # Do not remember a miss. The next click reads Secrets again.
+        # Remember this attempt so a later rerun does not sign in by itself.
+        # Try FPO sign-in clears the flag and reads Secrets again.
         st.session_state["batch_sheet_fpo_error"] = str(exc)
-        st.session_state.pop("batch_sheet_fetch_done", None)
+        st.session_state["batch_sheet_fetch_done"] = True
         return
     st.session_state["batch_sheet_fetch_done"] = True
     try:

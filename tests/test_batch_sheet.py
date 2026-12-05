@@ -345,6 +345,7 @@ class AppHookTests(unittest.TestCase):
         self.assertEqual(block.count("batch_sheet.render_batch_sheet_panel"), 1)
         self.assertIn("import batch_sheet", source)
         self.assertIn("import fpo_client", source)
+        self.assertIn("import loading_sheet_pdf", source)
 
     def test_part_137_shows_the_button_and_missing_secrets(self):
         from streamlit.testing.v1 import AppTest
@@ -372,12 +373,19 @@ class AppHookTests(unittest.TestCase):
         self.assertTrue(any("batch tank 160 gal" in (item.value or "") and "pull 20" in (item.value or "") for item in at.caption))
         at.button(key="pilot_batch_sheet_open_btn").click().run()
         self.assertFalse(list(at.exception), [str(item) for item in at.exception])
-        self.assertTrue(any("above any [bracket] line" in (item.value or "") for item in at.error))
-        self.assertFalse(at.session_state.get("batch_sheet_fetch_done"))
-        at.button(key="batch_sheet_refresh").click().run()
+        self.assertTrue(any(getattr(widget, "label", "") == "Upload FPO Loading Sheets PDF" for widget in at.get("file_uploader")))
+        self.assertTrue(any(
+            "tap Loading Sheets, then upload that PDF here" in (item.value or "")
+            for item in at.caption
+        ))
+        self.assertFalse(any("above any [bracket] line" in (item.value or "") for item in at.error))
+        self.assertFalse(any("FPO blocked" in (item.value or "") for item in at.error))
+        self.assertFalse(at.session_state.get("batch_sheet_fpo_requested"))
+        at.button(key="batch_sheet_try_fpo").click().run()
         self.assertFalse(list(at.exception), [str(item) for item in at.exception])
         self.assertTrue(any("above any [bracket] line" in (item.value or "") for item in at.error))
-        self.assertFalse(at.session_state.get("batch_sheet_fetch_done"))
+        at.button(key="batch_sheet_try_fpo").click().run()
+        self.assertTrue(any("above any [bracket] line" in (item.value or "") for item in at.error))
         at.segmented_control[0].set_value("Part 135").run()
         self.assertFalse(any(getattr(widget, "key", "") == "pilot_batch_sheet_open_btn" for widget in at.button))
 
