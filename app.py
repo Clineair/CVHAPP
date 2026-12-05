@@ -16,6 +16,8 @@ import bnsf_weather
 import bnsf_daily_report
 import bnsf_notice
 import driver_checklists
+import fpo_client
+import batch_sheet
 from zoneinfo import ZoneInfo
 
 # Helper modules Streamlit can keep stale in sys.modules after a git deploy.
@@ -29,6 +31,8 @@ _LOCAL_HELPER_MODULES = (
     "bnsf_daily_report",
     "bnsf_notice",
     "driver_checklists",
+    "fpo_client",
+    "batch_sheet",
 )
 _LOCAL_MODULE_SIGNATURE_CACHE = "_cvhapp_local_module_signatures"
 
@@ -12563,6 +12567,18 @@ if st.session_state.current_mode == "Pilot":
             )
     else:
         st.session_state.pilot_bnsf_open = False
+    batch_gate = batch_sheet.pilot_menu_batch_sheet(
+        selected_aircraft, part, opened=st.session_state.get("pilot_batch_sheet_open")
+    )
+    if batch_gate["button"]:
+        batch_drive = st.selectbox("Drive Name", list(batch_sheet.DRIVE_NAMES), key="batch_sheet_drive")
+        if st.button("Batch Sheet", key="pilot_batch_sheet_open_btn", type="primary", use_container_width=True):
+            st.session_state.pilot_batch_sheet_open = True
+            batch_gate = batch_sheet.pilot_menu_batch_sheet(selected_aircraft, part, opened=True)
+        if batch_gate["pages"]:
+            batch_sheet.render_batch_sheet_panel(batch_drive, aircraft_data["registration"])
+    else:
+        st.session_state.pilot_batch_sheet_open = False
     st.subheader(f"Aircraft Configuration – {part}")
     empty_weight = aircraft_empty_weight(aircraft_data, part)
     empty_label = "Aircraft empty weight with spray gear" if part == "Part 137" else "Aircraft empty weight"
