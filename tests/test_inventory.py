@@ -194,6 +194,59 @@ class OnHandTests(unittest.TestCase):
         self.assertTrue(empty[0]["empty"])
         self.assertEqual(empty[0]["products"], [])
 
+    def test_fpo_jobs_combine_products_and_skip_zero_amounts(self):
+        jobs = [
+            {
+                "job_number": "1001",
+                "grower": "Casey Nguyen",
+                "customer": "Valley Ag Service",
+                "batch_number": "85",
+                "acres": "10",
+                "products_text": "Stinger (1 gallons); Patriot (0.1 ounces)",
+            },
+            {
+                "job_number": "1002",
+                "grower": "Morgan Ellis",
+                "customer": "Valley Ag Service",
+                "batch_number": "85",
+                "acres": "5",
+                "products_text": "Stinger (1 gallons)",
+            },
+        ]
+        self.assertEqual(inv.supplier_for_jobs(jobs), "Valley Ag")
+        lines = inv.delivery_lines_for_jobs(jobs)
+        by_name = {line["product"]: line for line in lines}
+        self.assertEqual(by_name["Stinger"]["needed"], Decimal(15))
+        self.assertEqual(by_name["Stinger"]["unit"], "gal")
+        self.assertEqual(by_name["Stinger"]["jobs"], "1001, 1002")
+        self.assertEqual(by_name["Patriot"]["needed"], Decimal("1.0"))
+        self.assertEqual(by_name["Patriot"]["jobs"], "1001")
+        spray = {item["product"]: item["unit"] for item in inv.spray_amounts(jobs[0]["products_text"], "10")}
+        self.assertEqual(spray["Stinger"], by_name["Stinger"]["unit"])
+        self.assertEqual(spray["Patriot"], by_name["Patriot"]["unit"])
+        records = inv.delivery_records_for_lines(
+            lines,
+            {
+                (inv.canon_name("Stinger"), "gal"): "4",
+                (inv.canon_name("Patriot"), "oz (dry)"): "0",
+            },
+            {},
+            {},
+            {},
+            {
+                "supplier": "Valley Ag",
+                "delivered_to": "Heli4",
+                "ownership": "Customer-provided",
+                "received_by": "Ron Cline",
+            },
+        )
+        self.assertEqual(len(records), 1)
+        self.assertEqual(records[0]["Product"], "Stinger")
+        self.assertEqual(records[0]["Quantity"], "4")
+        self.assertEqual(records[0]["Job #"], "1001, 1002")
+        self.assertEqual(records[0]["Batch #"], "85")
+        self.assertEqual(records[0]["Customer"], "Valley Ag")
+
 
 if __name__ == "__main__":
     unittest.main()

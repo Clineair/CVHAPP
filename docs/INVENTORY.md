@@ -22,7 +22,13 @@ A delivery ticket photo can be chosen from the camera or the photo library. Only
 
 ## Log delivery
 
-Date defaults to today, Pacific time. Product delivered from is Ferrovia, Valley Ag, McGregor, Midstate, Wilbur Ellis Spokane, Wilbur Ellis Mt Vernon, Helena, and Simplot (`SUPPLIERS` in `inventory.py`). Product buttons start from the batch-sheet names (InterLock, Patriot, Preference, Stinger, Prowl H2O, Crosshair, Whetstone, Panoramic 2 SL) plus any name saved before. **Other** takes a typed name.
+**From FPO job** is at the top. Upload a Loading Sheets PDF, or use jobs already loaded when a batch sheet was generated or a PDF was uploaded for Job sprayed. Tap one or more jobs. The same product on those jobs is one row. It shows how much the jobs need (rate per acre times acres) and a box for the amount that was delivered. The box starts at 0. The unit is a button row, starting as the job's unit. Lot number and EPA number are optional on each row.
+
+Product delivered from, where it went, who owns it, who received it, the ticket photo, and notes apply to the whole delivery. If the Loading Sheet customer or Product Provided By matches one supplier (Valley Ag Service matches Valley Ag), that supplier is selected. **Save delivery** writes one `Inventory_Deliveries` row for each product with an amount above 0, and stores the job numbers on that row. Zeros are skipped. The confirmation lists what was saved. Those product names are the same ones Job sprayed subtracts.
+
+**Add a product not on a job** is the earlier single-product form, folded away until you open it.
+
+Date defaults to today, Pacific time. Product delivered from is Ferrovia, Valley Ag, McGregor, Midstate, Wilbur Ellis Spokane, Wilbur Ellis Mt Vernon, Helena, and Simplot (`SUPPLIERS` in `inventory.py`). On the manual form, product buttons start from the batch-sheet names (InterLock, Patriot, Preference, Stinger, Prowl H2O, Crosshair, Whetstone, Panoramic 2 SL) plus any name saved before. **Other** takes a typed name.
 
 Quantity and a unit: gal, qt, pt, fl oz, oz (dry), lb, or jug/case. Liquids are also stored as gallons (4 qt = 1 gal, 8 pt = 1 gal, 128 fl oz = 1 gal). Dry weight is also stored as pounds (16 oz = 1 lb). jug/case is a count and is not converted.
 

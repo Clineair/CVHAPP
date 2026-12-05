@@ -312,6 +312,100 @@ def spray_usage_rows(job, acres, truck, driver, vendors=None, when=None):
     return rows
 
 
+def job_choice_label(job):
+    number = str(job.get("job_number") or "").strip()
+    grower = str(job.get("grower") or "").strip() or "Job"
+    batch = str(job.get("batch_number") or "").strip()
+    label = number + " — " + grower
+    if batch:
+        label += " (batch " + batch + ")"
+    return label
+
+
+def supplier_for_jobs(jobs):
+    """One supplier when every selected job maps to the same SUPPLIERS name."""
+    found = []
+    for job in jobs or []:
+        matched = match_supplier(job.get("provided_by") or job.get("customer") or "")
+        if matched and matched not in found:
+            found.append(matched)
+    if len(found) == 1:
+        return found[0]
+    return ""
+
+
+def delivery_lines_for_jobs(jobs):
+    """Same product and unit across the selected jobs becomes one row.
+
+    Needed is rate per acre times that job's acres, added together. The product
+    name is the same one Job sprayed uses, so a later spray subtracts this delivery.
+    """
+    buckets = {}
+    order = []
+    for job in jobs or []:
+        acres = Decimal(str(job.get("acres") or "0"))
+        for item in spray_amounts(job.get("products_text"), acres):
+            key = (canon_name(item["product"]), item["unit"])
+            if key not in buckets:
+                buckets[key] = {
+                    "product": item["product"],
+                    "unit": item["unit"],
+                    "needed": Decimal(0),
+                    "job_numbers": [],
+                    "batch_numbers": [],
+                }
+                order.append(key)
+            row = buckets[key]
+            row["needed"] += item["quantity"]
+            number = str(job.get("job_number") or "").strip()
+            batch = str(job.get("batch_number") or "").strip()
+            if number and number not in row["job_numbers"]:
+                row["job_numbers"].append(number)
+            if batch and batch not in row["batch_numbers"]:
+                row["batch_numbers"].append(batch)
+    lines = []
+    for key in order:
+        row = buckets[key]
+        row["jobs"] = ", ".join(row["job_numbers"])
+        row["batches"] = ", ".join(row["batch_numbers"])
+        row["needed_text"] = format_quantity(row["needed"]) + " " + row["unit"]
+        lines.append(row)
+    return lines
+
+
+def delivery_records_for_lines(lines, amounts, units, lots, epas, shared):
+    """One delivery row per product with an amount greater than zero."""
+    records = []
+    for line in lines or []:
+        key = (canon_name(line["product"]), line["unit"])
+        raw = amounts.get(key, 0)
+        try:
+            quantity = Decimal(str(raw or "0"))
+        except Exception:
+            quantity = Decimal(0)
+        if quantity <= 0:
+            continue
+        unit = units.get(key) or line["unit"]
+        records.append(build_delivery_record(
+            shared.get("supplier"),
+            line["product"],
+            quantity,
+            unit,
+            shared.get("delivered_to"),
+            shared.get("ownership"),
+            customer=shared.get("customer") or "",
+            job_number=line.get("jobs") or "",
+            batch_number=line.get("batches") or "",
+            received_by=shared.get("received_by") or "",
+            lot_number=(lots or {}).get(key, ""),
+            epa_reg=(epas or {}).get(key, ""),
+            notes=shared.get("notes") or "",
+            ticket_filename=shared.get("ticket_filename") or "",
+            entry_date=shared.get("entry_date"),
+        ))
+    return records
+
+
 def match_supplier(text):
     """Map a Loading Sheet customer or 'Product Provided By' onto SUPPLIERS.
 
@@ -824,6 +918,57 @@ def _render_log_form(drivers, spreadsheet_fn):
 
     if st.session_state.get("inventory_saved"):
         st.success(st.session_state.pop("inventory_saved"))
+    st.subheader("From FPO job")
+    st.caption("Upload a Loading Sheets PDF, or use jobs already loaded for Job sprayed. Tap one or more jobs, then type the amount that was delivered.")
+    upload = st.file_uploader(
+        "Upload FPO Loading Sheets PDF",
+        type=["pdf"],
+        key="inventory_delivery_pdf",
+    )
+    if upload is not None:
+        token = (upload.name, getattr(upload, "size", None))
+        if st.session_state.get("inventory_delivery_pdf_token") != token:
+            st.session_state["inventory_delivery_pdf_token"] = token
+            _remember_jobs_from_pdf(upload.getvalue())
+    known_jobs = [job for job in (st.session_state.get("inventory_pending_jobs") or []) if job.get("job_number")]
+    selected_jobs = []
+    if known_jobs:
+        labels = {str(job["job_number"]): job_choice_label(job) for job in known_jobs}
+        picked = st.segmented_control(
+            "Jobs",
+            list(labels),
+            selection_mode="multi",
+            default=[],
+            format_func=lambda number: labels.get(str(number), str(number)),
+            key="inventory_fpo_jobs",
+            wrap=True,
+        )
+        chosen_numbers = {str(number) for number in (picked or [])}
+        selected_jobs = [job for job in known_jobs if str(job.get("job_number")) in chosen_numbers]
+    else:
+        st.info("No FPO jobs yet. Upload a Loading Sheets PDF here, or generate a batch sheet.")
+    lines = delivery_lines_for_jobs(selected_jobs)
+    suggested = supplier_for_jobs(selected_jobs)
+    source = tuple(str(job.get("job_number") or "") for job in selected_jobs)
+    if suggested and st.session_state.get("inventory_fpo_supplier_for") != source:
+        st.session_state["inventory_supplier"] = suggested
+        st.session_state["inventory_fpo_supplier_for"] = source
+    amount_keys = []
+    for line in lines:
+        key = canon_name(line["product"]).replace(" ", "_") + "_" + line["unit"].replace(" ", "_")
+        st.markdown("**" + line["product"] + "**")
+        st.caption("Job needs " + line["needed_text"] + " for " + line["jobs"] + ".")
+        amount_key = "inventory_fpo_qty_" + key
+        unit_key = "inventory_fpo_unit_" + key
+        if unit_key not in st.session_state:
+            st.session_state[unit_key] = line["unit"] if line["unit"] in UNITS else None
+        if amount_key not in st.session_state:
+            st.session_state[amount_key] = 0.0
+        st.number_input("Amount delivered", min_value=0.0, step=0.25, key=amount_key)
+        st.segmented_control("Unit", list(UNITS), key=unit_key, wrap=True)
+        st.text_input("Lot # (optional)", key="inventory_fpo_lot_" + key)
+        st.text_input("EPA Reg # (optional)", key="inventory_fpo_epa_" + key)
+        amount_keys.append(amount_key)
     extra = list(st.session_state.get("inventory_custom_products") or [])
     try:
         for record in load_deliveries(_sheet_call(spreadsheet_fn)):
@@ -833,14 +978,6 @@ def _render_log_form(drivers, spreadsheet_fn):
     supplier = st.segmented_control(
         "Product delivered from", list(SUPPLIERS), default=None, key="inventory_supplier", wrap=True,
     )
-    product = st.segmented_control(
-        "Product", product_choices(extra), default=None, key="inventory_product", wrap=True,
-    )
-    other = ""
-    if product == OTHER_PRODUCT:
-        other = st.text_input("Other product", key="inventory_product_other")
-    quantity = st.number_input("Quantity", min_value=0.0, step=0.25, key="inventory_quantity")
-    unit = st.segmented_control("Unit", list(UNITS), default=None, key="inventory_unit", wrap=True)
     delivered_to = st.segmented_control(
         "Delivered to", list(LOCATIONS), default=None, key="inventory_location", wrap=True,
     )
@@ -853,13 +990,9 @@ def _render_log_form(drivers, spreadsheet_fn):
         st.session_state["inventory_date"] = pacific_today()
     st.date_input("Date", key="inventory_date")
     customer = st.text_input("Customer (optional)", key="inventory_customer")
-    job_number = st.text_input("Job # (optional)", key="inventory_job")
-    batch_number = st.text_input("Batch # (optional)", key="inventory_batch")
     received_by = st.segmented_control(
         "Received by", list(drivers or []), default=None, key="inventory_received_by", wrap=True,
     )
-    lot_number = st.text_input("Lot # (optional)", key="inventory_lot")
-    epa_reg = st.text_input("EPA Reg # (optional)", key="inventory_epa")
     notes = st.text_area("Notes", key="inventory_notes")
     ticket = st.file_uploader(
         "Delivery ticket photo (optional)",
@@ -867,25 +1000,109 @@ def _render_log_form(drivers, spreadsheet_fn):
         key="inventory_ticket",
     )
     st.caption("The photo name is saved with the delivery. The picture itself is not uploaded to Drive yet.")
-    if st.button("Save delivery", key="inventory_save", type="primary", use_container_width=True):
+    if lines and st.button("Save delivery", key="inventory_fpo_save", type="primary", use_container_width=True):
+        _save_fpo_job_delivery(
+            lines, supplier, delivered_to, ownership, customer, received_by,
+            notes, ticket, spreadsheet_fn, amount_keys, drivers,
+        )
+    with st.expander("Add a product not on a job"):
+        _render_manual_product(
+            extra, supplier, delivered_to, ownership, customer, received_by, notes, ticket, spreadsheet_fn,
+        )
+
+
+def _shared_delivery_missing(supplier, delivered_to, ownership, received_by, drivers):
+    missing = []
+    if supplier not in SUPPLIERS:
+        missing.append("who delivered it")
+    if delivered_to not in LOCATIONS:
+        missing.append("where it was delivered")
+    if ownership not in OWNERSHIP:
+        missing.append("who owns it")
+    if received_by not in set(drivers or []):
+        missing.append("who received it")
+    return missing
+
+
+def _save_fpo_job_delivery(lines, supplier, delivered_to, ownership, customer, received_by, notes, ticket, spreadsheet_fn, amount_keys, drivers):
+    import streamlit as st
+
+    missing = _shared_delivery_missing(supplier, delivered_to, ownership, received_by, drivers)
+    if missing:
+        st.error("Choose " + ", ".join(missing) + " before saving.")
+        return
+    amounts = {}
+    units = {}
+    lots = {}
+    epas = {}
+    for line in lines:
+        key = (canon_name(line["product"]), line["unit"])
+        widget = canon_name(line["product"]).replace(" ", "_") + "_" + line["unit"].replace(" ", "_")
+        amounts[key] = st.session_state.get("inventory_fpo_qty_" + widget, 0)
+        units[key] = st.session_state.get("inventory_fpo_unit_" + widget) or line["unit"]
+        lots[key] = st.session_state.get("inventory_fpo_lot_" + widget, "")
+        epas[key] = st.session_state.get("inventory_fpo_epa_" + widget, "")
+    records = delivery_records_for_lines(
+        lines, amounts, units, lots, epas,
+        {
+            "supplier": supplier,
+            "delivered_to": delivered_to,
+            "ownership": ownership,
+            "customer": customer,
+            "received_by": received_by,
+            "notes": notes,
+            "ticket_filename": getattr(ticket, "name", "") or "",
+            "entry_date": st.session_state.get("inventory_date") or pacific_today(),
+        },
+    )
+    if not records:
+        st.error("Enter an amount delivered for at least one product.")
+        return
+    try:
+        spreadsheet = _sheet_call(spreadsheet_fn)
+        for record in records:
+            save_delivery(record, spreadsheet)
+    except Exception as exc:
+        st.error(_sheet_message(exc.__cause__ if isinstance(exc, RuntimeError) and exc.__cause__ else exc))
+        return
+    summary = "; ".join(
+        record["Quantity"] + " " + record["Unit"] + " " + record["Product"] + " (jobs " + record["Job #"] + ")"
+        for record in records
+    )
+    st.session_state["inventory_saved"] = "Saved delivery from " + records[0]["Supplier"] + ": " + summary + "."
+    for key in amount_keys:
+        st.session_state[key] = 0.0
+    st.rerun()
+
+
+def _render_manual_product(extra, supplier, delivered_to, ownership, customer, received_by, notes, ticket, spreadsheet_fn):
+    import streamlit as st
+
+    product = st.segmented_control(
+        "Product", product_choices(extra), default=None, key="inventory_product", wrap=True,
+    )
+    other = ""
+    if product == OTHER_PRODUCT:
+        other = st.text_input("Other product", key="inventory_product_other")
+    quantity = st.number_input("Quantity", min_value=0.0, step=0.25, key="inventory_quantity")
+    unit = st.segmented_control("Unit", list(UNITS), default=None, key="inventory_unit", wrap=True)
+    job_number = st.text_input("Job # (optional)", key="inventory_job")
+    batch_number = st.text_input("Batch # (optional)", key="inventory_batch")
+    lot_number = st.text_input("Lot # (optional)", key="inventory_lot")
+    epa_reg = st.text_input("EPA Reg # (optional)", key="inventory_epa")
+    if st.button("Save delivery", key="inventory_save", use_container_width=True):
         chosen = other.strip() if product == OTHER_PRODUCT else product
-        missing = []
-        if supplier not in SUPPLIERS:
-            missing.append("who delivered it")
+        missing = _shared_delivery_missing(supplier, delivered_to, ownership, received_by, [received_by] if received_by else [])
+        if received_by in (None, ""):
+            missing.append("who received it")
         if not chosen:
             missing.append("a product")
         if quantity <= 0:
             missing.append("a quantity")
         if unit not in UNITS:
             missing.append("a unit")
-        if delivered_to not in LOCATIONS:
-            missing.append("where it was delivered")
-        if ownership not in OWNERSHIP:
-            missing.append("who owns it")
-        if received_by not in set(drivers or []):
-            missing.append("who received it")
         if missing:
-            st.error("Choose " + ", ".join(missing) + " before saving.")
+            st.error("Choose " + ", ".join(dict.fromkeys(missing)) + " before saving.")
             return
         record = build_delivery_record(
             supplier, chosen, quantity, unit, delivered_to, ownership,
@@ -910,8 +1127,8 @@ def _render_log_form(drivers, spreadsheet_fn):
                 custom.append(chosen)
             st.session_state["inventory_custom_products"] = custom
         st.session_state["inventory_saved"] = (
-            f"Saved {record['Quantity']} {record['Unit']} of {record['Product']} "
-            f"from {record['Supplier']} to {record['Delivered to']}."
+            "Saved " + record["Quantity"] + " " + record["Unit"] + " of " + record["Product"]
+            + " from " + record["Supplier"] + " to " + record["Delivered to"] + "."
         )
         st.session_state["inventory_quantity"] = 0.0
         st.rerun()
