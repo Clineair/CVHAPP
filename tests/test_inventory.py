@@ -95,21 +95,24 @@ class OnHandTests(unittest.TestCase):
             {"Product": "InterLock", "Delivered to": "Heli4", "Quantity": "2", "Unit": "gal",
              "Ownership": "Customer-provided", "Customer": "Valley Ag", "Supplier": "Valley Ag"},
             {"Product": "Patriot", "Delivered to": "Heli4", "Quantity": "16", "Unit": "oz (dry)",
-             "Ownership": "Customer-provided", "Customer": "Valley Ag"},
-            {"Product": "Stinger", "Delivered to": "Shop (891 Prater)", "Quantity": "1", "Unit": "gal"},
+             "Ownership": "Customer-provided", "Customer": "Valley Ag", "Supplier": "Valley Ag"},
+            {"Product": "Stinger", "Delivered to": "Shop (891 Prater)", "Quantity": "1", "Unit": "gal", "Supplier": "Helena"},
         ]
         usages = [
-            {"Product": "InterLock", "Truck": "Heli4", "Quantity": "128", "Unit": "fl oz", "Status": "Active", "Job #": "1001"},
-            {"Product": "Patriot", "Truck": "Heli4", "Quantity": "8", "Unit": "oz (dry)", "Status": "Active", "Job #": "1001"},
+            {"Product": "InterLock", "Vendor": "Valley Ag", "Truck": "Heli4", "Quantity": "128", "Unit": "fl oz", "Status": "Active", "Job #": "1001"},
+            {"Product": "Patriot", "Vendor": "Valley Ag", "Truck": "Heli4", "Quantity": "8", "Unit": "oz (dry)", "Status": "Active", "Job #": "1001"},
         ]
-        rows = {(row["product"], row["location"]): row for row in inv.on_hand(deliveries, usages)}
-        interlock = rows[("InterLock", "Heli4")]
+        rows = {(row["vendor"], row["product"]): row for row in inv.on_hand(deliveries, usages)}
+        interlock = rows[("Valley Ag", "InterLock")]
         self.assertEqual(interlock["gallons"], Decimal(1))
         self.assertIn("1 gal", interlock["summary"])
-        patriot = rows[("Patriot", "Heli4")]
+        self.assertIn("Heli4", interlock["location"])
+        patriot = rows[("Valley Ag", "Patriot")]
         self.assertEqual(patriot["pounds"], Decimal("0.5"))
         self.assertIn("0.5 lb", patriot["summary"])
-        self.assertEqual(rows[("Stinger", "Shop (891 Prater)")]["gallons"], Decimal(1))
+        self.assertEqual(rows[("Helena", "Stinger")]["gallons"], Decimal(1))
+        self.assertIn("Shop (891 Prater)", rows[("Helena", "Stinger")]["location"])
+        self.assertNotIn(("Valley Ag", "Stinger"), rows)
 
     def test_negative_on_hand_is_reported_and_undo_restores_it(self):
         book = Book({"FRAT Log": [["timestamp"]]})
@@ -146,6 +149,50 @@ class OnHandTests(unittest.TestCase):
         waiting = inv.pending_jobs(jobs, usages)
         self.assertEqual([job["job_number"] for job in waiting], ["2"])
         self.assertEqual(inv.last_spray_group(usages)[0]["Job #"], "1")
+
+    def test_valley_ag_service_maps_to_valley_ag_and_fifo_is_oldest(self):
+        self.assertEqual(inv.match_supplier("Valley Ag Service"), "Valley Ag")
+        self.assertEqual(inv.match_supplier("helena"), "Helena")
+        self.assertEqual(inv.match_supplier("Wilbur Ellis"), "")
+        deliveries = [
+            {"Timestamp": "2026-12-01 08:00:00", "Entry ID": "A", "Supplier": "Helena", "Product": "Stinger", "Quantity": "1", "Unit": "gal", "Delivered to": "Heli2"},
+            {"Timestamp": "2026-12-02 08:00:00", "Entry ID": "B", "Supplier": "Valley Ag", "Product": "Stinger", "Quantity": "4", "Unit": "gal", "Delivered to": "Heli3"},
+        ]
+        self.assertEqual(inv.fifo_vendor("Stinger", deliveries, [], []), "Helena")
+        self.assertEqual(
+            inv.choose_vendor("Stinger", {"customer": "Valley Ag Service"}, deliveries, [], []),
+            "Valley Ag",
+        )
+
+    def test_pickup_subtracts_and_keeps_initials(self):
+        book = Book()
+        inv.save_delivery(inv.build_delivery_record(
+            "McGregor", "Preference", 8, "qt", "Heli2", "Customer-provided", received_by="Ron Cline",
+        ), book)
+        record = inv.build_pickup_record(
+            "McGregor", "Preference", 2, "qt", "Pat Vendor", "pv", released_by="Ron Cline", notes="left on the dock",
+        )
+        self.assertEqual(record["initials"], "PV")
+        self.assertEqual(record["picked_up_by_name"], "Pat Vendor")
+        self.assertEqual(record["released_by"], "Ron Cline")
+        self.assertEqual(inv.normalize_initials("ab"), "AB")
+        self.assertEqual(inv.normalize_initials("A"), "")
+        self.assertEqual(inv.normalize_initials("ABCDE"), "")
+        self.assertTrue(inv.pickup_exceeds_left("9", "8"))
+        inv.save_pickup(record, book)
+        self.assertIn(inv.PICKUPS_SHEET, book.added)
+        left = inv.on_hand(inv.load_deliveries(book), [], inv.load_pickups(book))[0]
+        self.assertEqual(left["vendor"], "McGregor")
+        self.assertEqual(left["left_quantity"], Decimal(6))
+        self.assertEqual(left["unit"], "qt")
+        groups = inv.residual_groups(inv.load_deliveries(book), [], inv.load_pickups(book))
+        self.assertEqual(groups[0]["products"][0]["product"], "Preference")
+        inv.save_pickup(inv.build_pickup_record(
+            "McGregor", "Preference", 6, "qt", "Pat Vendor", "PV",
+        ), book)
+        empty = inv.residual_groups(inv.load_deliveries(book), [], inv.load_pickups(book))
+        self.assertTrue(empty[0]["empty"])
+        self.assertEqual(empty[0]["products"], [])
 
 
 if __name__ == "__main__":

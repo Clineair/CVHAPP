@@ -81,10 +81,27 @@ USAGE_COLUMNS = (
     "Truck",
     "Batch #",
     "Job #",
+    "Vendor",
     "Acres sprayed",
     "Driver",
     "Status",
     "Source",
+)
+PICKUPS_SHEET = "Inventory_Pickups"
+PICKUP_COLUMNS = (
+    "Entry ID",
+    "Timestamp",
+    "Date",
+    "Vendor",
+    "Product",
+    "Quantity",
+    "Unit",
+    "Gallons",
+    "Pounds",
+    "picked_up_by_name",
+    "initials",
+    "released_by",
+    "Notes",
 )
 SPRAY_TRUCKS = ("Heli2", "Heli3", "Heli4")
 
@@ -164,6 +181,14 @@ def product_choices(extra_names=()):
     return names
 
 
+def normalize_initials(text):
+    """2 to 4 letters, saved uppercase. Anything else is not a valid initial."""
+    raw = "".join(str(text or "").split()).upper()
+    if raw.isalpha() and 2 <= len(raw) <= 4:
+        return raw
+    return ""
+
+
 def format_quantity(value):
     number = Decimal(str(value))
     shown = number.quantize(Decimal("0.001"), rounding=ROUND_HALF_UP)
@@ -207,7 +232,7 @@ def build_delivery_record(
 
 def build_usage_record(
     product, quantity, unit, truck, batch_number="", job_number="",
-    acres_sprayed="", driver="", when=None, source="Job sprayed", status="Active",
+    acres_sprayed="", driver="", vendor="", when=None, source="Job sprayed", status="Active",
 ):
     when = when or datetime.now(PACIFIC)
     quantity = Decimal(str(quantity))
@@ -223,6 +248,7 @@ def build_usage_record(
         "Gallons": "" if gallons is None else format_quantity(gallons),
         "Pounds": "" if pounds is None else format_quantity(pounds),
         "Truck": truck,
+        "Vendor": str(vendor or "").strip(),
         "Batch #": str(batch_number or "").strip(),
         "Job #": str(job_number or "").strip(),
         "Acres sprayed": "" if acres_sprayed in ("", None) else format_quantity(acres_sprayed),
@@ -268,9 +294,10 @@ def spray_amounts(products_text, acres):
     return rows
 
 
-def spray_usage_rows(job, acres, truck, driver, when=None):
+def spray_usage_rows(job, acres, truck, driver, vendors=None, when=None):
     """Usage rows for one sprayed job. Quantity is rate times acres sprayed."""
     when = when or datetime.now(PACIFIC)
+    chosen = {_canon_key(name): value for name, value in (vendors or {}).items()}
     rows = []
     for item in spray_amounts(job.get("products_text"), acres):
         rows.append(build_usage_record(
@@ -279,9 +306,63 @@ def spray_usage_rows(job, acres, truck, driver, when=None):
             job_number=job.get("job_number") or "",
             acres_sprayed=acres,
             driver=driver,
+            vendor=chosen.get(_canon_key(item["product"]), ""),
             when=when,
         ))
     return rows
+
+
+def match_supplier(text):
+    """Map a Loading Sheet customer or 'Product Provided By' onto SUPPLIERS.
+
+    'Valley Ag Service' matches Valley Ag. A longer listed name wins. Two
+    equal matches, such as a bare 'Wilbur Ellis', stay unmatched.
+    """
+    key = canon_name(text)
+    if not key:
+        return ""
+    contained = [name for name in SUPPLIERS if canon_name(name) in key or key == canon_name(name)]
+    if contained:
+        contained.sort(key=lambda name: len(canon_name(name)), reverse=True)
+        if len(contained) == 1 or len(canon_name(contained[0])) > len(canon_name(contained[1])):
+            return contained[0]
+        return ""
+    prefixed = [name for name in SUPPLIERS if canon_name(name).startswith(key)]
+    if len(prefixed) == 1:
+        return prefixed[0]
+    return ""
+
+
+def choose_vendor(product, job, deliveries, usages, pickups=None):
+    """Supplier from the job text, otherwise the oldest delivery that still has some left."""
+    matched = match_supplier(job.get("provided_by") or job.get("customer") or "")
+    if matched:
+        return matched
+    return fifo_vendor(product, deliveries, usages, pickups)
+
+
+def fifo_vendor(product, deliveries, usages, pickups=None):
+    left = {
+        canon_name(row["vendor"]): row
+        for row in stock_rows(deliveries, usages, pickups)
+        if canon_name(row["product"]) == canon_name(product)
+    }
+    ordered = []
+    seen = set()
+    for record in sorted(deliveries or [], key=lambda item: (item.get("Timestamp") or "", item.get("Entry ID") or "")):
+        if canon_name(record.get("Product")) != canon_name(product):
+            continue
+        vendor = str(record.get("Supplier") or "").strip()
+        key = canon_name(vendor)
+        if not vendor or key in seen:
+            continue
+        seen.add(key)
+        ordered.append(vendor)
+    for vendor in ordered:
+        row = left.get(canon_name(vendor))
+        if row is not None and row["left_quantity"] > 0:
+            return row["vendor"]
+    return ordered[0] if ordered else ""
 
 
 def snapshot_jobs(jobs, batch_number=""):
@@ -298,6 +379,7 @@ def snapshot_jobs(jobs, batch_number=""):
                 "acres": str(job.get("acres") or "").strip(),
                 "products_text": str(job.get("products_text") or "").strip(),
                 "batch_number": str(job.get("batch_number") or batch_number or "").strip(),
+                "provided_by": str(job.get("provided_by") or "").strip(),
             })
             continue
         parts = []
@@ -310,6 +392,7 @@ def snapshot_jobs(jobs, batch_number=""):
             "acres": format_quantity(job.acres),
             "products_text": "; ".join(parts),
             "batch_number": str(batch_number or "").strip(),
+            "provided_by": "",
         })
     return [row for row in snapshots if row["job_number"]]
 
@@ -346,96 +429,182 @@ def last_spray_group(usages):
     ]
 
 
-def negative_warnings(deliveries, usages, new_rows):
-    """Names that would be below zero after new_rows. Customer-provided matches on product name."""
+def negative_warnings(deliveries, usages, new_rows, pickups=None):
+    """Vendor and product that would be below zero. Matching is by vendor and product name."""
     warnings = []
-    for row in on_hand(deliveries, list(usages or []) + list(new_rows or [])):
-        short = any(qty < 0 for qty in row["units"].values()) or row["gallons"] < 0 or row["pounds"] < 0
+    for row in on_hand(deliveries, list(usages or []) + list(new_rows or []), pickups):
+        short = row["left_quantity"] < 0 or row["gallons"] < 0 or row["pounds"] < 0
         if short:
-            warnings.append(f"{row['product']} at {row['location']} would be {row['summary']}.")
+            warnings.append(f"{row['product']} from {row['vendor']} would be {row['summary']}.")
     return warnings
 
 
-def on_hand(deliveries, usages):
-    """Delivered minus used, by product and location.
+def _canon_key(value):
+    return canon_name(value)
 
-    Liquids sum to gallons and dry products sum to pounds. jug/case is kept
-    as a count and is not converted. Each row also keeps the net of every
-    unit that was logged.
-    """
+
+def _empty_stock(vendor, product):
+    return {
+        "vendor": " ".join(str(vendor or "").split()),
+        "product": " ".join(str(product or "").split()),
+        "locations": [],
+        "delivered_units": {},
+        "sprayed_units": {},
+        "picked_units": {},
+        "delivered_gal": Decimal(0),
+        "sprayed_gal": Decimal(0),
+        "picked_gal": Decimal(0),
+        "delivered_lb": Decimal(0),
+        "sprayed_lb": Decimal(0),
+        "picked_lb": Decimal(0),
+    }
+
+
+def _add_units(store, unit, qty):
+    if qty == 0:
+        return
+    store[unit] = store.get(unit, Decimal(0)) + qty
+
+
+def stock_rows(deliveries, usages, pickups=None):
+    """Delivered, sprayed, and picked up by vendor and product. Location is detail."""
     buckets = {}
 
-    def bucket_for(product, location):
-        key = (canon_name(product), canon_name(location))
+    def bucket_for(vendor, product):
+        key = (canon_name(vendor), canon_name(product))
         if key not in buckets:
-            buckets[key] = {
-                "product": " ".join(str(product or "").split()),
-                "location": " ".join(str(location or "").split()),
-                "units": {},
-                "gallons": Decimal(0),
-                "pounds": Decimal(0),
-            }
+            buckets[key] = _empty_stock(vendor, product)
         return buckets[key]
 
-    def apply(product, location, quantity, unit, sign):
-        if not product or not location:
-            return
-        qty = Decimal(str(quantity or "0")) * sign
+    def add_measure(entry, prefix, quantity, unit):
+        qty = Decimal(str(quantity or "0"))
         if qty == 0:
             return
-        entry = bucket_for(product, location)
         unit_name = str(unit or "").strip()
-        entry["units"][unit_name] = entry["units"].get(unit_name, Decimal(0)) + qty
+        _add_units(entry[prefix + "_units"], unit_name, qty)
         gallons = to_gallons(qty, unit_name)
         pounds = to_pounds(qty, unit_name)
         if gallons is not None:
-            entry["gallons"] += gallons
+            entry[prefix + "_gal"] += gallons
         if pounds is not None:
-            entry["pounds"] += pounds
+            entry[prefix + "_lb"] += pounds
 
     for record in deliveries or []:
-        apply(
-            record.get("Product"),
-            record.get("Delivered to"),
-            record.get("Quantity"),
-            record.get("Unit"),
-            1,
-        )
+        entry = bucket_for(record.get("Supplier"), record.get("Product"))
+        place = " ".join(str(record.get("Delivered to") or "").split())
+        if place and place not in entry["locations"]:
+            entry["locations"].append(place)
+        add_measure(entry, "delivered", record.get("Quantity"), record.get("Unit"))
     for record in usages or []:
         if not usage_is_active(record):
             continue
-        apply(
-            record.get("Product"),
-            record.get("Truck"),
-            record.get("Quantity"),
-            record.get("Unit"),
-            -1,
-        )
+        entry = bucket_for(record.get("Vendor"), record.get("Product"))
+        add_measure(entry, "sprayed", record.get("Quantity"), record.get("Unit"))
+    for record in pickups or []:
+        entry = bucket_for(record.get("Vendor"), record.get("Product"))
+        add_measure(entry, "picked", record.get("Quantity"), record.get("Unit"))
     rows = []
     for entry in buckets.values():
-        entry["units"] = {
-            unit: qty for unit, qty in entry["units"].items() if qty != 0
-        }
-        if not entry["units"] and entry["gallons"] == 0 and entry["pounds"] == 0:
+        if not entry["vendor"] or not entry["product"]:
             continue
-        entry["summary"] = format_on_hand(entry)
+        entry["left_gal"] = entry["delivered_gal"] - entry["sprayed_gal"] - entry["picked_gal"]
+        entry["left_lb"] = entry["delivered_lb"] - entry["sprayed_lb"] - entry["picked_lb"]
+        entry["gallons"] = entry["left_gal"]
+        entry["pounds"] = entry["left_lb"]
+        unit, left_qty = _left_in_logged_unit(entry)
+        entry["unit"] = unit
+        entry["left_quantity"] = left_qty
+        entry["delivered"] = _measure_text(entry["delivered_units"], entry["delivered_gal"], entry["delivered_lb"])
+        entry["sprayed"] = _measure_text(entry["sprayed_units"], entry["sprayed_gal"], entry["sprayed_lb"])
+        entry["picked_up"] = _measure_text(entry["picked_units"], entry["picked_gal"], entry["picked_lb"])
+        entry["amount_left"] = _left_text(entry)
+        entry["summary"] = entry["amount_left"]
+        entry["location"] = ", ".join(entry["locations"])
         rows.append(entry)
-    rows.sort(key=lambda item: (canon_name(item["product"]), canon_name(item["location"])))
+    rows.sort(key=lambda item: (canon_name(item["vendor"]), canon_name(item["product"])))
     return rows
 
 
-def format_on_hand(entry):
-    """Unit nets, then the converted gallons or pounds."""
-    parts = [f"{format_quantity(qty)} {unit}" for unit, qty in entry["units"].items()]
+def on_hand(deliveries, usages, pickups=None):
+    """Delivered minus sprayed minus picked up, by vendor and product."""
+    return [row for row in stock_rows(deliveries, usages, pickups) if row["left_quantity"] != 0]
+
+
+def residual_groups(deliveries, usages, pickups=None):
+    """Vendors, then products that still have some left."""
+    grouped = {}
+    order = []
+    for row in stock_rows(deliveries, usages, pickups):
+        key = canon_name(row["vendor"])
+        if key not in grouped:
+            grouped[key] = {"vendor": row["vendor"], "products": []}
+            order.append(key)
+        if row["left_quantity"] > 0:
+            grouped[key]["products"].append(row)
+    groups = []
+    for key in order:
+        group = grouped[key]
+        group["empty"] = not group["products"]
+        groups.append(group)
+    return groups
+
+
+def _measure_text(units, gallons, pounds):
+    parts = [f"{format_quantity(qty)} {unit}" for unit, qty in units.items() if qty != 0]
     entered = ", ".join(parts) if parts else "0"
     converted = []
-    if entry["gallons"] != 0:
-        converted.append(f"{format_quantity(entry['gallons'])} gal")
-    if entry["pounds"] != 0:
-        converted.append(f"{format_quantity(entry['pounds'])} lb")
+    if gallons != 0:
+        converted.append(f"{format_quantity(gallons)} gal")
+    if pounds != 0:
+        converted.append(f"{format_quantity(pounds)} lb")
+    if not converted or (len(parts) == 1 and parts[0] == (converted[0] if len(converted) == 1 else None)):
+        if not converted:
+            return entered
+    if not parts:
+        return ", ".join(converted) if converted else "0"
     if not converted:
         return entered
     return entered + " = " + ", ".join(converted)
+
+
+def _delivery_units(entry):
+    return [unit for unit, qty in entry["delivered_units"].items() if qty != 0]
+
+
+def _left_in_logged_unit(entry):
+    units = _delivery_units(entry)
+    if len(units) == 1:
+        unit = units[0]
+        if unit in _TO_GALLONS and (entry["delivered_gal"] or entry["sprayed_gal"] or entry["picked_gal"]):
+            return unit, entry["left_gal"] / _TO_GALLONS[unit]
+        if unit in _TO_POUNDS and (entry["delivered_lb"] or entry["sprayed_lb"] or entry["picked_lb"]):
+            return unit, entry["left_lb"] / _TO_POUNDS[unit]
+        net = entry["delivered_units"].get(unit, Decimal(0))
+        net -= entry["sprayed_units"].get(unit, Decimal(0))
+        net -= entry["picked_units"].get(unit, Decimal(0))
+        return unit, net
+    if entry["delivered_gal"] or entry["sprayed_gal"] or entry["picked_gal"]:
+        return "gal", entry["left_gal"]
+    if entry["delivered_lb"] or entry["sprayed_lb"] or entry["picked_lb"]:
+        return "lb", entry["left_lb"]
+    return "jug/case", Decimal(0)
+
+
+def _left_text(entry):
+    text = f"{format_quantity(entry['left_quantity'])} {entry['unit']}"
+    extra = []
+    if entry["unit"] != "gal" and entry["left_gal"] != 0:
+        extra.append(f"{format_quantity(entry['left_gal'])} gal")
+    if entry["unit"] != "lb" and entry["left_lb"] != 0:
+        extra.append(f"{format_quantity(entry['left_lb'])} lb")
+    if extra:
+        return text + " = " + ", ".join(extra)
+    return text
+
+
+def format_on_hand(entry):
+    """Amount left, in the logged unit and in gallons or pounds."""
+    return entry.get("amount_left") or _left_text(entry)
 
 
 def recent_deliveries(deliveries, limit=20):
@@ -481,6 +650,46 @@ def save_delivery(record, spreadsheet):
     return record
 
 
+def build_pickup_record(vendor, product, quantity, unit, picked_up_by_name, initials, released_by="", notes="", when=None, entry_date=None):
+    when = when or datetime.now(PACIFIC)
+    entry_date = entry_date or pacific_today(when)
+    quantity = Decimal(str(quantity))
+    gallons = to_gallons(quantity, unit)
+    pounds = to_pounds(quantity, unit)
+    return {
+        "Entry ID": "PKU-" + uuid.uuid4().hex[:12],
+        "Timestamp": format_timestamp(when),
+        "Date": entry_date.isoformat(),
+        "Vendor": str(vendor or "").strip(),
+        "Product": str(product or "").strip(),
+        "Quantity": format_quantity(quantity),
+        "Unit": unit,
+        "Gallons": "" if gallons is None else format_quantity(gallons),
+        "Pounds": "" if pounds is None else format_quantity(pounds),
+        "picked_up_by_name": " ".join(str(picked_up_by_name or "").split()),
+        "initials": normalize_initials(initials),
+        "released_by": str(released_by or "").strip(),
+        "Notes": str(notes or "").strip(),
+    }
+
+
+def save_pickup(record, spreadsheet):
+    ws, _created = ensure_inventory_worksheet(spreadsheet, PICKUPS_SHEET, PICKUP_COLUMNS)
+    _append_record(ws, PICKUP_COLUMNS, record)
+    return record
+
+
+def load_pickups(spreadsheet):
+    ws = _worksheet(spreadsheet, PICKUPS_SHEET)
+    if ws is None:
+        return []
+    return _records_from_values(ws.get_all_values(), PICKUP_COLUMNS)
+
+
+def pickup_exceeds_left(amount, left):
+    return Decimal(str(amount)) > Decimal(str(left))
+
+
 def save_usage_rows(rows, spreadsheet):
     if not rows:
         return []
@@ -490,14 +699,20 @@ def save_usage_rows(rows, spreadsheet):
     return list(rows)
 
 
-def mark_job_sprayed(job, acres, truck, driver, spreadsheet, when=None):
+def mark_job_sprayed(job, acres, truck, driver, spreadsheet, vendors=None, when=None):
     """Write the spray and return (rows, warnings). Refuses a job that is already active."""
+    deliveries = load_deliveries(spreadsheet)
     usages = load_usage(spreadsheet)
+    pickups = load_pickups(spreadsheet)
     job_number = str(job.get("job_number") or "").strip()
     if job_number in sprayed_job_numbers(usages):
         raise ValueError(f"Job {job_number} is already marked sprayed.")
-    rows = spray_usage_rows(job, acres, truck, driver, when=when)
-    warnings = negative_warnings(load_deliveries(spreadsheet), usages, rows)
+    chosen = dict(vendors or {})
+    if not chosen:
+        for item in spray_amounts(job.get("products_text"), acres):
+            chosen[item["product"]] = choose_vendor(item["product"], job, deliveries, usages, pickups)
+    rows = spray_usage_rows(job, acres, truck, driver, vendors=chosen, when=when)
+    warnings = negative_warnings(deliveries, usages, rows, pickups)
     save_usage_rows(rows, spreadsheet)
     return rows, warnings
 
@@ -562,7 +777,7 @@ def render_inventory(drivers, spreadsheet_fn):
 
     mode = st.segmented_control(
         "Inventory",
-        ["Log delivery", "On hand", "Job sprayed"],
+        ["Log delivery", "On hand", "Job sprayed", "Residual product"],
         default="Log delivery",
         key="inventory_mode",
         wrap=True,
@@ -572,6 +787,9 @@ def render_inventory(drivers, spreadsheet_fn):
         return
     if mode == "Job sprayed":
         _render_job_sprayed(drivers, spreadsheet_fn)
+        return
+    if mode == "Residual product":
+        _render_residual(drivers, spreadsheet_fn)
         return
     _render_log_form(drivers, spreadsheet_fn)
 
@@ -595,7 +813,7 @@ def _sheet_message(exc):
     return (
         "Could not open the inventory sheet. Deliveries and usage are stored on the "
         "CVH FRAT Log spreadsheet (the frat_sheet_id secret, or the sheet named "
-        "CVH FRAT Log) in new tabs Inventory_Deliveries and Inventory_Usage. "
+        "CVH FRAT Log) in new tabs Inventory_Deliveries, Inventory_Usage, and Inventory_Pickups. "
         "Share that spreadsheet with the service account as Editor if a save fails."
         + detail
     )
@@ -767,6 +985,7 @@ def _render_job_sprayed(drivers, spreadsheet_fn):
             st.session_state[acres_key] = 0.0
     acres = st.number_input("Acres sprayed", min_value=0.0, step=0.25, key=acres_key)
     amounts = spray_amounts(job.get("products_text"), acres)
+    deliveries, pickups = _load_stock(spreadsheet_fn)
     if amounts:
         st.dataframe(
             [{
@@ -778,6 +997,17 @@ def _render_job_sprayed(drivers, spreadsheet_fn):
             hide_index=True,
             use_container_width=True,
         )
+        for item in amounts:
+            vendor_key = "inventory_vendor_" + selected + "_" + canon_name(item["product"]).replace(" ", "_")
+            if vendor_key not in st.session_state:
+                guess = choose_vendor(item["product"], job, deliveries, usages, pickups)
+                st.session_state[vendor_key] = guess if guess in SUPPLIERS else None
+            st.segmented_control(
+                "Vendor for " + item["product"],
+                list(SUPPLIERS),
+                key=vendor_key,
+                wrap=True,
+            )
     else:
         st.warning("This job has no products with a rate per acre.")
     truck = st.segmented_control(
@@ -799,9 +1029,21 @@ def _render_job_sprayed(drivers, spreadsheet_fn):
         if not amounts:
             st.error("Nothing to subtract for this job.")
             return
+        vendors = {}
+        missing_vendor = []
+        for item in amounts:
+            vendor_key = "inventory_vendor_" + selected + "_" + canon_name(item["product"]).replace(" ", "_")
+            chosen = st.session_state.get(vendor_key)
+            if chosen not in SUPPLIERS:
+                missing_vendor.append(item["product"])
+            else:
+                vendors[item["product"]] = chosen
+        if missing_vendor:
+            st.error("Choose a vendor for " + ", ".join(missing_vendor) + ".")
+            return
         try:
             _rows, warnings = mark_job_sprayed(
-                job, acres, truck, driver, _sheet_call(spreadsheet_fn),
+                job, acres, truck, driver, _sheet_call(spreadsheet_fn), vendors=vendors,
             )
         except ValueError as exc:
             st.error(str(exc))
@@ -846,6 +1088,136 @@ def _remember_jobs_from_pdf(data):
     st.success(f"Loaded {len(jobs)} jobs from batch {parsed.get('batch_number') or ''}.")
 
 
+def _load_stock(spreadsheet_fn):
+    try:
+        spreadsheet = _sheet_call(spreadsheet_fn)
+        return load_deliveries(spreadsheet), load_pickups(spreadsheet)
+    except Exception:
+        return [], []
+
+
+def _render_residual(drivers, spreadsheet_fn):
+    import streamlit as st
+
+    if st.session_state.get("inventory_pickup_saved"):
+        st.success(st.session_state.pop("inventory_pickup_saved"))
+    if st.session_state.get("inventory_pickup_warning"):
+        st.warning(st.session_state.pop("inventory_pickup_warning"))
+    try:
+        spreadsheet = _sheet_call(spreadsheet_fn)
+        deliveries = load_deliveries(spreadsheet)
+        usages = load_usage(spreadsheet)
+        pickups = load_pickups(spreadsheet)
+    except Exception as exc:
+        st.error(_sheet_message(exc.__cause__ if isinstance(exc, RuntimeError) and exc.__cause__ else exc))
+        return
+    groups = residual_groups(deliveries, usages, pickups)
+    if not groups:
+        st.info("No deliveries yet.")
+        return
+    target = str(st.session_state.get("inventory_pickup_target") or "")
+    for group in groups:
+        st.subheader(group["vendor"])
+        if group["empty"]:
+            st.caption(group["vendor"] + " has nothing left.")
+            continue
+        for product in group["products"]:
+            token = canon_name(group["vendor"]) + "|" + canon_name(product["product"])
+            st.markdown("**" + product["product"] + "**")
+            st.caption(
+                "Delivered " + product["delivered"]
+                + ". Sprayed " + product["sprayed"]
+                + ". Picked up " + product["picked_up"]
+                + ". Amount left " + product["amount_left"]
+                + ("." if not product["location"] else ". Delivered to " + product["location"] + ".")
+            )
+            if st.button("Picked up", key="inventory_pick_btn_" + token.replace(" ", "_").replace("|", "_")):
+                st.session_state["inventory_pickup_target"] = token
+                st.rerun()
+            if target == token:
+                _pickup_form(product, drivers, spreadsheet_fn)
+    st.subheader("Pickup history")
+    if not pickups:
+        st.caption("No pickups yet.")
+        return
+    st.dataframe(
+        [{
+            "Date": record.get("Date") or "",
+            "Vendor": record.get("Vendor") or "",
+            "Product": record.get("Product") or "",
+            "Amount": (record.get("Quantity") or "") + " " + (record.get("Unit") or ""),
+            "Initials": record.get("initials") or "",
+            "Picked up by": record.get("picked_up_by_name") or "",
+            "Released by": record.get("released_by") or "",
+        } for record in recent_deliveries(pickups)],
+        hide_index=True,
+        use_container_width=True,
+    )
+
+
+def _pickup_form(product, drivers, spreadsheet_fn):
+    import streamlit as st
+
+    name = st.text_input("Picked up by (name)", key="inventory_pickup_name_" + canon_name(product["vendor"]) + "_" + canon_name(product["product"]))
+    initials = st.text_input(
+        "Initials",
+        key="inventory_pickup_initials_" + canon_name(product["vendor"]) + "_" + canon_name(product["product"]),
+        max_chars=4,
+    )
+    saved_initials = normalize_initials(initials)
+    if initials and not saved_initials:
+        st.caption("Initials are 2 to 4 letters.")
+    amount_key = "inventory_pickup_amount_" + canon_name(product["vendor"]) + "_" + canon_name(product["product"])
+    if amount_key not in st.session_state:
+        st.session_state[amount_key] = float(product["left_quantity"])
+    amount = st.number_input("Amount picked up", min_value=0.0, step=0.25, key=amount_key)
+    st.caption("Unit: " + product["unit"] + ". Amount left is " + format_quantity(product["left_quantity"]) + " " + product["unit"] + ".")
+    date_key = "inventory_pickup_date_" + canon_name(product["vendor"]) + "_" + canon_name(product["product"])
+    if date_key not in st.session_state:
+        st.session_state[date_key] = pacific_today()
+    st.date_input("Date", key=date_key)
+    released = st.segmented_control(
+        "Released by (CVH)",
+        list(drivers or []),
+        default=None,
+        key="inventory_pickup_released_" + canon_name(product["vendor"]) + "_" + canon_name(product["product"]),
+        wrap=True,
+    )
+    notes = st.text_area(
+        "Notes",
+        key="inventory_pickup_notes_" + canon_name(product["vendor"]) + "_" + canon_name(product["product"]),
+    )
+    ready = bool(str(name or "").strip()) and bool(saved_initials)
+    if st.button("Save", key="inventory_pickup_save_" + canon_name(product["vendor"]) + "_" + canon_name(product["product"]), type="primary", disabled=not ready):
+        if amount <= 0:
+            st.error("Enter the amount picked up.")
+            return
+        over = pickup_exceeds_left(amount, product["left_quantity"])
+        record = build_pickup_record(
+            product["vendor"], product["product"], amount, product["unit"],
+            name, saved_initials,
+            released_by=released or "",
+            notes=notes,
+            entry_date=st.session_state.get(date_key) or pacific_today(),
+        )
+        try:
+            save_pickup(record, _sheet_call(spreadsheet_fn))
+        except Exception as exc:
+            st.error(_sheet_message(exc.__cause__ if isinstance(exc, RuntimeError) and exc.__cause__ else exc))
+            return
+        st.session_state["inventory_pickup_saved"] = (
+            "Saved pickup of " + record["Quantity"] + " " + record["Unit"] + " "
+            + record["Product"] + " from " + record["Vendor"] + ". Initials " + record["initials"] + "."
+        )
+        if over:
+            st.session_state["inventory_pickup_warning"] = (
+                "That was more than the " + format_quantity(product["left_quantity"]) + " "
+                + product["unit"] + " left. It was still saved."
+            )
+        st.session_state["inventory_pickup_target"] = ""
+        st.rerun()
+
+
 def _render_on_hand(spreadsheet_fn):
     import streamlit as st
 
@@ -853,16 +1225,18 @@ def _render_on_hand(spreadsheet_fn):
         spreadsheet = _sheet_call(spreadsheet_fn)
         deliveries = load_deliveries(spreadsheet)
         usages = load_usage(spreadsheet)
+        pickups = load_pickups(spreadsheet)
     except Exception as exc:
         st.error(_sheet_message(exc.__cause__ if isinstance(exc, RuntimeError) and exc.__cause__ else exc))
         return
-    rows = on_hand(deliveries, usages)
+    rows = on_hand(deliveries, usages, pickups)
     st.subheader("On hand")
     if not rows:
         st.info("Nothing on hand yet.")
     else:
         st.dataframe(
             [{
+                "Vendor": row["vendor"],
                 "Product": row["product"],
                 "Location": row["location"],
                 "On hand": row["summary"],
