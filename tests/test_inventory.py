@@ -247,6 +247,114 @@ class OnHandTests(unittest.TestCase):
         self.assertEqual(records[0]["Batch #"], "85")
         self.assertEqual(records[0]["Customer"], "Valley Ag")
 
+    def test_products_needed_uses_gallons_then_total_volume(self):
+        job = {
+            "job_number": "1001",
+            "grower": "Casey Nguyen",
+            "batch_number": "85",
+            "acres": "91",
+            "products": [
+                {"name": "InterLock", "rate": "2.813", "unit": "flozs", "total_volume": "255.98", "total_unit": "flozs", "gallons": "2"},
+                {"name": "Patriot", "rate": "0.1", "unit": "ounces", "total_volume": "9.1", "total_unit": "ounces", "gallons": "0"},
+                {"name": "Preference", "rate": "2.813", "unit": "flozs", "total_volume": "255.98", "total_unit": "flozs", "gallons": "2.00"},
+                {"name": "Stinger", "rate": "10.549", "unit": "flozs", "total_volume": "959.96", "total_unit": "flozs", "gallons": "7.5"},
+                {"name": "Whetstone", "rate": "2", "unit": "pints", "total_volume": "", "total_unit": "", "gallons": ""},
+            ],
+        }
+        lines = {row["product"]: row for row in inv.products_needed(job)}
+        self.assertEqual(inv.job_needed_heading(job), "Casey Nguyen Job# 1001")
+        self.assertEqual(lines["InterLock"]["label"], "2 gallons")
+        self.assertEqual(lines["InterLock"]["unit"], "gal")
+        self.assertEqual(lines["Patriot"]["label"], "9.1 oz")
+        self.assertEqual(lines["Patriot"]["unit"], "oz (dry)")
+        self.assertEqual(lines["Preference"]["label"], "2 gallons")
+        self.assertEqual(lines["Stinger"]["label"], "7.5 gallons")
+        self.assertEqual(lines["Whetstone"]["needed"], Decimal(182))
+        self.assertEqual(lines["Whetstone"]["unit"], "pt")
+        second = {
+            "job_number": "1002",
+            "grower": "Morgan Ellis",
+            "batch_number": "85",
+            "acres": "84",
+            "products": [
+                {"name": "InterLock", "rate": "3", "unit": "gallons", "total_volume": "3.25", "total_unit": "gallons", "gallons": "3.25"},
+                {"name": "Patriot", "rate": "0.1", "unit": "ounces", "total_volume": "13.9", "total_unit": "ounces", "gallons": "0"},
+            ],
+        }
+        doubled = [job, job, second]
+        combined = {row["product"]: row for row in inv.delivery_lines_for_jobs(doubled)}
+        self.assertEqual(combined["InterLock"]["needed"], Decimal("5.25"))
+        self.assertEqual(combined["InterLock"]["label"], "5.25 gallons")
+        self.assertEqual(combined["Patriot"]["needed"], Decimal("23"))
+        self.assertEqual(combined["Patriot"]["label"], "23 oz")
+        self.assertEqual(combined["InterLock"]["jobs"], "1001, 1002")
+
+    def test_same_batch_loads_once_and_a_new_job_is_added(self):
+        first = [
+            {"job_number": "1001", "grower": "Casey Nguyen", "batch_number": "85", "file_hash": "aaa"},
+            {"job_number": "1002", "grower": "Morgan Ellis", "batch_number": "85", "file_hash": "aaa"},
+        ]
+        again = inv.merge_loaded_jobs(first, first, "bbb")
+        self.assertEqual(again["added"], [])
+        self.assertEqual(again["note"], "Batch 85 is already loaded — nothing added.")
+        self.assertEqual([job["job_number"] for job in again["jobs"]], ["1001", "1002"])
+        newer = first + [{"job_number": "1003", "grower": "Riley Chen", "batch_number": "85"}]
+        added = inv.merge_loaded_jobs(first, newer, "ccc")
+        self.assertEqual([job["job_number"] for job in added["added"]], ["1003"])
+        self.assertEqual(added["note"], "Added job 1003 to batch 85.")
+        self.assertEqual([job["job_number"] for job in added["jobs"]], ["1001", "1002", "1003"])
+        no_batch = [{"job_number": "2001", "grower": "Casey Nguyen", "batch_number": "", "file_hash": "hash-1"}]
+        repeat = inv.merge_loaded_jobs(no_batch, [{"job_number": "2002", "grower": "Morgan Ellis", "batch_number": ""}], "hash-1")
+        self.assertEqual(repeat["added"], [])
+        self.assertEqual(repeat["note"], "That sheet is already loaded — nothing added.")
+
+    def test_loaded_jobs_round_trip_and_last_sheet(self):
+        self.assertEqual(inv.last_sheet_text(None), "None yet")
+        job = {
+            "job_number": "1001",
+            "grower": "Casey Nguyen",
+            "customer": "Valley Ag Service",
+            "batch_number": "85",
+            "acres": "91",
+            "products_text": "InterLock (2.813 flozs)",
+            "products": [
+                {"name": "InterLock", "rate": "2.813", "unit": "flozs", "total_volume": "255.98", "total_unit": "flozs", "gallons": "2"},
+            ],
+            "provided_by": "Valley Ag Service",
+        }
+        book = Book()
+        inv.save_loaded_jobs([job], book, "abc", "2026-12-05 14:41:00")
+        last = {
+            "batch_number": "85",
+            "loaded_at": "2026-12-05 14:41:00",
+            "file_hash": "abc",
+            "jobs": [{"job_number": "1001", "grower": "Casey Nguyen"}],
+        }
+        inv.save_last_sheet(last, book)
+        records = inv.load_loaded_records(book)
+        restored = inv.jobs_from_loaded_records(records)
+        self.assertEqual(restored[0]["job_number"], "1001")
+        self.assertEqual(restored[0]["products"][0]["gallons"], "2")
+        self.assertEqual(inv.products_needed(restored[0])[0]["label"], "2 gallons")
+        shown = inv.last_sheet_from_records(records)
+        self.assertEqual(shown["batch_number"], "85")
+        self.assertEqual(shown["jobs"][0]["grower"], "Casey Nguyen")
+        text = inv.last_sheet_text(shown)
+        self.assertIn("Batch 85", text)
+        self.assertIn("1001 Casey Nguyen", text)
+        self.assertIn("2026-12-05 14:41:00 Pacific", text)
+        self.assertIn("pdf", inv.TICKET_TYPES)
+
+    def test_repeat_delivery_warns_for_the_same_job_and_product(self):
+        deliveries = [{"Product": "Stinger", "Job #": "1001", "Quantity": "4", "Unit": "gal"}]
+        pending = [
+            {"job_number": "1001", "product": "Stinger", "quantity": "2", "unit": "gal"},
+            {"job_number": "1002", "product": "Patriot", "quantity": "9.1", "unit": "oz (dry)"},
+        ]
+        warnings = inv.repeated_delivery_warnings(deliveries, pending)
+        self.assertEqual(warnings, ["Stinger for job 1001 was already delivered."])
+        self.assertEqual(inv.repeated_delivery_warnings(deliveries, [pending[1]]), [])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -195,6 +195,14 @@ class ParseTests(unittest.TestCase):
         self.assertNotIn("Water", products)
         self.assertEqual(products["InterLock"].rate_per_acre, Decimal("2.813"))
         self.assertEqual(job["application_window"], "Dec 2\u20137 (assigned Dec 4)")
+        by_name = {item["name"]: item for item in job["products"]}
+        self.assertEqual(by_name["InterLock"]["total_volume"], "255.98")
+        self.assertEqual(by_name["InterLock"]["total_unit"], "flozs")
+        self.assertEqual(by_name["InterLock"]["gallons"], "2")
+        self.assertEqual(by_name["Patriot"]["total_volume"], "9.1")
+        self.assertEqual(by_name["Patriot"]["total_unit"], "ounces")
+        self.assertEqual(by_name["Patriot"]["gallons"], "0")
+        self.assertNotIn("Water", by_name)
 
     def test_product_provided_by_is_kept_for_the_vendor_match(self):
         page = "\n".join([

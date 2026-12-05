@@ -10,21 +10,36 @@ Same spreadsheet the app already uses for FRAT:
 - the sheet named in `frat_sheet_name`, or
 - **CVH FRAT Log**
 
-Two new tabs, created the first time something is saved. Existing tabs are not changed.
+New tabs, created the first time something is saved. Existing tabs are not changed.
 
 - `Inventory_Deliveries` — product that arrived
 - `Inventory_Usage` — product subtracted when a job is marked sprayed, with the vendor
 - `Inventory_Pickups` — residual the vendor's person picked up, with their name, initials, and the CVH driver who released it
+- `Inventory_Loaded_Jobs` — Loading Sheet jobs already loaded, and the last sheet that was loaded. This is what comes back after the app is reopened.
 
 The service account in `gcp_service_account` must be an Editor on that spreadsheet. If FRAT already saves, it already is. If a save fails, share the spreadsheet with that service account as Editor.
 
-A delivery ticket photo can be chosen from the camera or the photo library. Only the file name is stored. The picture is not uploaded to Drive. The receipt uploader is only for employee receipts.
+A delivery ticket can be a photo or a PDF. Only the file name is stored. The file is not uploaded to Drive. The receipt uploader is only for employee receipts.
 
 ## Log delivery
 
-**From FPO job** is at the top. Upload a Loading Sheets PDF, or use jobs already loaded when a batch sheet was generated or a PDF was uploaded for Job sprayed. Tap one or more jobs. The same product on those jobs is one row. It shows how much the jobs need (rate per acre times acres) and a box for the amount that was delivered. The box starts at 0. The unit is a button row, starting as the job's unit. Lot number and EPA number are optional on each row.
+**From FPO job** is at the top. The upload button and **Last sheet loaded** sit side by side (on a phone the last-sheet box drops under the button). The box shows the batch number, each job number with the grower, and the Pacific date and time that sheet was loaded. It reads the saved record, so it is still there after the app is reopened. Before anything has been loaded it says **None yet**.
 
-Product delivered from, where it went, who owns it, who received it, the ticket photo, and notes apply to the whole delivery. If the Loading Sheet customer or Product Provided By matches one supplier (Valley Ag Service matches Valley Ag), that supplier is selected. **Save delivery** writes one `Inventory_Deliveries` row for each product with an amount above 0, and stores the job numbers on that row. Zeros are skipped. The confirmation lists what was saved. Those product names are the same ones Job sprayed subtracts.
+Uploading the same batch again does not add those jobs a second time. The note says **Batch 85 is already loaded — nothing added.** A later sheet for that batch adds only job numbers that were not already there. If the PDF has no batch number, the file itself is the check. Combined totals count each job once.
+
+Tap one or more jobs. Each job is its own block:
+
+Casey Nguyen Job# 1001
+
+Products Needed:
+
+InterLock - 2 gallons
+
+Patriot - 9.1 oz
+
+The amount beside the name is the sheet's Gallons column when that column is above zero, shown as gallons (2.00 becomes 2 gallons, 7.50 becomes 7.5 gallons). When Gallons is 0, the amount is the Total Volume in the printed unit (9.1 ounces becomes 9.1 oz). The delivered box starts empty. The unit buttons start on gal or oz (dry) to match. Lot number and EPA number are optional on each row. With more than one job selected, each job stays listed and a **Combined** block adds gallons together and ounces together.
+
+Product delivered from, where it went, who owns it, who received it, the ticket (photo or PDF), and notes apply to the whole delivery. If the Loading Sheet customer or Product Provided By matches one supplier (Valley Ag Service matches Valley Ag), that supplier is selected. **Save delivery** writes one `Inventory_Deliveries` row for each product with an amount filled in, and stores that job number on the row. Blank boxes are skipped. If that job and product were already saved, the app warns and does not write until **Save this delivery anyway**. A second tap of Save does not silently write another row. The confirmation lists what was saved. Those product names are the same ones Job sprayed subtracts. If the sheet has no Total Volume, the needed amount falls back to rate per acre times acres.
 
 **Add a product not on a job** is the earlier single-product form, folded away until you open it.
 

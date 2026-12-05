@@ -149,7 +149,12 @@ def _parse_job_page(text):
 
 
 def _products(text):
-    """Rate per acre is the first number-plus-unit on a row. Later totals are ignored."""
+    """Each row keeps the rate, the Total Volume, and the Gallons column.
+
+    The first number-plus-unit is the rate per acre. The next number-plus-unit
+    on that row, with no new product name between them, is Total Volume. The
+    bare number after that is the Gallons column.
+    """
     section = _product_section(text)
     found = []
     seen = set()
@@ -163,27 +168,43 @@ def _products(text):
             if not _skip_product_name(line):
                 pending = line
             continue
-        for index, match in enumerate(matches):
+        index = 0
+        while index < len(matches):
+            match = matches[index]
             start = matches[index - 1].end() if index else 0
             name = _trailing_name(line[start:match.start()]) or pending
             pending = ""
-            if index > 0:
-                # A second rate on the same row is the total, not another product,
-                # unless a new name sits between them.
-                if not _trailing_name(line[start:match.start()]):
-                    continue
             if _skip_product_name(name) or not re.match(r"[A-Za-z]", name or ""):
+                index += 1
                 continue
+            product = {
+                "name": name,
+                "rate": _number(match.group(1)),
+                "unit": _clean_unit(match.group(2)),
+                "total_volume": "",
+                "total_unit": "",
+                "gallons": "",
+            }
+            index += 1
+            if index < len(matches) and not _trailing_name(line[match.end():matches[index].start()]):
+                total = matches[index]
+                product["total_volume"] = _number(total.group(1))
+                product["total_unit"] = _clean_unit(total.group(2))
+                product["gallons"] = _leading_number(line[total.end():])
+                index += 1
             key = name.casefold()
             if key in seen:
                 continue
             seen.add(key)
-            found.append({
-                "name": name,
-                "rate": _number(match.group(1)),
-                "unit": _clean_unit(match.group(2)),
-            })
+            found.append(product)
     return found
+
+
+def _leading_number(text):
+    match = re.match(r"\s*(\d+(?:\.\d+)?)", text or "")
+    if not match:
+        return ""
+    return _number(match.group(1))
 
 
 def _trailing_name(prefix):
