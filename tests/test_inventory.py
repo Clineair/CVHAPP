@@ -247,6 +247,26 @@ class OnHandTests(unittest.TestCase):
         self.assertEqual(records[0]["Batch #"], "85")
         self.assertEqual(records[0]["Customer"], "Valley Ag")
 
+    def test_fpo_customer_is_the_grower_and_one_tap_writes_once(self):
+        job = {"job_number": "1001", "grower": "Casey Nguyen"}
+        self.assertEqual(
+            inv.customer_for_job(job, "", "Customer-provided", "Valley Ag"),
+            "Casey Nguyen",
+        )
+        self.assertEqual(
+            inv.customer_for_job(job, "Other grower", "Customer-provided", "Valley Ag"),
+            "Other grower",
+        )
+        self.assertEqual(inv.customer_for_job({}, "", "Customer-provided", "Valley Ag"), "Valley Ag")
+        state = {}
+        self.assertTrue(inv.claim_submission(state, "tap-1", "claim", "written"))
+        self.assertFalse(inv.claim_submission(state, "tap-1", "claim", "written"))
+        inv.release_submission(state, "tap-1", "claim", "written")
+        self.assertTrue(inv.claim_submission(state, "tap-1", "claim", "written"))
+        inv.finish_submission(state, "tap-1", "claim", "written")
+        self.assertFalse(inv.claim_submission(state, "tap-1", "claim", "written"))
+        self.assertTrue(inv.claim_submission(state, "tap-2", "claim", "written"))
+
     def test_products_needed_uses_gallons_then_total_volume(self):
         job = {
             "job_number": "1001",

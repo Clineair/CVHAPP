@@ -183,6 +183,45 @@ def default_customer(ownership, supplier, typed):
     return ""
 
 
+def customer_for_job(job, typed, ownership, supplier):
+    """A typed customer wins. Otherwise the FPO job's grower, then the supplier."""
+    typed = " ".join(str(typed or "").split())
+    if typed:
+        return default_customer(ownership, supplier, typed)
+    grower = str((job or {}).get("grower") or "").strip()
+    if grower:
+        return grower
+    return default_customer(ownership, supplier, "")
+
+
+def claim_submission(state, token, claim_key, written_key):
+    """True only the first time this tap is allowed to write."""
+    token = str(token or "").strip()
+    if not token:
+        return False
+    written = list(state.get(written_key) or [])
+    if token in written or state.get(claim_key) == token:
+        return False
+    state[claim_key] = token
+    return True
+
+
+def finish_submission(state, token, claim_key, written_key):
+    token = str(token or "").strip()
+    written = list(state.get(written_key) or [])
+    if token and token not in written:
+        written.append(token)
+    state[written_key] = written[-30:]
+    state[claim_key] = token
+
+
+def release_submission(state, token, claim_key, written_key):
+    token = str(token or "").strip()
+    written = list(state.get(written_key) or [])
+    if state.get(claim_key) == token and token not in written:
+        state[claim_key] = ""
+
+
 def product_choices(extra_names=()):
     """Known products, then names already typed, then Other."""
     seen = set()
@@ -1295,11 +1334,34 @@ def _sheet_message(exc):
     )
 
 
+def _prepare_delivery_form_state():
+    """Reset saved boxes before any widget is created. One token per tap."""
+    import streamlit as st
+
+    for key in list(st.session_state.pop("inventory_fpo_clear_keys", None) or []):
+        st.session_state.pop(key, None)
+    if st.session_state.pop("inventory_manual_clear", False):
+        st.session_state["inventory_quantity"] = 0.0
+    if st.session_state.pop("inventory_fpo_rotate_token", False):
+        st.session_state["inventory_fpo_submit_token"] = uuid.uuid4().hex
+        st.session_state["inventory_fpo_claim"] = ""
+    if st.session_state.pop("inventory_manual_rotate_token", False):
+        st.session_state["inventory_manual_submit_token"] = uuid.uuid4().hex
+        st.session_state["inventory_manual_claim"] = ""
+    if not st.session_state.get("inventory_fpo_submit_token"):
+        st.session_state["inventory_fpo_submit_token"] = uuid.uuid4().hex
+    if not st.session_state.get("inventory_manual_submit_token"):
+        st.session_state["inventory_manual_submit_token"] = uuid.uuid4().hex
+
+
 def _render_log_form(drivers, spreadsheet_fn):
     import streamlit as st
 
+    _prepare_delivery_form_state()
     if st.session_state.get("inventory_saved"):
-        st.success(st.session_state.pop("inventory_saved"))
+        message = st.session_state.pop("inventory_saved")
+        st.success(message)
+        st.toast(message)
     st.subheader("From FPO job")
     st.caption("Upload a Loading Sheets PDF, or use jobs already loaded for Job sprayed. Tap one or more jobs, then type the amount that was delivered. The box starts empty.")
     if st.session_state.get("inventory_load_note"):
@@ -1396,8 +1458,18 @@ def _render_log_form(drivers, spreadsheet_fn):
     ownership = st.segmented_control(
         "Ownership", list(OWNERSHIP), default=None, key="inventory_ownership", wrap=True,
     )
-    if ownership == "Customer-provided" and supplier in SUPPLIERS:
-        st.caption(f"Customer defaults to {supplier} if you leave it blank.")
+    growers = []
+    for job in selected_jobs:
+        name = str(job.get("grower") or "").strip()
+        if name and name not in growers:
+            growers.append(name)
+    if ownership == "Customer-provided":
+        if len(growers) == 1:
+            st.caption("Customer defaults to " + growers[0] + " if you leave it blank.")
+        elif len(growers) > 1:
+            st.caption("Customer defaults to the grower on each job if you leave it blank.")
+        elif supplier in SUPPLIERS:
+            st.caption("Customer defaults to " + supplier + " if you leave it blank.")
     if "inventory_date" not in st.session_state:
         st.session_state["inventory_date"] = pacific_today()
     st.date_input("Date", key="inventory_date")
@@ -1626,12 +1698,16 @@ def _save_fpo_job_delivery(entries, supplier, delivered_to, ownership, customer,
         "ticket_filename": getattr(ticket, "name", "") or "",
         "entry_date": st.session_state.get("inventory_date") or pacific_today(),
     }
+    token = str(st.session_state.get("inventory_fpo_submit_token") or "")
+    if not claim_submission(st.session_state, token, "inventory_fpo_claim", "inventory_fpo_written"):
+        _finish_fpo_save_ui(amount_keys)
+        return
     records = []
     for item in pending:
         records.append(build_delivery_record(
             shared["supplier"], item["product"], item["quantity"], item["unit"],
             shared["delivered_to"], shared["ownership"],
-            customer=shared["customer"],
+            customer=customer_for_job(item["job"], shared["customer"], shared["ownership"], shared["supplier"]),
             job_number=item["job_number"],
             batch_number=item["job"].get("batch_number") or "",
             received_by=shared["received_by"],
@@ -1645,17 +1721,22 @@ def _save_fpo_job_delivery(entries, supplier, delivered_to, ownership, customer,
         for record in records:
             save_delivery(record, spreadsheet)
     except Exception as exc:
+        release_submission(st.session_state, token, "inventory_fpo_claim", "inventory_fpo_written")
         st.error(_sheet_message(exc.__cause__ if isinstance(exc, RuntimeError) and exc.__cause__ else exc))
         return
-    summary = "; ".join(
-        record["Quantity"] + " " + record["Unit"] + " " + record["Product"] + " (job " + record["Job #"] + ")"
-        for record in records
-    )
-    st.session_state["inventory_saved"] = "Saved delivery from " + records[0]["Supplier"] + ": " + summary + "."
+    finish_submission(st.session_state, token, "inventory_fpo_claim", "inventory_fpo_written")
+    _finish_fpo_save_ui(amount_keys)
+
+
+def _finish_fpo_save_ui(amount_keys):
+    """Queue a form reset. Widget keys are cleared on the next run, before they are created."""
+    import streamlit as st
+
+    st.session_state["inventory_saved"] = "Delivery saved"
     st.session_state.pop("inventory_repeat_warning", None)
     st.session_state.pop("inventory_repeat_signature", None)
-    for key in amount_keys:
-        st.session_state[key] = None
+    st.session_state["inventory_fpo_clear_keys"] = list(amount_keys)
+    st.session_state["inventory_fpo_rotate_token"] = True
     st.rerun()
 
 
@@ -1688,6 +1769,13 @@ def _render_manual_product(extra, supplier, delivered_to, ownership, customer, r
         if missing:
             st.error("Choose " + ", ".join(dict.fromkeys(missing)) + " before saving.")
             return
+        token = str(st.session_state.get("inventory_manual_submit_token") or "")
+        if not claim_submission(st.session_state, token, "inventory_manual_claim", "inventory_manual_written"):
+            st.session_state["inventory_saved"] = "Delivery saved"
+            st.session_state["inventory_manual_clear"] = True
+            st.session_state["inventory_manual_rotate_token"] = True
+            st.rerun()
+            return
         record = build_delivery_record(
             supplier, chosen, quantity, unit, delivered_to, ownership,
             customer=customer,
@@ -1703,18 +1791,18 @@ def _render_manual_product(extra, supplier, delivered_to, ownership, customer, r
         try:
             save_delivery(record, _sheet_call(spreadsheet_fn))
         except Exception as exc:
+            release_submission(st.session_state, token, "inventory_manual_claim", "inventory_manual_written")
             st.error(_sheet_message(exc.__cause__ if isinstance(exc, RuntimeError) and exc.__cause__ else exc))
             return
+        finish_submission(st.session_state, token, "inventory_manual_claim", "inventory_manual_written")
         if product == OTHER_PRODUCT and chosen:
             custom = list(st.session_state.get("inventory_custom_products") or [])
             if canon_name(chosen) not in {canon_name(name) for name in custom}:
                 custom.append(chosen)
             st.session_state["inventory_custom_products"] = custom
-        st.session_state["inventory_saved"] = (
-            "Saved " + record["Quantity"] + " " + record["Unit"] + " of " + record["Product"]
-            + " from " + record["Supplier"] + " to " + record["Delivered to"] + "."
-        )
-        st.session_state["inventory_quantity"] = 0.0
+        st.session_state["inventory_saved"] = "Delivery saved"
+        st.session_state["inventory_manual_clear"] = True
+        st.session_state["inventory_manual_rotate_token"] = True
         st.rerun()
 
 
