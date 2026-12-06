@@ -37,6 +37,7 @@ _LOCAL_HELPER_MODULES = (
     "loading_sheet_pdf",
     "inventory",
     "batch_sheet",
+    "photo_count",
 )
 _LOCAL_MODULE_SIGNATURE_CACHE = "_cvhapp_local_module_signatures"
 
