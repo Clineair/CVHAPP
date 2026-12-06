@@ -322,6 +322,73 @@ def build_delivery_record(
     }
 
 
+ADJUST_PREFIX = "ADJ-"
+DEFAULT_ADJUST_REASON = "Photo misread"
+
+
+def is_adjustment(record):
+    """An adjustment corrects a delivery. It is not a new ticket."""
+    return str((record or {}).get("Entry ID") or "").startswith(ADJUST_PREFIX)
+
+
+def delivery_kind(record):
+    return "Adjustment" if is_adjustment(record) else "Delivery"
+
+
+def delivery_choice_label(record):
+    """Date, supplier, product, quantity, unit, and job number on one button."""
+    record = record or {}
+    amount = " ".join(part for part in (str(record.get("Quantity") or "").strip(), str(record.get("Unit") or "").strip()) if part)
+    parts = [
+        str(record.get("Date") or "").strip(),
+        str(record.get("Supplier") or "").strip(),
+        str(record.get("Product") or "").strip(),
+        amount,
+    ]
+    job = str(record.get("Job #") or "").strip()
+    if job:
+        parts.append("Job " + job)
+    if is_adjustment(record):
+        parts.append("Adjustment")
+    return " ".join(part for part in parts if part)
+
+
+def adjustment_notes(reason, corrects=""):
+    text = " ".join(str(reason or "").split()) or DEFAULT_ADJUST_REASON
+    entry_id = str(corrects or "").strip()
+    if entry_id:
+        return text + ". Corrects " + entry_id + "."
+    return text
+
+
+def build_adjustment_record(
+    supplier, product, quantity, unit, delivered_to, ownership="",
+    customer="", job_number="", batch_number="", reason="", corrects="",
+    when=None, entry_date=None,
+):
+    """A signed correction on Inventory_Deliveries. No ticket, so the photo check does not apply."""
+    record = build_delivery_record(
+        supplier, product, quantity, unit, delivered_to, ownership,
+        customer=customer,
+        job_number=job_number,
+        batch_number=batch_number,
+        notes=adjustment_notes(reason, corrects),
+        ticket_filename="",
+        photo_hash="",
+        when=when,
+        entry_date=entry_date,
+    )
+    record["Entry ID"] = ADJUST_PREFIX + uuid.uuid4().hex[:12]
+    record["Ticket photo"] = ""
+    record["Photo hash"] = ""
+    return record
+
+
+def adjustment_warnings(deliveries, usages, adjustment, pickups=None):
+    """Warn when this correction would put on hand below zero."""
+    return negative_warnings(list(deliveries or []) + [adjustment], usages, [], pickups)
+
+
 def build_usage_record(
     product, quantity, unit, truck, batch_number="", job_number="",
     acres_sprayed="", driver="", vendor="", when=None, source="Job sprayed", status="Active",
@@ -896,6 +963,7 @@ def _empty_stock(vendor, product):
         "delivered_lb": Decimal(0),
         "sprayed_lb": Decimal(0),
         "picked_lb": Decimal(0),
+        "adjustment_count": 0,
     }
 
 
@@ -934,6 +1002,8 @@ def stock_rows(deliveries, usages, pickups=None):
         if place and place not in entry["locations"]:
             entry["locations"].append(place)
         add_measure(entry, "delivered", record.get("Quantity"), record.get("Unit"))
+        if is_adjustment(record):
+            entry["adjustment_count"] += 1
     for record in usages or []:
         if not usage_is_active(record):
             continue
@@ -1877,12 +1947,14 @@ INVENTORY_MODE_HELP = (
     "On hand: what is still in stock. "
     "Job sprayed: subtract what a finished job used. "
     "Residual product: product left in the mix tank or aircraft after a job. "
-    "It stays on hand until the vendor's person picks it up."
+    "It stays on hand until the vendor's person picks it up. "
+    "Adjust / correct: add or subtract when a ticket photo was read wrong."
 )
 INVENTORY_HOW_TO = (
     "Upload the FPO Loading Sheets PDF. Those jobs show up under Log delivery and Job sprayed.",
     "When a delivery arrives, stay on Log delivery. Tap the job, add the ticket photo, tap Count from photo, check the amounts, and tap Save delivery once.",
     "A product that is not on the job goes under Add a product not on a job.",
+    "If the photo count was wrong, open Adjust / correct. Pick that delivery, enter plus or minus in its unit, and save. The reason starts as Photo misread.",
     "After the job is sprayed, open Job sprayed. Set the acres, the vendor, the truck, and the driver, then tap Mark sprayed. That stock goes down.",
     "Leftovers are under Residual product, listed by vendor. Tap Picked up when the vendor's person takes product back.",
     "Open On hand any time to see what is still in stock.",
@@ -1913,7 +1985,16 @@ HELP = {
     "manual_job": "Job number for this extra product, if you have it.",
     "manual_batch": "Batch number, if you have it.",
     "on_hand": "Delivered minus sprayed minus picked up, kept separate for each vendor and product.",
-    "recent": "The latest deliveries, with the supplier on each row.",
+    "recent": "The latest deliveries, with the supplier on each row. An adjustment is labeled Adjustment.",
+    "adjust_delivery": "The delivery to correct. Date, supplier, product, amount, unit, and job number. Tap Clear to pick by vendor instead.",
+    "adjust_vendor": "Who supplied the product, when you are not picking a saved delivery.",
+    "adjust_product": "Which product to correct.",
+    "adjust_location": "Where that product is: Heli2, Heli3, Heli4, or the shop.",
+    "adjust_unit": "The unit already on the delivery. The adjustment uses that same unit.",
+    "adjust_amount": "How much to add or subtract. 6 adds six. -6 subtracts six. Use the unit shown.",
+    "adjust_reason": "Why this correction is needed. It starts as Photo misread. Required.",
+    "adjust_save": "Writes one adjustment row. The original delivery and its photo stay as they are.",
+    "adjust_anyway": "Saves even though on hand would go below zero. Read the warning first.",
     "spray_pdf": "Loading Sheets PDF for the jobs you are about to mark sprayed.",
     "spray_job": "Tap the job that was sprayed. A job already sprayed is not listed.",
     "acres": "Acres actually sprayed. It starts at the job acres. Amount used is rate times these acres.",
@@ -1957,7 +2038,7 @@ def render_inventory(drivers, spreadsheet_fn):
     _show_inventory_help()
     mode = st.segmented_control(
         "Inventory",
-        ["Log delivery", "On hand", "Job sprayed", "Residual product"],
+        ["Log delivery", "On hand", "Job sprayed", "Residual product", "Adjust / correct"],
         default="Log delivery",
         key="inventory_mode",
         help=INVENTORY_MODE_HELP,
@@ -1972,6 +2053,9 @@ def render_inventory(drivers, spreadsheet_fn):
         return
     if mode == "Residual product":
         _render_residual(drivers, spreadsheet_fn)
+        return
+    if mode == "Adjust / correct":
+        _render_adjust(spreadsheet_fn)
         return
     _render_log_form(drivers, spreadsheet_fn)
 
@@ -2772,6 +2856,7 @@ def _render_residual(drivers, spreadsheet_fn):
                 + ". Picked up " + product["picked_up"]
                 + ". Amount left " + product["amount_left"]
                 + ("." if not product["location"] else ". Delivered to " + product["location"] + ".")
+                + (" Adjustment." if product.get("adjustment_count") else "")
             )
             if st.button("Picked up", key="inventory_pick_btn_" + token.replace(" ", "_").replace("|", "_"), help=HELP["picked_up"]):
                 st.session_state["inventory_pickup_target"] = token
@@ -2871,6 +2956,212 @@ def _pickup_form(product, drivers, spreadsheet_fn):
         st.rerun()
 
 
+def _prepare_adjust_state():
+    """One token per tap. Clear is removed before the delivery buttons are drawn."""
+    import streamlit as st
+
+    if st.session_state.get("inventory_adjust_delivery") == CLEAR_CHOICE:
+        st.session_state["inventory_adjust_delivery"] = None
+    if st.session_state.pop("inventory_adjust_clear_amount", False):
+        st.session_state["inventory_adjust_qty"] = 0.0
+    if st.session_state.pop("inventory_adjust_rotate_token", False):
+        st.session_state["inventory_adjust_submit_token"] = uuid.uuid4().hex
+        st.session_state["inventory_adjust_claim"] = ""
+    if not st.session_state.get("inventory_adjust_submit_token"):
+        st.session_state["inventory_adjust_submit_token"] = uuid.uuid4().hex
+    if "inventory_adjust_reason" not in st.session_state:
+        st.session_state["inventory_adjust_reason"] = DEFAULT_ADJUST_REASON
+
+
+def _adjust_source_missing(supplier, product, location, unit):
+    missing = []
+    if supplier not in SUPPLIERS:
+        missing.append("Pick the vendor")
+    if not str(product or "").strip() or product in (CLEAR_CHOICE, OTHER_PRODUCT):
+        missing.append("Pick a product")
+    if location not in LOCATIONS:
+        missing.append("Pick where it is")
+    if unit not in UNITS:
+        missing.append("Pick the unit")
+    return missing
+
+
+def _adjustment_signature(record):
+    return "|".join([
+        str(record.get("Supplier") or ""),
+        canon_name(record.get("Product")),
+        str(record.get("Unit") or ""),
+        str(record.get("Quantity") or ""),
+        str(record.get("Delivered to") or ""),
+        str(record.get("Notes") or ""),
+    ])
+
+
+def _save_adjustment(record, deliveries, usages, pickups, spreadsheet, confirm):
+    import streamlit as st
+
+    warnings = adjustment_warnings(deliveries, usages, record, pickups)
+    signature = _adjustment_signature(record)
+    if warnings and not (confirm and st.session_state.get("inventory_adjust_signature") == signature):
+        st.session_state["inventory_adjust_warning"] = (
+            " ".join(warnings) + " Save again only if on hand should go below zero."
+        )
+        st.session_state["inventory_adjust_signature"] = signature
+        st.rerun()
+        return
+    token = str(st.session_state.get("inventory_adjust_submit_token") or "")
+    if not claim_submission(st.session_state, token, "inventory_adjust_claim", "inventory_adjust_written"):
+        st.session_state["inventory_adjust_saved"] = "Adjustment saved"
+        st.session_state["inventory_adjust_rotate_token"] = True
+        st.rerun()
+        return
+    try:
+        save_deliveries([record], spreadsheet)
+    except Exception as exc:
+        release_submission(st.session_state, token, "inventory_adjust_claim", "inventory_adjust_written")
+        st.error(_sheet_message(exc.__cause__ if isinstance(exc, RuntimeError) and exc.__cause__ else exc))
+        return
+    finish_submission(st.session_state, token, "inventory_adjust_claim", "inventory_adjust_written")
+    amount = record.get("Quantity") or ""
+    unit = record.get("Unit") or ""
+    st.session_state["inventory_adjust_saved"] = (
+        "Saved adjustment of " + amount + " " + unit + " " + (record.get("Product") or "") + "."
+    )
+    st.session_state.pop("inventory_adjust_warning", None)
+    st.session_state.pop("inventory_adjust_signature", None)
+    st.session_state["inventory_adjust_clear_amount"] = True
+    st.session_state["inventory_adjust_rotate_token"] = True
+    st.rerun()
+
+
+def _render_adjust(spreadsheet_fn):
+    """Correct a misread ticket. One adjustment row, no new photo."""
+    import streamlit as st
+
+    _prepare_adjust_state()
+    if st.session_state.get("inventory_adjust_saved"):
+        message = st.session_state.pop("inventory_adjust_saved")
+        st.success(message)
+        st.toast(message)
+    if st.session_state.get("inventory_adjust_warning"):
+        st.warning(st.session_state.get("inventory_adjust_warning"))
+    st.subheader("Adjust / correct")
+    st.caption("The original delivery stays. This adds or subtracts when the ticket photo was read wrong. On hand uses the correction.")
+    try:
+        spreadsheet = _sheet_call(spreadsheet_fn)
+        deliveries = load_deliveries(spreadsheet)
+        usages = load_usage(spreadsheet)
+        pickups = load_pickups(spreadsheet)
+    except Exception as exc:
+        st.error(_sheet_message(exc.__cause__ if isinstance(exc, RuntimeError) and exc.__cause__ else exc))
+        return
+    choices = [record for record in recent_deliveries(deliveries) if not is_adjustment(record) and record.get("Entry ID")]
+    labels = {record["Entry ID"]: delivery_choice_label(record) for record in choices}
+    selected = None
+    if choices:
+        choice = st.segmented_control(
+            "Delivery to correct",
+            list(labels) + [CLEAR_CHOICE],
+            format_func=lambda value: "Clear" if value == CLEAR_CHOICE else labels.get(value, value),
+            key="inventory_adjust_delivery",
+            help=HELP["adjust_delivery"],
+            required=False,
+            wrap=True,
+        )
+        if choice not in (None, "", CLEAR_CHOICE):
+            selected = next((record for record in choices if record.get("Entry ID") == choice), None)
+    else:
+        st.info("No deliveries yet. Pick the vendor, product, and where it is.")
+    supplier = product = location = unit = ownership = ""
+    customer = job_number = batch_number = corrects = ""
+    if selected:
+        supplier = selected.get("Supplier") or ""
+        product = selected.get("Product") or ""
+        location = selected.get("Delivered to") or ""
+        unit = selected.get("Unit") or ""
+        ownership = selected.get("Ownership") or ""
+        customer = selected.get("Customer") or ""
+        job_number = selected.get("Job #") or ""
+        batch_number = selected.get("Batch #") or ""
+        corrects = selected.get("Entry ID") or ""
+        st.caption("Unit: " + (unit or "—") + ". This adjustment uses that unit.")
+    else:
+        names = [record.get("Product") or "" for record in deliveries]
+        supplier = _single_select("Vendor", SUPPLIERS, "inventory_adjust_supplier", HELP["adjust_vendor"])
+        product = _single_select("Product", product_choices(names), "inventory_adjust_product", HELP["adjust_product"])
+        if product == OTHER_PRODUCT:
+            product = st.text_input("Other product", key="inventory_adjust_other", help=HELP["manual_other"]).strip()
+        location = _single_select("Where it is", LOCATIONS, "inventory_adjust_location", HELP["adjust_location"])
+        unit = _single_select("Unit", UNITS, "inventory_adjust_unit", HELP["adjust_unit"])
+        ownership = _single_select("Ownership", OWNERSHIP, "inventory_adjust_ownership", HELP["ownership"])
+    amount_kwargs = {
+        "min_value": -100000.0,
+        "max_value": 100000.0,
+        "step": 0.25,
+        "key": "inventory_adjust_qty",
+        "help": HELP["adjust_amount"],
+    }
+    if "inventory_adjust_qty" not in st.session_state:
+        amount_kwargs["value"] = 0.0
+    amount = st.number_input("Adjustment (+ or -)", **amount_kwargs)
+    reason = st.text_input("Reason", key="inventory_adjust_reason", help=HELP["adjust_reason"])
+    if st.button("Save adjustment", key="inventory_adjust_save", type="primary", use_container_width=True, help=HELP["adjust_save"]):
+        _start_adjustment(
+            selected, supplier, product, location, unit, ownership, customer, job_number, batch_number,
+            corrects, amount, reason, deliveries, usages, pickups, spreadsheet, confirm=False,
+        )
+    if st.session_state.get("inventory_adjust_warning") and st.button(
+        "Save this adjustment anyway", key="inventory_adjust_anyway", use_container_width=True, help=HELP["adjust_anyway"],
+    ):
+        _start_adjustment(
+            selected, supplier, product, location, unit, ownership, customer, job_number, batch_number,
+            corrects, amount, reason, deliveries, usages, pickups, spreadsheet, confirm=True,
+        )
+
+
+def _start_adjustment(
+    selected, supplier, product, location, unit, ownership, customer, job_number, batch_number,
+    corrects, amount, reason, deliveries, usages, pickups, spreadsheet, confirm,
+):
+    import streamlit as st
+
+    reason = " ".join(str(reason or "").split())
+    if not reason:
+        st.error("Enter a short reason.")
+        return
+    try:
+        quantity = Decimal(str(amount))
+    except Exception:
+        st.error("Enter an amount to add or subtract.")
+        return
+    if quantity == 0:
+        st.error("Enter an amount to add or subtract. Use a minus to subtract.")
+        return
+    if selected is None:
+        supplier = picked(supplier)
+        location = picked(location)
+        unit = picked(unit)
+        ownership = picked(ownership) or ""
+        if product in (None, "", CLEAR_CHOICE, OTHER_PRODUCT):
+            product = ""
+        missing = _adjust_source_missing(supplier, product, location, unit)
+        if missing:
+            st.error(_pick_message(missing))
+            return
+    elif picked(unit) not in UNITS and unit not in UNITS:
+        st.error("That delivery has no unit to adjust.")
+        return
+    record = build_adjustment_record(
+        supplier, product, quantity, unit, location, ownership,
+        customer=customer,
+        job_number=job_number,
+        batch_number=batch_number,
+        reason=reason,
+        corrects=corrects,
+    )
+    _save_adjustment(record, deliveries, usages, pickups, spreadsheet, confirm)
+
+
 def _render_on_hand(spreadsheet_fn):
     import streamlit as st
 
@@ -2894,6 +3185,7 @@ def _render_on_hand(spreadsheet_fn):
                 "Product": row["product"],
                 "Location": row["location"],
                 "On hand": row["summary"],
+                "Note": "Adjustment" if row.get("adjustment_count") else "",
             } for row in rows],
             hide_index=True,
             use_container_width=True,
@@ -2907,10 +3199,12 @@ def _render_on_hand(spreadsheet_fn):
     st.dataframe(
         [{
             "Date": record.get("Date") or "",
+            "Kind": delivery_kind(record),
             "Supplier": record.get("Supplier") or "",
             "Product": record.get("Product") or "",
             "Quantity": record.get("Quantity") or "",
             "Unit": record.get("Unit") or "",
+            "Job #": record.get("Job #") or "",
             "Delivered to": record.get("Delivered to") or "",
             "Received by": record.get("Received by") or "",
         } for record in recent],
