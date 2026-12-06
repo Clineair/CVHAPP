@@ -50,6 +50,19 @@ class Book:
         return sheet
 
 
+class HelpTests(unittest.TestCase):
+    def test_how_to_follows_the_inventory_order(self):
+        lines = inv.inventory_how_to_lines()
+        text = " ".join(lines)
+        self.assertEqual(len(lines), 6)
+        self.assertLess(text.index("Loading Sheets"), text.index("Log delivery"))
+        self.assertLess(text.index("Count from photo"), text.index("Save delivery once"))
+        self.assertLess(text.index("Job sprayed"), text.index("Residual product"))
+        self.assertLess(text.index("Residual product"), text.index("On hand"))
+        self.assertIn("mix tank", inv.INVENTORY_MODE_HELP)
+        self.assertIn("picks it up", inv.INVENTORY_MODE_HELP)
+
+
 class ConversionTests(unittest.TestCase):
     def test_liquids_become_gallons_and_dry_becomes_pounds(self):
         self.assertEqual(inv.to_gallons(4, "qt"), Decimal(1))
