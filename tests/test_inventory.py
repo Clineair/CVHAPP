@@ -326,6 +326,68 @@ class OnHandTests(unittest.TestCase):
         self.assertEqual(len(saved), 1)
         self.assertEqual(saved[0]["Photo hash"], digest)
 
+    def test_photo_hash_fits_a_19_column_sheet(self):
+        class GridError(Exception):
+            pass
+
+        class NarrowSheet:
+            def __init__(self):
+                self.col_count = 19
+                self.row_count = 1
+                self.header = list(inv.DELIVERY_COLUMNS[:-1])
+                self.cells = [list(self.header)]
+
+            def add_cols(self, count):
+                self.col_count += count
+
+            def add_rows(self, count):
+                self.row_count += count
+
+            def row_values(self, number):
+                if number < 1 or number > len(self.cells):
+                    return []
+                return list(self.cells[number - 1])
+
+            def get_all_values(self):
+                return [list(row) for row in self.cells]
+
+            def update_cell(self, row, col, value):
+                if col > self.col_count or row > self.row_count:
+                    letter = chr(ord("A") + col - 1)
+                    raise GridError(
+                        "[400]: Range (Inventory_Deliveries!%s%d) exceeds grid limits. Max rows: %d, max columns: %d"
+                        % (letter, row, self.row_count, self.col_count)
+                    )
+                while len(self.cells) < row:
+                    self.cells.append([])
+                current = self.cells[row - 1]
+                while len(current) < col:
+                    current.append("")
+                current[col - 1] = value
+
+            def append_row(self, row, value_input_option=None):
+                if len(row) > self.col_count or len(self.cells) + 1 > self.row_count:
+                    raise GridError("exceeds grid limits")
+                self.cells.append(list(row))
+
+        self.assertEqual(len(inv.DELIVERY_COLUMNS), 20)
+        self.assertEqual(inv.DELIVERY_COLUMNS[19], "Photo hash")
+        sheet = NarrowSheet()
+        book = Book()
+        book.tabs[inv.DELIVERIES_SHEET] = sheet
+        digest = inv.photo_digest(b"same-ticket")
+        inv.save_delivery(inv.build_delivery_record(
+            "Valley Ag", "Stinger", 4, "gal", "Heli4", "Customer-provided",
+            job_number="1001", received_by="Ron Cline",
+            ticket_filename="ticket.jpg", photo_hash=digest,
+        ), book)
+        self.assertEqual(sheet.col_count, 20)
+        self.assertGreaterEqual(sheet.row_count, 2)
+        self.assertEqual(sheet.cells[0][:19], list(inv.DELIVERY_COLUMNS[:-1]))
+        self.assertEqual(sheet.cells[0][19], "Photo hash")
+        self.assertEqual(sheet.cells[1][19], digest)
+        self.assertEqual(sheet.cells[1][sheet.cells[0].index("Product")], "Stinger")
+
     def test_products_needed_uses_gallons_then_total_volume(self):
         job = {
             "job_number": "1001",
