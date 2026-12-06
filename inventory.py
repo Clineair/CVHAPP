@@ -1052,15 +1052,6 @@ def recent_deliveries(deliveries, limit=20):
     return rows[:limit]
 
 
-def _worksheet(spreadsheet, title):
-    try:
-        return spreadsheet.worksheet(title)
-    except Exception as exc:
-        if exc.__class__.__name__ == "WorksheetNotFound":
-            return None
-        raise
-
-
 PHOTO_HASH_COLUMN = "Photo hash"
 
 
@@ -1097,6 +1088,19 @@ def ticket_bytes(ticket):
     return data or b""
 
 
+# Google allows about 60 Sheet writes a minute. Inventory used to spend one
+# write per cell, so one delivery of three products used the whole minute.
+SHEETS_BACKOFF_SECONDS = (2, 5, 10)
+SHEETS_BUSY_MESSAGE = "Google is busy, try again in a minute."
+_GRID_ROW_HEADROOM = 50
+_SHEET_READY = {}
+_sheets_sleep = None
+
+
+class SheetsBusy(RuntimeError):
+    """Sheets returned 429 or 5xx after the retries. Safe to show as-is."""
+
+
 def _grid_size(ws, name):
     value = getattr(ws, name, None)
     if isinstance(value, bool) or not isinstance(value, int):
@@ -1104,59 +1108,490 @@ def _grid_size(ws, name):
     return value
 
 
+def _status_code(exc):
+    if exc is None:
+        return None
+    for attr in ("code", "status_code"):
+        value = getattr(exc, attr, None)
+        if isinstance(value, int):
+            return value
+    response = getattr(exc, "response", None)
+    if isinstance(response, dict):
+        error = response.get("error") or {}
+        code = error.get("code")
+        if isinstance(code, int):
+            return code
+    if response is not None:
+        for attr in ("status_code", "status"):
+            value = getattr(response, attr, None)
+            if isinstance(value, int):
+                return value
+    text = str(exc)
+    for code in (429, 500, 502, 503, 504):
+        if "[%d]" % code in text:
+            return code
+    return None
+
+
+def sheets_call_is_retryable(exc):
+    return _status_code(exc) in (429, 500, 502, 503, 504)
+
+
+def sheets_io(func):
+    """Run one Sheets read or write. Wait 2s, 5s, then 10s on 429 and 5xx."""
+    import time
+
+    sleeper = _sheets_sleep or time.sleep
+    delays = SHEETS_BACKOFF_SECONDS
+    last = None
+    for attempt in range(len(delays) + 1):
+        try:
+            return func()
+        except SheetsBusy:
+            raise
+        except Exception as exc:
+            last = exc
+            if not sheets_call_is_retryable(exc) or attempt >= len(delays):
+                if sheets_call_is_retryable(exc):
+                    raise SheetsBusy(SHEETS_BUSY_MESSAGE) from exc
+                raise
+            sleeper(delays[attempt])
+    raise SheetsBusy(SHEETS_BUSY_MESSAGE) from last
+
+
+def _script_context():
+    try:
+        from streamlit.runtime.scriptrunner import get_script_run_ctx
+    except Exception:
+        return None
+    try:
+        return get_script_run_ctx(suppress_warning=True)
+    except TypeError:
+        return get_script_run_ctx()
+
+
+def _ready_store():
+    """Per-session cache of tabs that are already opened, sized, and headed."""
+    if _script_context() is None:
+        return _SHEET_READY
+    try:
+        import streamlit as st
+        store = st.session_state.get("inventory_sheet_ready")
+        if not isinstance(store, dict):
+            store = {}
+            st.session_state["inventory_sheet_ready"] = store
+        return store
+    except Exception:
+        return _SHEET_READY
+
+
+def _sheet_key(spreadsheet, title):
+    ident = getattr(spreadsheet, "id", None) or id(spreadsheet)
+    return (str(ident), title)
+
+
+def _trim_header(header):
+    cells = [str(cell).strip() for cell in (header or [])]
+    while cells and cells[-1] == "":
+        cells.pop()
+    return cells
+
+
+def _header_covers(header, columns):
+    have = set(header or [])
+    return all(name in have for name in columns if name)
+
+
+def _grid_ok(cached, needed_cols, needed_rows):
+    cols = cached.get("cols")
+    rows = cached.get("rows")
+    if cols is not None and needed_cols > cols:
+        return False
+    if rows is not None and needed_rows is not None and needed_rows > rows:
+        return False
+    return True
+
+
+def _is_memory_sheet(ws):
+    return isinstance(getattr(ws, "rows", None), list) and not hasattr(ws, "batch_update")
+
+
+def _col_name(index):
+    name = ""
+    while index > 0:
+        index, rem = divmod(index - 1, 26)
+        name = chr(65 + rem) + name
+    return name
+
+
+def _range_a1(start_row, start_col, end_row, end_col):
+    return "%s%d:%s%d" % (_col_name(start_col), start_row, _col_name(end_col), end_row)
+
+
+def _worksheet(spreadsheet, title):
+    def attempt():
+        try:
+            return spreadsheet.worksheet(title)
+        except Exception as exc:
+            if exc.__class__.__name__ == "WorksheetNotFound":
+                return None
+            raise
+
+    return sheets_io(attempt)
+
+
+def _open_or_create(spreadsheet, title, columns):
+    """One tab. A retry looks the tab up again so it is not created twice."""
+    def attempt():
+        try:
+            return spreadsheet.worksheet(title), False
+        except Exception as exc:
+            if exc.__class__.__name__ != "WorksheetNotFound":
+                raise
+            ws = spreadsheet.add_worksheet(title=title, rows=500, cols=max(len(columns), 8))
+            return ws, True
+
+    return sheets_io(attempt)
+
+
 def ensure_sheet_capacity(ws, needed_cols, needed_rows=None):
-    """Grow an Inventory tab before a write past its current grid.
+    """Grow the grid in as few writes as possible. Rows get spare room."""
+    def attempt():
+        cols = _grid_size(ws, "col_count")
+        rows = _grid_size(ws, "row_count")
+        add_cols = needed_cols - cols if cols is not None and needed_cols > cols else 0
+        add_rows = 0
+        if rows is not None and needed_rows is not None and needed_rows > rows:
+            add_rows = max(needed_rows - rows, _GRID_ROW_HEADROOM)
+        if add_cols <= 0 and add_rows <= 0:
+            return
+        spreadsheet = getattr(ws, "spreadsheet", None)
+        sheet_id = getattr(ws, "id", None)
+        if (add_cols and add_rows and spreadsheet is not None and sheet_id is not None
+                and hasattr(spreadsheet, "batch_update")):
+            requests = []
+            if add_cols:
+                requests.append({
+                    "appendDimension": {"sheetId": sheet_id, "dimension": "COLUMNS", "length": add_cols},
+                })
+            if add_rows:
+                requests.append({
+                    "appendDimension": {"sheetId": sheet_id, "dimension": "ROWS", "length": add_rows},
+                })
+            spreadsheet.batch_update({"requests": requests})
+            if cols is not None:
+                ws.col_count = cols + add_cols
+            if rows is not None:
+                ws.row_count = rows + add_rows
+            return
+        if add_cols and hasattr(ws, "add_cols"):
+            ws.add_cols(add_cols)
+        if add_rows and hasattr(ws, "add_rows"):
+            ws.add_rows(add_rows)
 
-    gspread appends extra rows on its own. It does not add columns, and
-    update_cell fails when the column is past col_count.
-    """
     cols = _grid_size(ws, "col_count")
-    if cols is not None and needed_cols > cols and hasattr(ws, "add_cols"):
-        ws.add_cols(needed_cols - cols)
     rows = _grid_size(ws, "row_count")
-    if rows is not None and needed_rows is not None and needed_rows > rows and hasattr(ws, "add_rows"):
-        ws.add_rows(needed_rows - rows)
+    short_cols = cols is not None and needed_cols > cols
+    short_rows = rows is not None and needed_rows is not None and needed_rows > rows
+    if short_cols or short_rows:
+        sheets_io(attempt)
 
 
-def _put_cell(ws, row, col, value):
-    """Write one cell. List-backed test sheets grow so a blank gap can be filled."""
-    ensure_sheet_capacity(ws, col, row)
-    rows = getattr(ws, "rows", None)
-    if isinstance(rows, list):
-        while len(rows) < row:
-            rows.append([])
-        current = rows[row - 1]
-        if not isinstance(current, list):
-            current = list(current)
-            rows[row - 1] = current
-        while len(current) < col:
-            current.append("")
-        current[col - 1] = value
+def _read_header(ws):
+    if hasattr(ws, "row_values"):
+        return _trim_header(sheets_io(lambda: ws.row_values(1)) or [])
+    values = sheets_io(lambda: ws.get_all_values()) or []
+    return _trim_header(values[0] if values else [])
+
+
+def _read_values(ws):
+    if _is_memory_sheet(ws):
+        return [list(row) for row in ws.rows]
+    if hasattr(ws, "get_all_values"):
+        return sheets_io(lambda: ws.get_all_values()) or []
+    return []
+
+
+def _stash_values(spreadsheet, title, values):
+    stash = getattr(spreadsheet, "_inventory_values", None)
+    if not isinstance(stash, dict):
+        try:
+            spreadsheet._inventory_values = {}
+        except Exception:
+            return
+        stash = spreadsheet._inventory_values
+    stash[title] = values
+
+
+def _take_fresh_values(spreadsheet, title):
+    stash = getattr(spreadsheet, "_inventory_values", None)
+    if not isinstance(stash, dict):
+        return None
+    return stash.pop(title, None)
+
+
+def _cache_ready(cached, columns, needed_rows):
+    if not isinstance(cached, dict) or not cached.get("ready") or cached.get("ws") is None:
+        return False
+    if cached.get("header_dirty"):
+        return False
+    if not _header_covers(cached.get("header") or [], columns):
+        return False
+    width = max(len(cached.get("header") or []), len(columns))
+    return _grid_ok(cached, width, needed_rows)
+
+
+def _remember_grid(cached, ws):
+    cached["cols"] = _grid_size(ws, "col_count")
+    cached["rows"] = _grid_size(ws, "row_count")
+
+
+def _prepare_sheet(spreadsheet, title, columns, needed_rows=1):
+    """Open the tab, and size it, at most once per session. Reads before any write."""
+    store = _ready_store()
+    key = _sheet_key(spreadsheet, title)
+    cached = store.get(key)
+    if _cache_ready(cached, columns, needed_rows):
+        return cached
+    if (isinstance(cached, dict) and cached.get("ws") is not None and not cached.get("header_dirty")
+            and _header_covers(cached.get("header") or [], columns)):
+        width = max(len(cached["header"]), len(columns))
+        ensure_sheet_capacity(cached["ws"], width, needed_rows)
+        _remember_grid(cached, cached["ws"])
+        cached["ready"] = _grid_ok(cached, width, needed_rows)
+        return cached
+
+    ws = cached.get("ws") if isinstance(cached, dict) else None
+    created = False
+    if ws is None:
+        ws, created = _open_or_create(spreadsheet, title, columns)
+    header = [] if created else _read_header(ws)
+    dirty = False
+    if not any(header):
+        header = list(columns)
+        dirty = True
+    else:
+        missing = [name for name in columns if name and name not in header]
+        if missing:
+            header = list(header) + missing
+            dirty = True
+    width = max(len(header), 1)
+    ensure_sheet_capacity(ws, width, needed_rows)
+    fresh = {
+        "ws": ws,
+        "header": header,
+        "header_dirty": dirty,
+        "append_at": 2 if created else (cached or {}).get("append_at"),
+        "created": created,
+        "ready": False,
+    }
+    _remember_grid(fresh, ws)
+    fresh["ready"] = (not dirty) and _grid_ok(fresh, width, needed_rows)
+    store[key] = fresh
+    return fresh
+
+
+def _write_blocks(ws, blocks):
+    """Write every rectangle in one Sheets call. No cell-by-cell updates."""
+    blocks = [(row, col, matrix) for row, col, matrix in blocks if matrix]
+    if not blocks:
         return
-    ws.update_cell(row, col, value)
+    if _is_memory_sheet(ws):
+        rows = ws.rows
+        for start_row, start_col, matrix in blocks:
+            for offset, line in enumerate(matrix):
+                row_index = start_row + offset
+                while len(rows) < row_index:
+                    rows.append([])
+                current = rows[row_index - 1]
+                if not isinstance(current, list):
+                    current = list(current)
+                    rows[row_index - 1] = current
+                end = start_col - 1 + len(line)
+                while len(current) < end:
+                    current.append("")
+                for index, value in enumerate(line):
+                    current[start_col - 1 + index] = "" if value is None else value
+        return
+    data = []
+    for start_row, start_col, matrix in blocks:
+        width = max(len(line) for line in matrix)
+        padded = [list(line) + [""] * (width - len(line)) for line in matrix]
+        end_row = start_row + len(padded) - 1
+        end_col = start_col + width - 1
+        data.append({
+            "range": _range_a1(start_row, start_col, end_row, end_col),
+            "values": padded,
+        })
+    if hasattr(ws, "batch_update"):
+        ws.batch_update(data, raw=True)
+        return
+    if len(data) == 1 and hasattr(ws, "update"):
+        item = data[0]
+        ws.update(item["range"], item["values"], value_input_option="RAW")
+        return
+    raise RuntimeError("This worksheet cannot take a batch update.")
+
+
+def _record_line(header, record):
+    return ["" if record.get(name, "") is None else record.get(name, "") for name in header]
+
+
+def _row_identity(record):
+    entry = str(record.get("Entry ID") or "").strip()
+    if entry:
+        return ("id", entry)
+    kind = str(record.get("Record") or "").strip()
+    if kind == "job":
+        return ("job", str(record.get("Job #") or "").strip(), str(record.get("File hash") or "").strip())
+    if kind == "last":
+        return ("last", str(record.get("Loaded at") or "").strip(), str(record.get("File hash") or "").strip())
+    return None
+
+
+def _identities_in(values, header):
+    found = set()
+    if not values:
+        return found
+    index = {name: pos for pos, name in enumerate(header) if name}
+    for row in values[1:]:
+        if not any(str(cell).strip() for cell in row):
+            continue
+        record = {name: (row[pos] if pos < len(row) else "") for name, pos in index.items()}
+        identity = _row_identity(record)
+        if identity and identity[1]:
+            found.add(identity)
+    return found
+
+
+def _blocks_for_placed(placed):
+    blocks = []
+    start = None
+    matrix = []
+    previous = None
+    for row_number, line in placed:
+        if start is not None and row_number == previous + 1:
+            matrix.append(line)
+            previous = row_number
+            continue
+        if start is not None:
+            blocks.append((start, 1, matrix))
+        start = row_number
+        matrix = [line]
+        previous = row_number
+    if start is not None:
+        blocks.append((start, 1, matrix))
+    return blocks
+
+
+def _place_records(values, header, records):
+    open_rows = []
+    for offset, row in enumerate(values[1:], start=2):
+        if not any(str(cell).strip() for cell in row):
+            open_rows.append(offset)
+    next_new = (len(values) + 1) if values else 2
+    placed = []
+    for record in records:
+        if open_rows:
+            row_number = open_rows.pop(0)
+        else:
+            row_number = next_new
+            next_new += 1
+        placed.append((row_number, _record_line(header, record)))
+    end_row = placed[-1][0] if placed else (next_new - 1)
+    return _blocks_for_placed(placed), not open_rows, end_row + 1
+
+
+def _commit_once(spreadsheet, title, columns, records, known_values, force_read=False):
+    cached = _prepare_sheet(spreadsheet, title, columns, 1)
+    ws = cached["ws"]
+    header = list(cached["header"])
+    values = None if force_read else known_values
+    if values is None and (force_read or not (cached.get("append_at") and not cached.get("header_dirty"))):
+        values = _read_values(ws)
+    if values is not None and values:
+        live = _trim_header(values[0])
+        if live and _header_covers(live, columns):
+            header = live
+            cached["header"] = list(header)
+            cached["header_dirty"] = False
+    if values is None:
+        pending = list(records)
+    else:
+        existing = _identities_in(values, header if not cached.get("header_dirty") else _trim_header(values[0] if values else []))
+        pending = []
+        for record in records:
+            identity = _row_identity(record)
+            if identity and identity in existing:
+                continue
+            pending.append(record)
+    blocks = []
+    if cached.get("header_dirty"):
+        blocks.append((1, 1, [header]))
+    append_at = None
+    contiguous = False
+    if pending:
+        if values is None:
+            start = cached.get("append_at") or 2
+            matrix = [_record_line(header, record) for record in pending]
+            blocks.append((start, 1, matrix))
+            append_at = start + len(matrix)
+            contiguous = True
+            end_row = start + len(matrix) - 1
+        else:
+            data_blocks, contiguous, append_at = _place_records(values, header, pending)
+            blocks.extend(data_blocks)
+            end_row = max(start + len(matrix) - 1 for start, _col, matrix in data_blocks)
+    else:
+        end_row = 1
+    if cached.get("header_dirty"):
+        end_row = max(end_row, 1)
+    if blocks:
+        ensure_sheet_capacity(ws, len(header), end_row)
+        _write_blocks(ws, blocks)
+    cached["header"] = header
+    cached["header_dirty"] = False
+    cached["ready"] = True
+    _remember_grid(cached, ws)
+    if pending and contiguous:
+        cached["append_at"] = append_at
+    elif pending:
+        cached["append_at"] = None
+    elif values is not None and _first_open_row(values) == len(values) + 1:
+        cached["append_at"] = len(values) + 1
+
+
+def _commit_records(spreadsheet, title, columns, records):
+    """Write every record in one batch. A retry skips rows already stored."""
+    records = [record for record in records if record]
+    if not records:
+        return []
+    state = {"first": True}
+
+    def attempt():
+        # A retry reads the tab again and skips Entry IDs already stored.
+        force_read = not state["first"]
+        known = None if force_read else _take_fresh_values(spreadsheet, title)
+        state["first"] = False
+        _commit_once(spreadsheet, title, columns, records, known, force_read=force_read)
+
+    sheets_io(attempt)
+    return list(records)
 
 
 def _header_cells(ws):
-    if not hasattr(ws, "row_values"):
-        values = ws.get_all_values() or []
-        return [str(cell).strip() for cell in (values[0] if values else [])]
-    return [str(cell).strip() for cell in (ws.row_values(1) or [])]
+    return _read_header(ws)
 
 
 def ensure_header_columns(ws, columns):
-    """Append any missing header names. Cells already in the header are not moved."""
-    header = _header_cells(ws)
-    used = len(header)
-    while used > 0 and header[used - 1] == "":
-        used -= 1
-    header = header[:used]
+    """Append missing header names in one write. Existing header cells stay put."""
+    header = _read_header(ws)
     missing = [name for name in columns if name and name not in header]
-    if missing:
-        ensure_sheet_capacity(ws, used + len(missing), 1)
-        for name in missing:
-            used += 1
-            _put_cell(ws, 1, used, name)
-            header.append(name)
+    if not missing:
+        return header
+    header = list(header) + missing
+    ensure_sheet_capacity(ws, len(header), 1)
+    _write_blocks(ws, [(1, 1, [header])])
     return header
 
 
@@ -1174,48 +1609,34 @@ def _first_open_row(values):
 
 
 def write_aligned_row(ws, header, record):
-    values = ws.get_all_values() or [list(header)]
+    values = _read_values(ws) or [list(header)]
     row_number = _first_open_row(values)
     ensure_sheet_capacity(ws, len(header), row_number)
-    for index, name in enumerate(header):
-        if not name:
-            continue
-        _put_cell(ws, row_number, index + 1, record.get(name, ""))
+    _write_blocks(ws, [(row_number, 1, [_record_line(header, record)])])
     return row_number
 
 
 def ensure_inventory_worksheet(spreadsheet, title, columns):
     """Create the tab and its header the first time. Grow the grid before a new column."""
-    ws = _worksheet(spreadsheet, title)
-    created = False
-    if ws is None:
-        ws = spreadsheet.add_worksheet(title=title, rows=500, cols=max(len(columns), 8))
-        ensure_sheet_capacity(ws, len(columns), 1)
-        ws.append_row(list(columns), value_input_option="RAW")
-        created = True
-        return ws, created
-    ensure_sheet_capacity(ws, len(columns), 1)
-    header = _header_cells(ws)
-    if not any(header):
-        ws.append_row(list(columns), value_input_option="RAW")
-        created = True
-    else:
-        ensure_header_columns(ws, columns)
-    return ws, created
-
-
-def _append_record(ws, columns, record):
-    values = ws.get_all_values() if hasattr(ws, "get_all_values") else []
-    next_row = (len(values) + 1) if values else 1
-    ensure_sheet_capacity(ws, len(columns), next_row)
-    ws.append_row([record.get(column, "") for column in columns], value_input_option="RAW")
+    cached = _prepare_sheet(spreadsheet, title, columns, 1)
+    if cached.get("header_dirty"):
+        ensure_sheet_capacity(cached["ws"], len(cached["header"]), 1)
+        _write_blocks(cached["ws"], [(1, 1, [list(cached["header"])])])
+        cached["header_dirty"] = False
+        cached["ready"] = True
+        cached["append_at"] = cached.get("append_at") or 2
+    return cached["ws"], bool(cached.get("created"))
 
 
 def save_delivery(record, spreadsheet):
-    ws, _created = ensure_inventory_worksheet(spreadsheet, DELIVERIES_SHEET, DELIVERY_COLUMNS)
-    header = ensure_photo_hash_column(ws)
-    write_aligned_row(ws, header, record)
+    save_deliveries([record], spreadsheet)
     return record
+
+
+def save_deliveries(records, spreadsheet):
+    """One Save delivery. Every product row goes out in a single batch."""
+    _commit_records(spreadsheet, DELIVERIES_SHEET, DELIVERY_COLUMNS, records)
+    return list(records)
 
 
 def _products_json(products):
@@ -1256,30 +1677,24 @@ def last_sheet_record(last):
     }
 
 
-def save_loaded_jobs(jobs, spreadsheet, file_hash="", loaded_at=""):
-    if not jobs:
+def save_loaded_jobs(jobs, spreadsheet, file_hash="", loaded_at="", last=None):
+    if not jobs and not last:
         return []
-    ws, _created = ensure_inventory_worksheet(spreadsheet, LOADED_SHEET, LOADED_COLUMNS)
-    saved = []
-    for job in jobs:
-        record = loaded_job_record(job, file_hash, loaded_at)
-        _append_record(ws, LOADED_COLUMNS, record)
-        saved.append(record)
-    return saved
+    saved = [loaded_job_record(job, file_hash, loaded_at) for job in (jobs or [])]
+    if last:
+        saved.append(last_sheet_record(last))
+    _commit_records(spreadsheet, LOADED_SHEET, LOADED_COLUMNS, saved)
+    return [record for record in saved if record.get("Record") != "last"]
 
 
 def save_last_sheet(last, spreadsheet):
-    ws, _created = ensure_inventory_worksheet(spreadsheet, LOADED_SHEET, LOADED_COLUMNS)
     record = last_sheet_record(last)
-    _append_record(ws, LOADED_COLUMNS, record)
+    _commit_records(spreadsheet, LOADED_SHEET, LOADED_COLUMNS, [record])
     return record
 
 
 def load_loaded_records(spreadsheet):
-    ws = _worksheet(spreadsheet, LOADED_SHEET)
-    if ws is None:
-        return []
-    return _records_from_values(ws.get_all_values(), LOADED_COLUMNS)
+    return _load_tab(spreadsheet, LOADED_SHEET, LOADED_COLUMNS)
 
 
 def jobs_from_loaded_records(records):
@@ -1351,16 +1766,12 @@ def build_pickup_record(vendor, product, quantity, unit, picked_up_by_name, init
 
 
 def save_pickup(record, spreadsheet):
-    ws, _created = ensure_inventory_worksheet(spreadsheet, PICKUPS_SHEET, PICKUP_COLUMNS)
-    _append_record(ws, PICKUP_COLUMNS, record)
+    _commit_records(spreadsheet, PICKUPS_SHEET, PICKUP_COLUMNS, [record])
     return record
 
 
 def load_pickups(spreadsheet):
-    ws = _worksheet(spreadsheet, PICKUPS_SHEET)
-    if ws is None:
-        return []
-    return _records_from_values(ws.get_all_values(), PICKUP_COLUMNS)
+    return _load_tab(spreadsheet, PICKUPS_SHEET, PICKUP_COLUMNS)
 
 
 def pickup_exceeds_left(amount, left):
@@ -1370,9 +1781,7 @@ def pickup_exceeds_left(amount, left):
 def save_usage_rows(rows, spreadsheet):
     if not rows:
         return []
-    ws, _created = ensure_inventory_worksheet(spreadsheet, USAGE_SHEET, USAGE_COLUMNS)
-    for record in rows:
-        _append_record(ws, USAGE_COLUMNS, record)
+    _commit_records(spreadsheet, USAGE_SHEET, USAGE_COLUMNS, rows)
     return list(rows)
 
 
@@ -1395,26 +1804,31 @@ def mark_job_sprayed(job, acres, truck, driver, spreadsheet, vendors=None, when=
 
 
 def undo_last_spray(spreadsheet):
-    """Mark the latest active spray Undone. Returns that group, or None."""
+    """Mark the latest active spray Undone. One batch, not one write per row."""
     group = last_spray_group(load_usage(spreadsheet))
     if not group:
         return None
-    ws = _worksheet(spreadsheet, USAGE_SHEET)
-    if ws is None:
-        return None
-    values = ws.get_all_values()
-    if not values:
-        return None
-    header = [str(cell).strip() for cell in values[0]]
-    if "Status" not in header or "Entry ID" not in header:
-        raise RuntimeError("Inventory_Usage is missing Status or Entry ID.")
-    status_col = header.index("Status") + 1
-    id_index = header.index("Entry ID")
-    wanted = {record.get("Entry ID") for record in group}
-    for row_number, row in enumerate(values[1:], start=2):
-        entry_id = row[id_index] if id_index < len(row) else ""
-        if entry_id in wanted:
-            ws.update_cell(row_number, status_col, "Undone")
+    cached = _prepare_sheet(spreadsheet, USAGE_SHEET, USAGE_COLUMNS, 1)
+    ws = cached["ws"]
+
+    def attempt():
+        values = _read_values(ws)
+        if not values:
+            return
+        header = [str(cell).strip() for cell in values[0]]
+        if "Status" not in header or "Entry ID" not in header:
+            raise RuntimeError("Inventory_Usage is missing Status or Entry ID.")
+        status_col = header.index("Status") + 1
+        id_index = header.index("Entry ID")
+        wanted = {record.get("Entry ID") for record in group}
+        blocks = []
+        for row_number, row in enumerate(values[1:], start=2):
+            entry_id = row[id_index] if id_index < len(row) else ""
+            if entry_id in wanted:
+                blocks.append((row_number, status_col, [["Undone"]]))
+        _write_blocks(ws, blocks)
+
+    sheets_io(attempt)
     return group
 
 
@@ -1434,18 +1848,28 @@ def _records_from_values(values, columns):
     return records
 
 
-def load_deliveries(spreadsheet):
-    ws = _worksheet(spreadsheet, DELIVERIES_SHEET)
+def _load_tab(spreadsheet, title, columns):
+    cached = _ready_store().get(_sheet_key(spreadsheet, title))
+    ws = cached.get("ws") if isinstance(cached, dict) else None
     if ws is None:
-        return []
-    return _records_from_values(ws.get_all_values(), DELIVERY_COLUMNS)
+        ws = _worksheet(spreadsheet, title)
+        if ws is None:
+            return []
+        store = _ready_store()
+        current = store.get(_sheet_key(spreadsheet, title))
+        if not isinstance(current, dict):
+            store[_sheet_key(spreadsheet, title)] = {"ws": ws, "ready": False, "header_dirty": False}
+    values = _read_values(ws)
+    _stash_values(spreadsheet, title, values)
+    return _records_from_values(values, columns)
+
+
+def load_deliveries(spreadsheet):
+    return _load_tab(spreadsheet, DELIVERIES_SHEET, DELIVERY_COLUMNS)
 
 
 def load_usage(spreadsheet):
-    ws = _worksheet(spreadsheet, USAGE_SHEET)
-    if ws is None:
-        return []
-    return _records_from_values(ws.get_all_values(), USAGE_COLUMNS)
+    return _load_tab(spreadsheet, USAGE_SHEET, USAGE_COLUMNS)
 
 
 INVENTORY_MODE_HELP = (
@@ -1562,7 +1986,23 @@ def _sheet_call(spreadsheet_fn):
     return spreadsheet
 
 
+def _busy_error(exc):
+    current = exc
+    seen = 0
+    while current is not None and seen < 6:
+        if isinstance(current, SheetsBusy) or sheets_call_is_retryable(current):
+            return True
+        text = str(current).lower()
+        if "quota exceeded" in text or "rate limit" in text:
+            return True
+        current = getattr(current, "__cause__", None) or getattr(current, "__context__", None)
+        seen += 1
+    return False
+
+
 def _sheet_message(exc):
+    if _busy_error(exc):
+        return SHEETS_BUSY_MESSAGE
     detail = ""
     if exc is not None:
         text = str(exc).strip()
@@ -1974,8 +2414,7 @@ def _save_fpo_job_delivery(entries, supplier, delivered_to, ownership, customer,
             entry_date=shared["entry_date"],
         ))
     try:
-        for record in records:
-            save_delivery(record, spreadsheet)
+        save_deliveries(records, spreadsheet)
     except Exception as exc:
         release_submission(st.session_state, token, "inventory_fpo_claim", "inventory_fpo_written")
         st.error(_sheet_message(exc.__cause__ if isinstance(exc, RuntimeError) and exc.__cause__ else exc))
@@ -2264,8 +2703,7 @@ def _remember_jobs_from_pdf(data, spreadsheet_fn):
     st.session_state["inventory_last_sheet"] = last
     try:
         spreadsheet = _sheet_call(spreadsheet_fn)
-        save_loaded_jobs(result["added"], spreadsheet, digest, loaded_at)
-        save_last_sheet(last, spreadsheet)
+        save_loaded_jobs(result["added"], spreadsheet, digest, loaded_at, last=last)
     except Exception as exc:
         st.error(_sheet_message(exc.__cause__ if isinstance(exc, RuntimeError) and exc.__cause__ else exc))
         return
