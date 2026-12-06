@@ -1097,8 +1097,30 @@ def ticket_bytes(ticket):
     return data or b""
 
 
+def _grid_size(ws, name):
+    value = getattr(ws, name, None)
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    return value
+
+
+def ensure_sheet_capacity(ws, needed_cols, needed_rows=None):
+    """Grow an Inventory tab before a write past its current grid.
+
+    gspread appends extra rows on its own. It does not add columns, and
+    update_cell fails when the column is past col_count.
+    """
+    cols = _grid_size(ws, "col_count")
+    if cols is not None and needed_cols > cols and hasattr(ws, "add_cols"):
+        ws.add_cols(needed_cols - cols)
+    rows = _grid_size(ws, "row_count")
+    if rows is not None and needed_rows is not None and needed_rows > rows and hasattr(ws, "add_rows"):
+        ws.add_rows(needed_rows - rows)
+
+
 def _put_cell(ws, row, col, value):
     """Write one cell. List-backed test sheets grow so a blank gap can be filled."""
+    ensure_sheet_capacity(ws, col, row)
     rows = getattr(ws, "rows", None)
     if isinstance(rows, list):
         while len(rows) < row:
@@ -1121,18 +1143,26 @@ def _header_cells(ws):
     return [str(cell).strip() for cell in (ws.row_values(1) or [])]
 
 
-def ensure_photo_hash_column(ws):
-    """Add Photo hash at the end of the header. Existing header cells stay put."""
+def ensure_header_columns(ws, columns):
+    """Append any missing header names. Cells already in the header are not moved."""
     header = _header_cells(ws)
-    if PHOTO_HASH_COLUMN in header:
-        return header
     used = len(header)
     while used > 0 and header[used - 1] == "":
         used -= 1
-    _put_cell(ws, 1, used + 1, PHOTO_HASH_COLUMN)
     header = header[:used]
-    header.append(PHOTO_HASH_COLUMN)
+    missing = [name for name in columns if name and name not in header]
+    if missing:
+        ensure_sheet_capacity(ws, used + len(missing), 1)
+        for name in missing:
+            used += 1
+            _put_cell(ws, 1, used, name)
+            header.append(name)
     return header
+
+
+def ensure_photo_hash_column(ws):
+    """Add Photo hash at the end of the header. Existing header cells stay put."""
+    return ensure_header_columns(ws, [PHOTO_HASH_COLUMN])
 
 
 def _first_open_row(values):
@@ -1146,6 +1176,7 @@ def _first_open_row(values):
 def write_aligned_row(ws, header, record):
     values = ws.get_all_values() or [list(header)]
     row_number = _first_open_row(values)
+    ensure_sheet_capacity(ws, len(header), row_number)
     for index, name in enumerate(header):
         if not name:
             continue
@@ -1154,24 +1185,29 @@ def write_aligned_row(ws, header, record):
 
 
 def ensure_inventory_worksheet(spreadsheet, title, columns):
-    """Create the tab and its header the first time. Leave an existing header alone."""
+    """Create the tab and its header the first time. Grow the grid before a new column."""
     ws = _worksheet(spreadsheet, title)
     created = False
     if ws is None:
         ws = spreadsheet.add_worksheet(title=title, rows=500, cols=max(len(columns), 8))
+        ensure_sheet_capacity(ws, len(columns), 1)
         ws.append_row(list(columns), value_input_option="RAW")
         created = True
         return ws, created
-    header = []
-    if hasattr(ws, "row_values"):
-        header = [str(cell).strip() for cell in (ws.row_values(1) or [])]
+    ensure_sheet_capacity(ws, len(columns), 1)
+    header = _header_cells(ws)
     if not any(header):
         ws.append_row(list(columns), value_input_option="RAW")
         created = True
+    else:
+        ensure_header_columns(ws, columns)
     return ws, created
 
 
 def _append_record(ws, columns, record):
+    values = ws.get_all_values() if hasattr(ws, "get_all_values") else []
+    next_row = (len(values) + 1) if values else 1
+    ensure_sheet_capacity(ws, len(columns), next_row)
     ws.append_row([record.get(column, "") for column in columns], value_input_option="RAW")
 
 
