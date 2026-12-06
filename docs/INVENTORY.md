@@ -1,6 +1,6 @@
 # Inventory
 
-Pilot, Part 137, then **Inventory**, next to Batch Sheet. The buttons are rows, the same kind as Mixtruck and Driver Name, so they open on an iPhone.
+**Inventory** is a Home button, the same kind as Equipment and Yearly Items. Tap it to open the inventory screen. **Back to Home** returns to Pilot. You do not pick a Driver Name first. Who received a delivery, who sprayed, and who released a pickup are chosen on the form. Batch Sheet stays under Pilot, Part 137.
 
 **How to use Inventory** is closed at the top. Open it for the steps: upload the Loading Sheet, log the delivery, mark the job sprayed, record leftovers, then check On hand. Each box also has a **?** with a short explanation. Tap **Clear** on a button row to undo that choice. Save still asks you to pick who delivered it, where it went, who owns it, and who received it.
 

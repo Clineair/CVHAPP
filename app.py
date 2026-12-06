@@ -514,7 +514,7 @@ with header_right:
         _header_btn("DOM", "DOM", "nav_dom")
     with r3c3:
         _header_btn("EMPLOYEES", "EMPLOYEES", "nav_employees")
-    r4c1, _r4c2, _r4c3 = st.columns(3)
+    r4c1, r4c2, _r4c3 = st.columns(3)
     with r4c1:
         st.link_button(
             MAPS_CREW_MAP_LABEL,
@@ -524,6 +524,8 @@ with header_right:
             width="stretch",
         )
         st.caption(MAPS_CREW_MAP_CAPTION)
+    with r4c2:
+        _header_btn("Inventory", "Inventory", "nav_inventory")
     opened_blt_log = bool(st.session_state.get("blt_check_show_form"))
     blt_log_toggle = "Close check log" if opened_blt_log else "Log a BL2 check"
     if st.button(blt_log_toggle, key="blt_check_toggle", use_container_width=True):
@@ -12564,25 +12566,15 @@ if st.session_state.current_mode == "Pilot":
         if batch_driver not in DRIVERS:
             batch_driver = None
             st.info(batch_sheet.DRIVER_REQUIRED_PROMPT)
-        menu_col, sheet_col = st.columns(2)
-        with menu_col:
-            if st.button("Inventory", key="pilot_inventory_open_btn", use_container_width=True):
-                st.session_state.pilot_inventory_open = True
-                st.session_state.pilot_batch_sheet_open = False
-        with sheet_col:
-            if st.button("Batch Sheet", key="pilot_batch_sheet_open_btn", type="primary", use_container_width=True):
-                st.session_state.pilot_batch_sheet_open = True
-                st.session_state.pilot_inventory_open = False
-                batch_gate = batch_sheet.pilot_menu_batch_sheet(selected_aircraft, part, opened=True)
-        if st.session_state.get("pilot_inventory_open"):
-            inventory.render_inventory(DRIVERS, _gsheets_spreadsheet)
-        elif batch_gate["pages"]:
+        if st.button("Batch Sheet", key="pilot_batch_sheet_open_btn", type="primary", use_container_width=True):
+            st.session_state.pilot_batch_sheet_open = True
+            batch_gate = batch_sheet.pilot_menu_batch_sheet(selected_aircraft, part, opened=True)
+        if batch_gate["pages"]:
             batch_sheet.render_batch_sheet_panel(
                 batch_drive, aircraft_data["registration"], batch_driver
             )
     else:
         st.session_state.pilot_batch_sheet_open = False
-        st.session_state.pilot_inventory_open = False
     st.subheader(f"Aircraft Configuration – {part}")
     empty_weight = aircraft_empty_weight(aircraft_data, part)
     empty_label = "Aircraft empty weight with spray gear" if part == "Part 137" else "Aircraft empty weight"
@@ -12912,6 +12904,9 @@ elif st.session_state.current_mode == "Driver":
 # ────────────────────────────────────────────────
 # HEADER PAGES (Equipment, Monthly Safety Meeting, Yearly Items, DOM, EMPLOYEES)
 # ────────────────────────────────────────────────
+elif st.session_state.current_mode == "Inventory":
+    inventory.render_inventory(DRIVERS, _gsheets_spreadsheet)
+
 elif st.session_state.current_mode == "Equipment":
     show_equipment_page()
 
