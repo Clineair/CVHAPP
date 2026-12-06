@@ -1490,6 +1490,10 @@ def render_inventory(drivers, spreadsheet_fn):
     import streamlit as st
 
     _hydrate_loaded_jobs(spreadsheet_fn)
+    if st.button("Back to Home", key="inventory_back_home", use_container_width=True):
+        st.session_state.current_mode = "Pilot"
+        st.session_state.selected_heli = None
+        st.rerun()
     _show_inventory_help()
     mode = st.segmented_control(
         "Inventory",
