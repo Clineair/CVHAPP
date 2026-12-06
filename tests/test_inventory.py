@@ -267,6 +267,40 @@ class OnHandTests(unittest.TestCase):
         self.assertFalse(inv.claim_submission(state, "tap-1", "claim", "written"))
         self.assertTrue(inv.claim_submission(state, "tap-2", "claim", "written"))
 
+    def test_same_photo_is_blocked_and_a_blank_gap_is_filled(self):
+        payload = b"ticket-photo-bytes"
+        digest = inv.photo_digest(payload)
+        self.assertEqual(digest, inv.photo_digest(payload))
+        self.assertEqual(len(digest), 64)
+        self.assertEqual(inv.photo_digest(b""), "")
+        prior = {"Date": "2026-12-06", "Job #": "1001", "Photo hash": digest, "Product": "Stinger"}
+        self.assertIs(inv.duplicate_photo_row([prior], digest), prior)
+        self.assertEqual(
+            inv.duplicate_photo_message(prior),
+            "This photo was already saved on 2026-12-06 for Job# 1001 — nothing added.",
+        )
+        self.assertIsNone(inv.duplicate_photo_row([prior], inv.photo_digest(b"other")))
+        book = Book()
+        header = ["Entry ID", "Date", "Product", "Job #", "Ticket photo"]
+        sheet = Sheet(inv.DELIVERIES_SHEET)
+        sheet.rows = [list(header)] + [[""] * len(header) for _ in range(8)]
+        book.tabs[inv.DELIVERIES_SHEET] = sheet
+        record = inv.build_delivery_record(
+            "Valley Ag", "Stinger", 4, "gal", "Heli4", "Customer-provided",
+            customer="Casey Nguyen", job_number="1001", received_by="Ron Cline",
+            ticket_filename="ticket.jpg", photo_hash=digest,
+        )
+        inv.save_delivery(record, book)
+        self.assertEqual(sheet.rows[0][:len(header)], header)
+        self.assertEqual(sheet.rows[0][-1], "Photo hash")
+        self.assertEqual(sheet.rows[1][sheet.rows[0].index("Product")], "Stinger")
+        self.assertEqual(sheet.rows[1][sheet.rows[0].index("Photo hash")], digest)
+        self.assertEqual(sheet.rows[1][sheet.rows[0].index("Job #")], "1001")
+        self.assertFalse(any(str(cell).strip() for cell in sheet.rows[2]))
+        saved = inv.load_deliveries(book)
+        self.assertEqual(len(saved), 1)
+        self.assertEqual(saved[0]["Photo hash"], digest)
+
     def test_products_needed_uses_gallons_then_total_volume(self):
         job = {
             "job_number": "1001",

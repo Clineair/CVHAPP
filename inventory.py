@@ -72,6 +72,7 @@ DELIVERY_COLUMNS = (
     "EPA Reg #",
     "Notes",
     "Ticket photo",
+    "Photo hash",
 )
 USAGE_COLUMNS = (
     "Entry ID",
@@ -258,6 +259,7 @@ def build_delivery_record(
     supplier, product, quantity, unit, delivered_to, ownership,
     customer="", job_number="", batch_number="", received_by="",
     lot_number="", epa_reg="", notes="", ticket_filename="",
+    photo_hash="",
     when=None, entry_date=None,
 ):
     when = when or datetime.now(PACIFIC)
@@ -285,6 +287,7 @@ def build_delivery_record(
         "EPA Reg #": str(epa_reg or "").strip(),
         "Notes": str(notes or "").strip(),
         "Ticket photo": str(ticket_filename or "").strip(),
+        "Photo hash": str(photo_hash or "").strip(),
     }
 
 
@@ -1027,6 +1030,98 @@ def _worksheet(spreadsheet, title):
         raise
 
 
+PHOTO_HASH_COLUMN = "Photo hash"
+
+
+def photo_digest(data):
+    """SHA-256 of the ticket file. Empty when there is no file."""
+    if not data:
+        return ""
+    return hashlib.sha256(data).hexdigest()
+
+
+def duplicate_photo_row(deliveries, digest):
+    wanted = str(digest or "").strip().lower()
+    if not wanted:
+        return None
+    for record in deliveries or []:
+        if str(record.get(PHOTO_HASH_COLUMN) or "").strip().lower() == wanted:
+            return record
+    return None
+
+
+def duplicate_photo_message(record):
+    when = str((record or {}).get("Date") or "").strip() or "an earlier date"
+    job = str((record or {}).get("Job #") or "").strip() or "—"
+    return "This photo was already saved on " + when + " for Job# " + job + " — nothing added."
+
+
+def ticket_bytes(ticket):
+    if ticket is None:
+        return b""
+    try:
+        data = ticket.getvalue()
+    except Exception:
+        return b""
+    return data or b""
+
+
+def _put_cell(ws, row, col, value):
+    """Write one cell. List-backed test sheets grow so a blank gap can be filled."""
+    rows = getattr(ws, "rows", None)
+    if isinstance(rows, list):
+        while len(rows) < row:
+            rows.append([])
+        current = rows[row - 1]
+        if not isinstance(current, list):
+            current = list(current)
+            rows[row - 1] = current
+        while len(current) < col:
+            current.append("")
+        current[col - 1] = value
+        return
+    ws.update_cell(row, col, value)
+
+
+def _header_cells(ws):
+    if not hasattr(ws, "row_values"):
+        values = ws.get_all_values() or []
+        return [str(cell).strip() for cell in (values[0] if values else [])]
+    return [str(cell).strip() for cell in (ws.row_values(1) or [])]
+
+
+def ensure_photo_hash_column(ws):
+    """Add Photo hash at the end of the header. Existing header cells stay put."""
+    header = _header_cells(ws)
+    if PHOTO_HASH_COLUMN in header:
+        return header
+    used = len(header)
+    while used > 0 and header[used - 1] == "":
+        used -= 1
+    _put_cell(ws, 1, used + 1, PHOTO_HASH_COLUMN)
+    header = header[:used]
+    header.append(PHOTO_HASH_COLUMN)
+    return header
+
+
+def _first_open_row(values):
+    """First blank row under the header, so cleared rows are reused."""
+    for offset, row in enumerate(values[1:], start=2):
+        if not any(str(cell).strip() for cell in row):
+            return offset
+    return len(values) + 1
+
+
+def write_aligned_row(ws, header, record):
+    values = ws.get_all_values() or [list(header)]
+    row_number = _first_open_row(values)
+    for index, name in enumerate(header):
+        if not name:
+            continue
+        _put_cell(ws, row_number, index + 1, record.get(name, ""))
+    return row_number
+
+
 def ensure_inventory_worksheet(spreadsheet, title, columns):
     """Create the tab and its header the first time. Leave an existing header alone."""
     ws = _worksheet(spreadsheet, title)
@@ -1051,7 +1146,8 @@ def _append_record(ws, columns, record):
 
 def save_delivery(record, spreadsheet):
     ws, _created = ensure_inventory_worksheet(spreadsheet, DELIVERIES_SHEET, DELIVERY_COLUMNS)
-    _append_record(ws, DELIVERY_COLUMNS, record)
+    header = ensure_photo_hash_column(ws)
+    write_aligned_row(ws, header, record)
     return record
 
 
@@ -1680,6 +1776,12 @@ def _save_fpo_job_delivery(entries, supplier, delivered_to, ownership, customer,
     except Exception as exc:
         st.error(_sheet_message(exc.__cause__ if isinstance(exc, RuntimeError) and exc.__cause__ else exc))
         return
+    photo = ticket_bytes(ticket)
+    digest = photo_digest(photo)
+    prior = duplicate_photo_row(existing, digest)
+    if prior:
+        st.error(duplicate_photo_message(prior))
+        return
     warnings = repeated_delivery_warnings(existing, pending)
     if warnings and not (confirm and st.session_state.get("inventory_repeat_signature") == signature):
         st.session_state["inventory_repeat_warning"] = (
@@ -1715,6 +1817,7 @@ def _save_fpo_job_delivery(entries, supplier, delivered_to, ownership, customer,
             epa_reg=item["epa"],
             notes=shared["notes"],
             ticket_filename=shared["ticket_filename"],
+            photo_hash=digest,
             entry_date=shared["entry_date"],
         ))
     try:
@@ -1769,6 +1872,18 @@ def _render_manual_product(extra, supplier, delivered_to, ownership, customer, r
         if missing:
             st.error("Choose " + ", ".join(dict.fromkeys(missing)) + " before saving.")
             return
+        try:
+            spreadsheet = _sheet_call(spreadsheet_fn)
+            existing = load_deliveries(spreadsheet)
+        except Exception as exc:
+            st.error(_sheet_message(exc.__cause__ if isinstance(exc, RuntimeError) and exc.__cause__ else exc))
+            return
+        photo = ticket_bytes(ticket)
+        digest = photo_digest(photo)
+        prior = duplicate_photo_row(existing, digest)
+        if prior:
+            st.error(duplicate_photo_message(prior))
+            return
         token = str(st.session_state.get("inventory_manual_submit_token") or "")
         if not claim_submission(st.session_state, token, "inventory_manual_claim", "inventory_manual_written"):
             st.session_state["inventory_saved"] = "Delivery saved"
@@ -1786,10 +1901,11 @@ def _render_manual_product(extra, supplier, delivered_to, ownership, customer, r
             epa_reg=epa_reg,
             notes=notes,
             ticket_filename=getattr(ticket, "name", "") or "",
+            photo_hash=digest,
             entry_date=st.session_state.get("inventory_date") or pacific_today(),
         )
         try:
-            save_delivery(record, _sheet_call(spreadsheet_fn))
+            save_delivery(record, spreadsheet)
         except Exception as exc:
             release_submission(st.session_state, token, "inventory_manual_claim", "inventory_manual_written")
             st.error(_sheet_message(exc.__cause__ if isinstance(exc, RuntimeError) and exc.__cause__ else exc))
