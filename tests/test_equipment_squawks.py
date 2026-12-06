@@ -6020,7 +6020,9 @@ class HeaderAndEquipmentPageTests(unittest.TestCase):
             self.assertIn("Mon  2026-11-09", labels)
             self.assertEqual(set(book.sheets), {"Sheet1", "Time Sheets"})
 
-            self.assertTrue(any(b.label == "Download PDF" for b in at.button) or any(getattr(b, "label", "") == "Download PDF" for b in at.download_button))
+            pdf_html = " ".join(m.value or "" for m in at.markdown)
+            self.assertIn('target="_blank"', pdf_html)
+            self.assertIn("Download PDF", pdf_html)
             self.assertTrue(any(getattr(b, "label", "") == "Download Excel" for b in at.download_button) or any(b.label == "Download Excel" for b in at.button))
             email_btn = next(b for b in at.button if b.label == "Email to patti@centralvalleyheli.com")
             self.assertTrue(email_btn.disabled)
@@ -6096,7 +6098,9 @@ class HeaderAndEquipmentPageTests(unittest.TestCase):
             self.assertIn("CVH Paid Holiday", md)
             labels = [e.label for e in at.expander]
             self.assertIn("Sun  2026-11-08 — 22 hrs", labels)
-            self.assertTrue(any(getattr(b, "label", "") == "Download PDF" for b in list(at.button) + list(at.download_button)))
+            pdf_html = " ".join(m.value or "" for m in at.markdown)
+            self.assertIn('target="_blank"', pdf_html)
+            self.assertIn("Download PDF", pdf_html)
             self.assertTrue(any(getattr(b, "label", "") == "Download Excel" for b in list(at.button) + list(at.download_button)))
             email_btn = next(b for b in at.button if b.label == "Email to patti@centralvalleyheli.com")
             self.assertTrue(email_btn.disabled)
@@ -6269,7 +6273,9 @@ class HeaderAndEquipmentPageTests(unittest.TestCase):
         self.assertIn("✓ Ron Cline", md)
         self.assertIn("✓ Carl Mulvaney", md)
         self.assertIn("**Other attendees:** Guest Pilot", md)
-        self.assertTrue(any(b.label == "Download PDF" for b in list(at.button) + list(at.download_button)))
+        pdf_html = " ".join(m.value or "" for m in at.markdown)
+        self.assertIn('target="_blank"', pdf_html)
+        self.assertIn("Download PDF", pdf_html)
         book = at.session_state["_workbook"]
         self.assertIn("Safety Meetings", book.sheets)
         rows = book.sheets["Safety Meetings"].rows
@@ -6504,7 +6510,9 @@ class HeaderAndEquipmentPageTests(unittest.TestCase):
         self.assertIn("100.000 gal", md)
         self.assertIn("Fleet total", md)
         self.assertTrue(any(b.label == "Download CSV" for b in list(at.button) + list(at.download_button)))
-        self.assertTrue(any(b.label == "Download PDF" for b in list(at.button) + list(at.download_button)))
+        pdf_html = " ".join(m.value or "" for m in at.markdown)
+        self.assertIn('target="_blank"', pdf_html)
+        self.assertIn("Download PDF", pdf_html)
         # Opening IFTA must not change Equipment or Squawks headers.
         if "Equipment" in book.sheets:
             self.assertEqual(book.sheets["Equipment"].rows[0][0:4], ["Unit ID", "Name", "Type", "Active"])
@@ -6696,10 +6704,13 @@ class HeaderAndEquipmentPageTests(unittest.TestCase):
         first = "Each pilot holds a current commercial applicator/operator license with the Aerial pest control classification, plus the crop/site categories being treated"
         self.assertEqual(boxes[2].label, first)
         self.assertIn("“Keep Out”", boxes[27].label)
-        downloads = list(at.download_button)
-        self.assertTrue(any(b.label == "Download PDF" for b in downloads))
-        pdf_btn = next(b for b in downloads if b.label == "Download PDF")
-        self.assertTrue(pdf_btn.value.startswith(b"%PDF") if isinstance(getattr(pdf_btn, "value", None), (bytes, bytearray)) else True)
+        pdf_html = " ".join(m.value or "" for m in at.markdown)
+        self.assertIn('target="_blank"', pdf_html)
+        self.assertIn('rel="noopener noreferrer"', pdf_html)
+        self.assertIn("data:application/pdf;base64,", pdf_html)
+        self.assertNotIn('download="', pdf_html)
+        captions = " ".join(c.value or "" for c in at.caption)
+        self.assertIn("Opens in a new tab. Swipe or tap Done to return.", captions)
         next(s for s in at.selectbox if s.label == "Inspected by").select("Ron Cline")
         next(d for d in at.date_input if d.label == "Date").set_value(date(2026, 12, 4))
         next(c for c in at.checkbox if c.label == "N893PC").check()

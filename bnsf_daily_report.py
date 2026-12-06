@@ -1937,13 +1937,9 @@ def render_daily_field_report(pilot="", aircraft="", weather_records=None, sprea
     ac = aircraft_id(report.get("Aircraft"))
     base = "CVH_Daily_Field_Report_%s_%s" % (day, ac)
     if st.session_state.get("bnsf_report_pdf"):
-        st.download_button(
-            "Download PDF",
-            data=st.session_state.bnsf_report_pdf,
-            file_name=base + ".pdf",
-            mime="application/pdf",
-            key="bnsf_rep_dl_pdf",
-            use_container_width=True,
+        import pdf_open
+        pdf_open.show_pdf_download(
+            st.session_state.bnsf_report_pdf, base + ".pdf", preview=False,
         )
     if st.session_state.get("bnsf_report_docx"):
         st.download_button(

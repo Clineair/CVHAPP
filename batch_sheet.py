@@ -959,6 +959,8 @@ def _job_forms(drive_name, registration, driver=""):
     tail = tail_number(registration)
     safe_batch = re.sub(r"[^A-Za-z0-9._-]+", "_", str(batch_label)).strip("_") or "batch"
     file_stem = f"Mixtruck_{drive_name}_{tail}_Batch_{safe_batch}"
+    st.session_state["batch_sheet_last_html"] = html
+    st.session_state["batch_sheet_last_name"] = file_stem
     st.components.v1.html(html, height=720, scrolling=True)
     pdf_error = ""
     pdf_bytes = b""
@@ -967,12 +969,10 @@ def _job_forms(drive_name, registration, driver=""):
     except Exception as exc:
         pdf_error = exc.__class__.__name__
     if pdf_bytes:
-        st.download_button(
-            "Download PDF",
-            data=pdf_bytes,
-            file_name=file_stem + ".pdf",
-            mime="application/pdf",
-            key="batch_sheet_pdf",
+        st.session_state["batch_sheet_last_pdf"] = pdf_bytes
+        import pdf_open
+        pdf_open.show_pdf_download(
+            pdf_bytes, file_stem + ".pdf", home=True, home_key="batch_sheet_home",
         )
     else:
         st.warning(f"PDF could not be built ({pdf_error}). Download the HTML instead.")

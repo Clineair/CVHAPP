@@ -3424,14 +3424,8 @@ def _show_safety_meeting_viewer(meetings, spreadsheet):
         st.caption("PDF is unavailable right now.")
         st.warning("Could not build the meeting PDF: " + str(exc))
     else:
-        st.download_button(
-            "Download PDF",
-            data=pdf_bytes,
-            file_name=safety_meeting_pdf_filename(selected),
-            mime="application/pdf",
-            key="safety_view_pdf_" + identity,
-            use_container_width=True,
-        )
+        import pdf_open
+        pdf_open.show_pdf_download(pdf_bytes, safety_meeting_pdf_filename(selected), preview=False)
 
 
 
@@ -3891,14 +3885,8 @@ def show_wsda_inspection_pdf():
         st.caption("Checklist PDF is not in this copy of the app.")
         return
     data = path.read_bytes()
-    st.download_button(
-        "Download PDF",
-        data=data,
-        file_name="WSDA_Aerial_Inspection_Checklist.pdf",
-        mime="application/pdf",
-        key="wsda_pdf_download",
-        use_container_width=True,
-    )
+    import pdf_open
+    pdf_open.show_pdf_download(data, "WSDA_Aerial_Inspection_Checklist.pdf", preview=False)
     with st.expander("View PDF"):
         shown = False
         viewer = getattr(st, "pdf", None)
@@ -7955,14 +7943,8 @@ def show_anthony_timesheet(employee):
         xlsx_bytes = build_anthony_timesheet_xlsx(preview)
         d1, d2 = st.columns(2)
         with d1:
-            st.download_button(
-                "Download PDF",
-                data=pdf_bytes,
-                file_name=anthony_timesheet_pdf_filename(preview),
-                mime="application/pdf",
-                use_container_width=True,
-                key=prefix + "pdf",
-            )
+            import pdf_open
+            pdf_open.show_pdf_download(pdf_bytes, anthony_timesheet_pdf_filename(preview), preview=False)
         with d2:
             st.download_button(
                 "Download Excel",
@@ -8408,14 +8390,8 @@ def show_employee_timesheet(employee):
         xlsx_bytes = build_timesheet_xlsx(preview)
         d1, d2 = st.columns(2)
         with d1:
-            st.download_button(
-                "Download PDF",
-                data=pdf_bytes,
-                file_name=timesheet_pdf_filename(preview),
-                mime="application/pdf",
-                use_container_width=True,
-                key=prefix + "pdf",
-            )
+            import pdf_open
+            pdf_open.show_pdf_download(pdf_bytes, timesheet_pdf_filename(preview), preview=False)
         with d2:
             st.download_button(
                 "Download Excel",
@@ -12044,14 +12020,8 @@ def _show_ifta_summary(unit_id, trips, fuel, today):
     except Exception as exc:
         st.warning("Could not build the IFTA PDF: " + str(exc))
     else:
-        st.download_button(
-            "Download PDF",
-            data=pdf_bytes,
-            file_name=ifta_summary_pdf_filename(summary),
-            mime="application/pdf",
-            key="ifta_pdf_" + unit_id + "_" + str(year) + "_" + str(quarter),
-            use_container_width=True,
-        )
+        import pdf_open
+        pdf_open.show_pdf_download(pdf_bytes, ifta_summary_pdf_filename(summary), preview=False)
 
 
 def show_equipment_page():
