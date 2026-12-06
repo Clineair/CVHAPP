@@ -71,11 +71,17 @@ Quantity and a unit: gal, qt, pt, fl oz, oz (dry), lb, or jug/case. Liquids are 
 
 Delivered to is Heli2, Heli3, Heli4, or Shop (891 Prater). Ownership is Customer-provided or CVH-owned. If it is customer-provided and Customer is left blank, Customer becomes the supplier name. Received by is the IFTA `DRIVERS` list.
 
+## Adjust / correct
+
+**Adjust / correct** sits with Log delivery, On hand, Job sprayed, and Residual product. Use it when a ticket photo was counted wrong. The original delivery stays, and the same photo is still blocked from being saved again.
+
+Pick the delivery from the recent list (date, supplier, product, quantity, unit, and job number), or tap Clear and pick the vendor, product, and where it is. Enter a plus or minus amount in that product's unit, such as +6 oz (dry). The reason starts as **Photo misread** and has to be filled in. **Save adjustment** writes one `Inventory_Deliveries` row with an `ADJ-` entry id. Notes hold the reason and the entry id being corrected. The ticket name and photo hash are left blank. Gallons and pounds convert the same way as a delivery (16 oz dry = 1 lb). On hand, Residual product, and Recent deliveries include that row. Recent deliveries label it **Adjustment**. If the correction would put on hand below zero, it is not saved until **Save this adjustment anyway**.
+
 ## On hand
 
 On hand is delivered minus sprayed minus picked up, kept separate for each vendor and product. The place it was delivered (Heli2, Heli3, Heli4, or Shop) is shown as extra detail. It is not one pile per product name. The row shows the units that were logged and the gallons or pounds.
 
-Recent deliveries list the supplier on each row.
+Recent deliveries list the supplier on each row. An adjustment is labeled Adjustment. On hand shows Adjustment in the Note column when a correction is included in that product.
 
 ## Job sprayed
 

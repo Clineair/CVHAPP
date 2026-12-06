@@ -66,7 +66,9 @@ class HelpTests(unittest.TestCase):
     def test_how_to_follows_the_inventory_order(self):
         lines = inv.inventory_how_to_lines()
         text = " ".join(lines)
-        self.assertEqual(len(lines), 6)
+        self.assertEqual(len(lines), 7)
+        self.assertLess(text.index("Save delivery once"), text.index("Adjust / correct"))
+        self.assertLess(text.index("Adjust / correct"), text.index("open Job sprayed"))
         self.assertLess(text.index("Loading Sheets"), text.index("Log delivery"))
         self.assertLess(text.index("Count from photo"), text.index("Save delivery once"))
         self.assertLess(text.index("Job sprayed"), text.index("Residual product"))
@@ -522,6 +524,52 @@ class OnHandTests(unittest.TestCase):
         warnings = inv.repeated_delivery_warnings(deliveries, pending)
         self.assertEqual(warnings, ["Stinger for job 1001 was already delivered."])
         self.assertEqual(inv.repeated_delivery_warnings(deliveries, [pending[1]]), [])
+
+    def test_adjustment_corrects_ounces_and_warns_before_going_negative(self):
+        prior = inv.build_delivery_record(
+            "Valley Ag", "Patriot", 10, "oz (dry)", "Shop (891 Prater)", "Customer-provided",
+            customer="Casey Nguyen", job_number="1001", batch_number="85", received_by="Ron Cline",
+            ticket_filename="ticket.jpg", photo_hash="ticket-hash",
+        )
+        fix = inv.build_adjustment_record(
+            prior["Supplier"], prior["Product"], 6, prior["Unit"], prior["Delivered to"], prior["Ownership"],
+            customer=prior["Customer"], job_number=prior["Job #"], batch_number=prior["Batch #"],
+            reason="Photo misread", corrects=prior["Entry ID"],
+        )
+        self.assertTrue(fix["Entry ID"].startswith("ADJ-"))
+        self.assertEqual(fix["Quantity"], "6")
+        self.assertEqual(fix["Unit"], "oz (dry)")
+        self.assertEqual(fix["Pounds"], "0.375")
+        self.assertEqual(fix["Gallons"], "")
+        self.assertEqual(fix["Ticket photo"], "")
+        self.assertEqual(fix["Photo hash"], "")
+        self.assertIn("Photo misread", fix["Notes"])
+        self.assertIn(prior["Entry ID"], fix["Notes"])
+        self.assertEqual(fix["Job #"], "1001")
+        self.assertEqual(fix["Batch #"], "85")
+        self.assertEqual(inv.delivery_kind(fix), "Adjustment")
+        self.assertEqual(inv.delivery_kind(prior), "Delivery")
+        self.assertIn("Patriot", inv.delivery_choice_label(prior))
+        self.assertIn("10", inv.delivery_choice_label(prior))
+        self.assertIn("Job 1001", inv.delivery_choice_label(prior))
+        rows = {row["product"]: row for row in inv.on_hand([prior, fix], [], [])}
+        patriot = rows["Patriot"]
+        self.assertEqual(patriot["left_quantity"], Decimal(16))
+        self.assertEqual(patriot["unit"], "oz (dry)")
+        self.assertEqual(patriot["pounds"], Decimal(1))
+        self.assertEqual(patriot["adjustment_count"], 1)
+        self.assertEqual(inv.residual_groups([prior, fix], [], [])[0]["products"][0]["adjustment_count"], 1)
+        recent = inv.recent_deliveries([prior, fix])
+        self.assertIn(fix["Entry ID"], [row["Entry ID"] for row in recent])
+        too_much = inv.build_adjustment_record(
+            prior["Supplier"], prior["Product"], -20, prior["Unit"], prior["Delivered to"], prior["Ownership"],
+            customer=prior["Customer"], reason="Photo misread", corrects=prior["Entry ID"],
+        )
+        warnings = inv.adjustment_warnings([prior], [], too_much, [])
+        self.assertTrue(warnings)
+        self.assertIn("Patriot", warnings[0])
+        self.assertIsNone(inv.duplicate_photo_row([fix], "ticket-hash"))
+        self.assertIs(inv.duplicate_photo_row([prior, fix], "ticket-hash"), prior)
 
 
 class QuotaError(Exception):
