@@ -50,6 +50,18 @@ class Book:
         return sheet
 
 
+class ChoiceTests(unittest.TestCase):
+    def test_clear_is_not_a_saved_choice(self):
+        self.assertIsNone(inv.picked(None))
+        self.assertIsNone(inv.picked(inv.CLEAR_CHOICE))
+        self.assertEqual(inv.picked("Valley Ag"), "Valley Ag")
+        self.assertEqual(inv.choice_options(("Heli2", "Heli3")), ["Heli2", "Heli3", "Clear"])
+        missing = inv._shared_delivery_missing("Clear", None, "CVH-owned", "Ron Cline", ["Ron Cline"])
+        self.assertIn("Pick who delivered it", missing)
+        self.assertIn("Pick where it was delivered", missing)
+        self.assertNotIn("Pick who owns it", missing)
+
+
 class HelpTests(unittest.TestCase):
     def test_how_to_follows_the_inventory_order(self):
         lines = inv.inventory_how_to_lines()

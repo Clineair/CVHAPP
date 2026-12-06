@@ -48,6 +48,7 @@ TICKET_TYPES = ("jpg", "jpeg", "png", "heic", "webp", "pdf")
 LOCATIONS = ("Heli2", "Heli3", "Heli4", "Shop (891 Prater)")
 OWNERSHIP = ("Customer-provided", "CVH-owned")
 OTHER_PRODUCT = "Other"
+CLEAR_CHOICE = "Clear"
 
 DELIVERIES_SHEET = "Inventory_Deliveries"
 USAGE_SHEET = "Inventory_Usage"
@@ -221,6 +222,36 @@ def release_submission(state, token, claim_key, written_key):
     written = list(state.get(written_key) or [])
     if state.get(claim_key) == token and token not in written:
         state[claim_key] = ""
+
+
+def picked(value):
+    """A cleared button is no choice. Save still has to ask for the required ones."""
+    if value in (None, "", CLEAR_CHOICE):
+        return None
+    return value
+
+
+def choice_options(options):
+    items = [item for item in options if item != CLEAR_CHOICE]
+    items.append(CLEAR_CHOICE)
+    return items
+
+
+def _single_select(label, options, key, help_text, default=None):
+    """Single-select buttons that can be cleared. Clear is applied before the widget exists."""
+    import streamlit as st
+
+    if key in st.session_state and st.session_state.get(key) == CLEAR_CHOICE:
+        st.session_state[key] = None
+    return st.segmented_control(
+        label,
+        choice_options(options),
+        default=default,
+        key=key,
+        help=help_text,
+        required=False,
+        wrap=True,
+    )
 
 
 def product_choices(extra_names=()):
@@ -1466,6 +1497,7 @@ def render_inventory(drivers, spreadsheet_fn):
         default="Log delivery",
         key="inventory_mode",
         help=INVENTORY_MODE_HELP,
+        required=True,
         wrap=True,
     )
     if mode == "On hand":
@@ -1610,7 +1642,7 @@ def _render_log_form(drivers, spreadsheet_fn):
                 if amount_key not in st.session_state:
                     number_kwargs["value"] = None
                 st.number_input("Delivered", **number_kwargs)
-            st.segmented_control("Unit", list(UNITS), key=unit_key, help=HELP["unit"], wrap=True)
+            _single_select("Unit", UNITS, unit_key, HELP["unit"])
             st.text_input("Lot # (optional)", key="inventory_fpo_lot_" + suffix, help=HELP["lot"])
             st.text_input("EPA Reg # (optional)", key="inventory_fpo_epa_" + suffix, help=HELP["epa"])
             amount_keys.append(amount_key)
@@ -1625,18 +1657,9 @@ def _render_log_form(drivers, spreadsheet_fn):
             extra.append(record.get("Product") or "")
     except Exception:
         extra = list(st.session_state.get("inventory_custom_products") or [])
-    supplier = st.segmented_control(
-        "Product delivered from", list(SUPPLIERS), default=None, key="inventory_supplier",
-        help=HELP["supplier"], wrap=True,
-    )
-    delivered_to = st.segmented_control(
-        "Delivered to", list(LOCATIONS), default=None, key="inventory_location",
-        help=HELP["delivered_to"], wrap=True,
-    )
-    ownership = st.segmented_control(
-        "Ownership", list(OWNERSHIP), default=None, key="inventory_ownership",
-        help=HELP["ownership"], wrap=True,
-    )
+    supplier = _single_select("Product delivered from", SUPPLIERS, "inventory_supplier", HELP["supplier"])
+    delivered_to = _single_select("Delivered to", LOCATIONS, "inventory_location", HELP["delivered_to"])
+    ownership = _single_select("Ownership", OWNERSHIP, "inventory_ownership", HELP["ownership"])
     growers = []
     for job in selected_jobs:
         name = str(job.get("grower") or "").strip()
@@ -1653,10 +1676,7 @@ def _render_log_form(drivers, spreadsheet_fn):
         st.session_state["inventory_date"] = pacific_today()
     st.date_input("Date", key="inventory_date", help=HELP["date"])
     customer = st.text_input("Customer (optional)", key="inventory_customer", help=HELP["customer"])
-    received_by = st.segmented_control(
-        "Received by", list(drivers or []), default=None, key="inventory_received_by",
-        help=HELP["received_by"], wrap=True,
-    )
+    received_by = _single_select("Received by", drivers or [], "inventory_received_by", HELP["received_by"])
     notes = st.text_area("Notes", key="inventory_notes", help=HELP["notes"])
     ticket = st.file_uploader(
         "Delivery ticket photo (optional)",
@@ -1683,21 +1703,25 @@ def _render_log_form(drivers, spreadsheet_fn):
         expander_kwargs["expanded"] = True
     with st.expander("Add a product not on a job", **expander_kwargs):
         _render_manual_product(
-            extra, supplier, delivered_to, ownership, customer, received_by, notes, ticket, spreadsheet_fn,
+            extra, supplier, delivered_to, ownership, customer, received_by, notes, ticket, spreadsheet_fn, drivers,
         )
 
 
 def _shared_delivery_missing(supplier, delivered_to, ownership, received_by, drivers):
     missing = []
-    if supplier not in SUPPLIERS:
-        missing.append("who delivered it")
-    if delivered_to not in LOCATIONS:
-        missing.append("where it was delivered")
-    if ownership not in OWNERSHIP:
-        missing.append("who owns it")
-    if received_by not in set(drivers or []):
-        missing.append("who received it")
+    if picked(supplier) not in SUPPLIERS:
+        missing.append("Pick who delivered it")
+    if picked(delivered_to) not in LOCATIONS:
+        missing.append("Pick where it was delivered")
+    if picked(ownership) not in OWNERSHIP:
+        missing.append("Pick who owns it")
+    if picked(received_by) not in set(drivers or []):
+        missing.append("Pick who received it")
     return missing
+
+
+def _pick_message(missing):
+    return " ".join(item if item.endswith(".") else item + "." for item in missing)
 
 
 def _apply_photo_count(plan, selected_jobs):
@@ -1828,7 +1852,7 @@ def _pending_fpo_entries(entries):
             quantity = Decimal(0)
         if quantity <= 0:
             continue
-        unit = st.session_state.get("inventory_fpo_unit_" + suffix) or line["unit"]
+        unit = picked(st.session_state.get("inventory_fpo_unit_" + suffix))
         pending.append({
             "job": job,
             "line": line,
@@ -1848,11 +1872,15 @@ def _save_fpo_job_delivery(entries, supplier, delivered_to, ownership, customer,
 
     missing = _shared_delivery_missing(supplier, delivered_to, ownership, received_by, drivers)
     if missing:
-        st.error("Choose " + ", ".join(missing) + " before saving.")
+        st.error(_pick_message(missing))
         return
     pending = _pending_fpo_entries(entries)
     if not pending:
         st.error("Enter an amount delivered for at least one product.")
+        return
+    missing_unit = [item["product"] for item in pending if picked(item["unit"]) not in UNITS]
+    if missing_unit:
+        st.error("Pick a unit for " + ", ".join(missing_unit) + ".")
         return
     signature = delivery_repeat_signature(pending)
     try:
@@ -1928,35 +1956,32 @@ def _finish_fpo_save_ui(amount_keys):
     st.rerun()
 
 
-def _render_manual_product(extra, supplier, delivered_to, ownership, customer, received_by, notes, ticket, spreadsheet_fn):
+def _render_manual_product(extra, supplier, delivered_to, ownership, customer, received_by, notes, ticket, spreadsheet_fn, drivers):
     import streamlit as st
 
-    product = st.segmented_control(
-        "Product", product_choices(extra), default=None, key="inventory_product",
-        help=HELP["manual_product"], wrap=True,
-    )
+    product = _single_select("Product", product_choices(extra), "inventory_product", HELP["manual_product"])
     other = ""
     if product == OTHER_PRODUCT:
         other = st.text_input("Other product", key="inventory_product_other", help=HELP["manual_other"])
     quantity = st.number_input("Quantity", min_value=0.0, step=0.25, key="inventory_quantity", help=HELP["manual_qty"])
-    unit = st.segmented_control("Unit", list(UNITS), default=None, key="inventory_unit", help=HELP["manual_unit"], wrap=True)
+    unit = _single_select("Unit", UNITS, "inventory_unit", HELP["manual_unit"])
     job_number = st.text_input("Job # (optional)", key="inventory_job", help=HELP["manual_job"])
     batch_number = st.text_input("Batch # (optional)", key="inventory_batch", help=HELP["manual_batch"])
     lot_number = st.text_input("Lot # (optional)", key="inventory_lot", help=HELP["lot"])
     epa_reg = st.text_input("EPA Reg # (optional)", key="inventory_epa", help=HELP["epa"])
     if st.button("Save delivery", key="inventory_save", use_container_width=True, help=HELP["save"]):
+        product = picked(product)
+        unit = picked(unit)
         chosen = other.strip() if product == OTHER_PRODUCT else product
-        missing = _shared_delivery_missing(supplier, delivered_to, ownership, received_by, [received_by] if received_by else [])
-        if received_by in (None, ""):
-            missing.append("who received it")
+        missing = _shared_delivery_missing(supplier, delivered_to, ownership, received_by, drivers)
         if not chosen:
-            missing.append("a product")
+            missing.append("Pick a product")
         if quantity <= 0:
-            missing.append("a quantity")
+            missing.append("Pick a quantity")
         if unit not in UNITS:
-            missing.append("a unit")
+            missing.append("Pick a unit")
         if missing:
-            st.error("Choose " + ", ".join(dict.fromkeys(missing)) + " before saving.")
+            st.error(_pick_message(dict.fromkeys(missing)))
             return
         try:
             spreadsheet = _sheet_call(spreadsheet_fn)
@@ -2102,32 +2127,20 @@ def _render_job_sprayed(drivers, spreadsheet_fn):
             if vendor_key not in st.session_state:
                 guess = choose_vendor(item["product"], job, deliveries, usages, pickups)
                 st.session_state[vendor_key] = guess if guess in SUPPLIERS else None
-            st.segmented_control(
-                "Vendor for " + item["product"],
-                list(SUPPLIERS),
-                key=vendor_key,
-                help=HELP["vendor"],
-                wrap=True,
-            )
+            _single_select("Vendor for " + item["product"], SUPPLIERS, vendor_key, HELP["vendor"])
     else:
         st.warning("This job has no products with a rate per acre.")
-    truck = st.segmented_control(
-        "Taken from", list(SPRAY_TRUCKS), default=None, key="inventory_spray_truck",
-        help=HELP["truck"], wrap=True,
-    )
-    driver = st.segmented_control(
-        "Driver", list(drivers or []), default=None, key="inventory_spray_driver",
-        help=HELP["spray_driver"], wrap=True,
-    )
+    truck = _single_select("Taken from", SPRAY_TRUCKS, "inventory_spray_truck", HELP["truck"])
+    driver = _single_select("Driver", drivers or [], "inventory_spray_driver", HELP["spray_driver"])
     if st.button("Mark sprayed", key="inventory_mark_sprayed", type="primary", use_container_width=True, help=HELP["mark_sprayed"]):
         if acres <= 0:
             st.error("Enter the acres sprayed.")
             return
-        if truck not in SPRAY_TRUCKS:
-            st.error("Choose the truck the product came from.")
+        if picked(truck) not in SPRAY_TRUCKS:
+            st.error("Pick which helicopter it came from.")
             return
-        if driver not in set(drivers or []):
-            st.error("Choose the driver.")
+        if picked(driver) not in set(drivers or []):
+            st.error("Pick the driver.")
             return
         if not amounts:
             st.error("Nothing to subtract for this job.")
@@ -2136,17 +2149,17 @@ def _render_job_sprayed(drivers, spreadsheet_fn):
         missing_vendor = []
         for item in amounts:
             vendor_key = "inventory_vendor_" + selected + "_" + canon_name(item["product"]).replace(" ", "_")
-            chosen = st.session_state.get(vendor_key)
+            chosen = picked(st.session_state.get(vendor_key))
             if chosen not in SUPPLIERS:
                 missing_vendor.append(item["product"])
             else:
                 vendors[item["product"]] = chosen
         if missing_vendor:
-            st.error("Choose a vendor for " + ", ".join(missing_vendor) + ".")
+            st.error("Pick a vendor for " + ", ".join(missing_vendor) + ".")
             return
         try:
             _rows, warnings = mark_job_sprayed(
-                job, acres, truck, driver, _sheet_call(spreadsheet_fn), vendors=vendors,
+                job, acres, picked(truck), picked(driver), _sheet_call(spreadsheet_fn), vendors=vendors,
             )
         except ValueError as exc:
             st.error(str(exc))
@@ -2332,13 +2345,11 @@ def _pickup_form(product, drivers, spreadsheet_fn):
     if date_key not in st.session_state:
         st.session_state[date_key] = pacific_today()
     st.date_input("Date", key=date_key, help=HELP["pickup_date"])
-    released = st.segmented_control(
+    released = _single_select(
         "Released by (CVH)",
-        list(drivers or []),
-        default=None,
-        key="inventory_pickup_released_" + canon_name(product["vendor"]) + "_" + canon_name(product["product"]),
-        help=HELP["released_by"],
-        wrap=True,
+        drivers or [],
+        "inventory_pickup_released_" + canon_name(product["vendor"]) + "_" + canon_name(product["product"]),
+        HELP["released_by"],
     )
     notes = st.text_area(
         "Notes",
