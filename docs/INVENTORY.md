@@ -49,7 +49,7 @@ On Streamlit Cloud, open the app, then **App settings** and **Secrets**. Add one
 
 ```toml
 XAI_API_KEY = "xai-paste-the-key-here"
-INVENTORY_VISION_MODEL = "grok-2-vision-1212"
+INVENTORY_VISION_MODEL = "grok-4.3"
 ```
 
 Or, instead of the xAI key:
@@ -59,7 +59,7 @@ OPENAI_API_KEY = "sk-paste-the-key-here"
 INVENTORY_VISION_MODEL = "gpt-4o"
 ```
 
-Leave out `INVENTORY_VISION_MODEL` to use those models. The key is not shown on the page and is not written into the spreadsheet.
+Leave out `INVENTORY_VISION_MODEL` to use grok-4.3 for xAI, or gpt-4o for OpenAI. The photo is rotated upright and shrunk before it is sent. If xAI is busy, the app tries again. If a chosen model name is no longer available, the count uses grok-4.3 and says so. The key is not shown on the page and is not written into the spreadsheet.
 
 **Add a product not on a job** is the earlier single-product form, folded away until you open it.
 

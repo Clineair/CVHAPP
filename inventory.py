@@ -1507,20 +1507,31 @@ def _render_photo_count(ticket, selected_jobs):
         return
     if st.button("Count from photo", key="inventory_count_photo", use_container_width=True):
         try:
-            items = photo_count.count_delivery_photo(data, name, st.secrets)
+            with st.spinner("Reading photo..."):
+                counted = photo_count.count_delivery_photo(data, name, st.secrets)
         except photo_count.PhotoCountError as exc:
             st.error(str(exc))
+            if getattr(exc, "detail", ""):
+                with st.expander("Details"):
+                    st.text(exc.detail)
             return
         except Exception:
             st.error("The photo count could not be finished. Try again.")
             return
-        st.session_state["inventory_photo_count"] = {"id": uuid.uuid4().hex, "items": items}
+        st.session_state["inventory_photo_count"] = {
+            "id": uuid.uuid4().hex,
+            "items": counted.get("items") or [],
+            "note": counted.get("note") or "",
+        }
         st.session_state["inventory_photo_applied"] = []
         st.session_state.pop("inventory_photo_applied_id", None)
         st.rerun()
+    counted_state = st.session_state.get("inventory_photo_count") or {}
     review = st.session_state.get("inventory_photo_review") or {}
-    if not st.session_state.get("inventory_photo_count"):
+    if not counted_state:
         return
+    if counted_state.get("note"):
+        st.caption(counted_state["note"])
     if not selected_jobs:
         st.warning("Select the FPO job so the counted amounts can fill the boxes.")
     for item in review.get("unmatched") or []:

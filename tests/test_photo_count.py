@@ -152,12 +152,14 @@ class PhotoCountTests(unittest.TestCase):
             self.assertIn("data:image/jpeg;base64,", json["messages"][0]["content"][1]["image_url"]["url"])
             return Response()
 
-        items = pc.count_delivery_photo(_jpeg(), "delivery.jpg", {"XAI_API_KEY": key}, post=post)
+        counted = pc.count_delivery_photo(_jpeg(), "delivery.jpg", {"XAI_API_KEY": key}, post=post, sleep=lambda _s: None)
         self.assertEqual(calls["url"], "https://api.x.ai/v1/chat/completions")
         self.assertEqual(calls["auth"], "Bearer " + key)
-        self.assertEqual(calls["model"], pc.XAI_VISION_MODEL)
-        self.assertEqual(items[1]["product"], "Stinger")
-        self.assertEqual(items[1]["total_amount"], Decimal("7.5"))
+        self.assertEqual(pc.XAI_VISION_MODEL, "grok-4.3")
+        self.assertEqual(calls["model"], "grok-4.3")
+        self.assertEqual(counted["items"][1]["product"], "Stinger")
+        self.assertEqual(counted["items"][1]["total_amount"], Decimal("7.5"))
+        self.assertEqual(counted["note"], "")
 
         class Denied:
             status_code = 401
@@ -170,16 +172,23 @@ class PhotoCountTests(unittest.TestCase):
             return Denied()
 
         with self.assertRaises(pc.PhotoCountError) as denied:
-            pc.count_delivery_photo(_jpeg(), "delivery.jpg", {"XAI_API_KEY": key}, post=deny)
-        self.assertNotIn(key, str(denied.exception))
+            pc.count_delivery_photo(_jpeg(), "delivery.jpg", {"XAI_API_KEY": key}, post=deny, sleep=lambda _s: None)
+        self.assertEqual(str(denied.exception), "The photo count was rejected.")
+        self.assertNotIn(key, denied.exception.detail)
+
+        waits = []
 
         def too_slow(*_args, **_kwargs):
             raise requests.Timeout("timed out " + key)
 
         with self.assertRaises(pc.PhotoCountError) as slow:
-            pc.count_delivery_photo(_jpeg(), "delivery.jpg", {"XAI_API_KEY": key}, post=too_slow)
+            pc.count_delivery_photo(
+                _jpeg(), "delivery.jpg", {"XAI_API_KEY": key}, post=too_slow, sleep=waits.append,
+            )
+        self.assertEqual(str(slow.exception), "xAI was busy, tap Count from photo again.")
         self.assertNotIn(key, str(slow.exception))
-        self.assertIn("too long", str(slow.exception))
+        self.assertNotIn(key, slow.exception.detail)
+        self.assertEqual(waits, [2, 5])
 
         class Garbage:
             status_code = 200
@@ -191,6 +200,69 @@ class PhotoCountTests(unittest.TestCase):
         with self.assertRaises(pc.PhotoCountError) as bad:
             pc.count_delivery_photo(_jpeg(), "delivery.jpg", {"XAI_API_KEY": key}, post=lambda *_a, **_k: Garbage())
         self.assertIn("could not read", str(bad.exception))
+
+    def test_busy_model_is_retried_and_a_missing_model_falls_back(self):
+        key = "xai-super-secret-key"
+        models = []
+        waits = []
+
+        class Response:
+            def __init__(self, status, body="{}"):
+                self.status_code = status
+                self.text = body
+
+            def json(self):
+                return {"choices": [{"message": {"content": json.dumps(EXAMPLE)}}]}
+
+        def busy(url, headers=None, json=None, timeout=None):
+            models.append(json["model"])
+            self.assertEqual(timeout, 90)
+            if len(models) < 3:
+                return Response(503, '{"error":"Service temporarily unavailable"}')
+            return Response(200)
+
+        counted = pc.count_delivery_photo(
+            _jpeg(), "delivery.jpg",
+            {"XAI_API_KEY": key, "INVENTORY_VISION_MODEL": "grok-4.7"},
+            post=busy, sleep=waits.append,
+        )
+        self.assertEqual(models, ["grok-4.7", "grok-4.7", "grok-4.7"])
+        self.assertEqual(waits, [2, 5])
+        self.assertEqual(counted["items"][0]["product"], "Interlock")
+        self.assertEqual(counted["note"], "")
+
+        seen = []
+
+        def missing(url, headers=None, json=None, timeout=None):
+            seen.append(json["model"])
+            if json["model"] == "grok-4.7":
+                return Response(404, '{"error":"model not found"}')
+            return Response(200)
+
+        counted = pc.count_delivery_photo(
+            _jpeg(), "delivery.jpg",
+            {"XAI_API_KEY": key, "INVENTORY_VISION_MODEL": "grok-4.7"},
+            post=missing, sleep=lambda _s: None,
+        )
+        self.assertEqual(seen, ["grok-4.7", "grok-4.3"])
+        self.assertEqual(counted["note"], "grok-4.7 was not available. Counted with grok-4.3.")
+
+    def test_json_is_read_from_reasoning_text(self):
+        prose = "I see the jugs.\n" + json.dumps(EXAMPLE) + "\nThat is the full count."
+        items = pc.parse_count_json(prose)
+        self.assertEqual(items[1]["total_amount"], Decimal("7.5"))
+        payload = {
+            "choices": [{
+                "message": {
+                    "content": "Counting now.",
+                    "reasoning_content": "Result:\n" + json.dumps(EXAMPLE),
+                }
+            }]
+        }
+        items = pc.parse_count_json(pc.choice_text(payload))
+        self.assertEqual([row["product"] for row in items], [
+            "Interlock", "Stinger", "Preference", "Patriot", "Sample Dust",
+        ])
 
     def test_pdf_is_skipped_and_a_large_photo_is_shrunk(self):
         called = []
@@ -205,8 +277,16 @@ class PhotoCountTests(unittest.TestCase):
         jpeg = pc.prepare_count_image(_jpeg((2000, 1000)), "wide.jpg")
         from PIL import Image
         image = Image.open(io.BytesIO(jpeg))
-        self.assertLessEqual(max(image.size), 1600)
+        self.assertLessEqual(max(image.size), 1280)
+        self.assertLess(len(jpeg), 500_000)
         self.assertTrue(jpeg.startswith(b"\xff\xd8"))
+        turned = Image.new("RGB", (30, 10), (9, 9, 9))
+        exif = turned.getexif()
+        exif[274] = 6
+        raw = io.BytesIO()
+        turned.save(raw, format="JPEG", exif=exif)
+        upright = Image.open(io.BytesIO(pc.prepare_count_image(raw.getvalue(), "phone.jpg")))
+        self.assertEqual(upright.size, (10, 30))
 
 
 if __name__ == "__main__":

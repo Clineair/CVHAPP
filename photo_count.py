@@ -15,7 +15,7 @@ PHOTO_COUNT_NEEDS_KEY = "Photo counting needs an AI key in the app settings."
 CHECK_BEFORE_SAVING = "Check these numbers before saving."
 XAI_BASE_URL = "https://api.x.ai/v1"
 OPENAI_BASE_URL = "https://api.openai.com/v1"
-XAI_VISION_MODEL = "grok-2-vision-1212"
+XAI_VISION_MODEL = "grok-4.3"
 OPENAI_VISION_MODEL = "gpt-4o"
 
 COUNT_PROMPT = """You count chemical containers in one delivery photo.
@@ -47,6 +47,17 @@ _UNIT_TO_INVENTORY = {
 
 class PhotoCountError(Exception):
     """A counted photo the app can explain without showing a secret."""
+
+    def __init__(self, message, detail=""):
+        super().__init__(message)
+        self.detail = detail or ""
+
+
+RETRY_STATUSES = {429, 500, 502, 503, 504}
+RETRY_WAITS = (2, 5)
+REQUEST_TIMEOUT = 90
+IMAGE_MAX_SIDE = 1280
+IMAGE_TARGET_BYTES = 500_000
 
 
 def _canon(value):
@@ -137,8 +148,14 @@ def is_pdf_upload(filename, data):
     return name.endswith(".pdf") or payload[:5] == b"%PDF-"
 
 
+def _encode_jpeg(image, quality):
+    out = io.BytesIO()
+    image.save(out, format="JPEG", quality=quality, optimize=True)
+    return out.getvalue()
+
+
 def prepare_count_image(data, filename=""):
-    """JPEG small enough to send. PDFs are not counted."""
+    """JPEG under about 500 KB. PDFs are not counted. Phone rotation is corrected."""
     if is_pdf_upload(filename, data):
         raise PhotoCountError("Count from photo works on a picture, not a PDF.")
     if not data:
@@ -149,20 +166,23 @@ def prepare_count_image(data, filename=""):
     except Exception:
         pass
     try:
-        from PIL import Image
-        image = Image.open(io.BytesIO(data))
+        from PIL import Image, ImageOps
+        image = ImageOps.exif_transpose(Image.open(io.BytesIO(data)))
         image = image.convert("RGB")
     except Exception as exc:
         raise PhotoCountError("Could not read that photo. Use a JPG or PNG.") from exc
-    image.thumbnail((1600, 1600))
-    out = io.BytesIO()
-    image.save(out, format="JPEG", quality=80, optimize=True)
-    jpeg = out.getvalue()
-    if len(jpeg) > 1_500_000:
-        image.thumbnail((1280, 1280))
-        out = io.BytesIO()
-        image.save(out, format="JPEG", quality=60, optimize=True)
-        jpeg = out.getvalue()
+    image.thumbnail((IMAGE_MAX_SIDE, IMAGE_MAX_SIDE))
+    jpeg = _encode_jpeg(image, 80)
+    quality = 70
+    side = IMAGE_MAX_SIDE
+    while len(jpeg) > IMAGE_TARGET_BYTES and (quality >= 40 or side > 640):
+        if quality >= 40:
+            quality -= 10
+        else:
+            side = max(640, int(side * 0.8))
+            image.thumbnail((side, side))
+            quality = 60
+        jpeg = _encode_jpeg(image, max(quality, 40))
     return jpeg
 
 
@@ -233,30 +253,71 @@ def normalize_item(item):
     }
 
 
-def parse_count_json(text):
-    raw = str(text or "").strip()
-    fenced = re.search(r"```(?:json)?\s*(.*?)```", raw, re.DOTALL | re.IGNORECASE)
-    if fenced:
-        raw = fenced.group(1).strip()
-    try:
-        data = json.loads(raw)
-    except Exception as exc:
-        raise PhotoCountError("The photo count came back in a form the app could not read.") from exc
+def _items_from(data):
     if isinstance(data, list):
-        rows = data
-    elif isinstance(data, dict):
-        rows = data.get("items") or data.get("products") or []
-    else:
-        rows = []
-    if not isinstance(rows, list):
-        raise PhotoCountError("The photo count came back in a form the app could not read.")
+        return data
+    if isinstance(data, dict):
+        if "items" in data or "products" in data:
+            rows = data.get("items")
+            if rows is None:
+                rows = data.get("products")
+            return rows if isinstance(rows, list) else None
+        if data.get("product") or data.get("product_name") or data.get("name"):
+            return [data]
+    return None
+
+
+def _normalize_rows(rows):
     items = []
-    for row in rows:
+    for row in rows or []:
         if isinstance(row, dict):
             item = normalize_item(row)
             if item["product"]:
                 items.append(item)
     return items
+
+
+def _first_json_items(blob):
+    text = str(blob or "").strip()
+    if not text:
+        return None
+    decoder = json.JSONDecoder()
+    try:
+        data = json.loads(text)
+    except Exception:
+        data = None
+    rows = _items_from(data) if data is not None else None
+    if rows is not None:
+        return _normalize_rows(rows)
+    for match in re.finditer(r"[\{\[]", text):
+        try:
+            parsed, _end = decoder.raw_decode(text[match.start():])
+        except Exception:
+            continue
+        rows = _items_from(parsed)
+        if rows is None:
+            continue
+        items = _normalize_rows(rows)
+        if items:
+            return items
+    return None
+
+
+def parse_count_json(text):
+    """Pull the items list out of a reply that also has reasoning or markdown."""
+    raw = str(text or "").strip()
+    blobs = []
+    for fenced in re.finditer(r"```(?:json)?\s*(.*?)```", raw, re.DOTALL | re.IGNORECASE):
+        blobs.append(fenced.group(1))
+    blobs.append(raw)
+    for blob in blobs:
+        items = _first_json_items(blob)
+        if items:
+            return items
+    scanned = _first_json_items(raw)
+    if scanned:
+        return scanned
+    raise PhotoCountError("The photo count came back in a form the app could not read.")
 
 
 def match_score(detected, candidate):
@@ -345,8 +406,50 @@ def message_text(content):
     return str(content or "")
 
 
-def count_delivery_photo(data, filename, secrets, post=None):
-    """Send one image. Returns normalized items. Raises PhotoCountError."""
+def choice_text(payload):
+    """Reply text plus any reasoning block, so JSON can sit in either place."""
+    try:
+        message = payload["choices"][0]["message"] or {}
+    except Exception:
+        return ""
+    parts = [message_text(message.get("content"))]
+    for key in ("reasoning_content", "reasoning"):
+        if message.get(key):
+            parts.append(message_text(message.get(key)))
+    return "\n".join(part for part in parts if part)
+
+
+def busy_message(provider):
+    name = "xAI" if provider == "xai" else "OpenAI"
+    return name + " was busy, tap Count from photo again."
+
+
+def _post_count(sender, url, key, model, encoded):
+    return sender(
+        url,
+        headers={"Authorization": "Bearer " + key, "Content-Type": "application/json"},
+        json={
+            "model": model,
+            "temperature": 0,
+            "messages": [{
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": COUNT_PROMPT},
+                    {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + encoded}},
+                ],
+            }],
+        },
+        timeout=REQUEST_TIMEOUT,
+    )
+
+
+def count_delivery_photo(data, filename, secrets, post=None, sleep=None):
+    """Send one image. Returns {'items', 'note'}. Raises PhotoCountError.
+
+    Busy responses and timeouts are tried again, twice, after 2 s and 5 s.
+    A retired xAI model name is tried once more as grok-4.3.
+    """
+    import time
     import requests
 
     settings = vision_settings(secrets)
@@ -355,43 +458,54 @@ def count_delivery_photo(data, filename, secrets, post=None):
     jpeg = prepare_count_image(data, filename)
     encoded = base64.b64encode(jpeg).decode("ascii")
     sender = post or requests.post
+    pause = sleep or time.sleep
     url = settings["base_url"].rstrip("/") + "/chat/completions"
     key = settings["api_key"]
-    try:
-        response = sender(
-            url,
-            headers={"Authorization": "Bearer " + key, "Content-Type": "application/json"},
-            json={
-                "model": settings["model"],
-                "temperature": 0,
-                "messages": [{
-                    "role": "user",
-                    "content": [
-                        {"type": "text", "text": COUNT_PROMPT},
-                        {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + encoded}},
-                    ],
-                }],
-            },
-            timeout=(10, 45),
-        )
-    except requests.Timeout as exc:
-        raise PhotoCountError("The photo count took too long. Try again.") from exc
-    except requests.RequestException as exc:
-        raise PhotoCountError(
-            "The photo count could not reach the AI service. " + redact_secret(exc, key)
-        ) from exc
-    status = getattr(response, "status_code", 200)
-    if status >= 400:
-        detail = redact_secret(getattr(response, "text", ""), key)
-        raise PhotoCountError("The photo count was rejected (" + str(status) + "). " + detail)
+    provider = settings["provider"]
+    model = settings["model"]
+    note = ""
+    fell_back = False
+    attempt = 0
+    response = None
+    while True:
+        try:
+            response = _post_count(sender, url, key, model, encoded)
+        except requests.Timeout as exc:
+            if attempt >= len(RETRY_WAITS):
+                raise PhotoCountError(busy_message(provider), detail=redact_secret(exc, key)) from exc
+            pause(RETRY_WAITS[attempt])
+            attempt += 1
+            continue
+        except requests.RequestException as exc:
+            raise PhotoCountError(
+                "The photo count could not reach the AI service.",
+                detail=redact_secret(exc, key),
+            ) from exc
+        status = getattr(response, "status_code", 200)
+        if status == 404 and provider == "xai" and model != XAI_VISION_MODEL and not fell_back:
+            note = model + " was not available. Counted with " + XAI_VISION_MODEL + "."
+            model = XAI_VISION_MODEL
+            fell_back = True
+            attempt = 0
+            continue
+        if status in RETRY_STATUSES:
+            if attempt >= len(RETRY_WAITS):
+                detail = redact_secret(getattr(response, "text", ""), key)
+                raise PhotoCountError(busy_message(provider), detail=detail)
+            pause(RETRY_WAITS[attempt])
+            attempt += 1
+            continue
+        if status >= 400:
+            detail = redact_secret(getattr(response, "text", "") or str(status), key)
+            raise PhotoCountError("The photo count was rejected.", detail=detail)
+        break
     try:
         payload = response.json()
-        content = payload["choices"][0]["message"]["content"]
-        items = parse_count_json(message_text(content))
+        items = parse_count_json(choice_text(payload))
     except PhotoCountError:
         raise
     except Exception as exc:
         raise PhotoCountError("The photo count came back in a form the app could not read.") from exc
     if not items:
         raise PhotoCountError("No products were counted in that photo.")
-    return items
+    return {"items": items, "note": note}
