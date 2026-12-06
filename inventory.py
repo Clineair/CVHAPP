@@ -1345,6 +1345,13 @@ def _render_log_form(drivers, spreadsheet_fn):
         st.session_state["inventory_fpo_supplier_for"] = source
     amount_keys = []
     entries = []
+    plan = []
+    for job in selected_jobs:
+        for line in products_needed(job):
+            plan.append((job, line, _entry_suffix(job, line)))
+    _apply_photo_count(plan, selected_jobs)
+    if st.session_state.get("inventory_photo_count"):
+        st.info("Check these numbers before saving.")
     for job in selected_jobs:
         lines = products_needed(job)
         if not lines:
@@ -1405,6 +1412,7 @@ def _render_log_form(drivers, spreadsheet_fn):
         key="inventory_ticket",
     )
     st.caption("A photo or a PDF is fine. The file name is saved with the delivery. The file itself is not uploaded to Drive yet.")
+    _render_photo_count(ticket, selected_jobs)
     if entries and st.button("Save delivery", key="inventory_fpo_save", type="primary", use_container_width=True):
         _save_fpo_job_delivery(
             entries, supplier, delivered_to, ownership, customer, received_by,
@@ -1417,7 +1425,10 @@ def _render_log_form(drivers, spreadsheet_fn):
             entries, supplier, delivered_to, ownership, customer, received_by,
             notes, ticket, spreadsheet_fn, amount_keys, drivers, confirm=True,
         )
-    with st.expander("Add a product not on a job"):
+    expander_kwargs = {}
+    if st.session_state.pop("inventory_manual_open", False):
+        expander_kwargs["expanded"] = True
+    with st.expander("Add a product not on a job", **expander_kwargs):
         _render_manual_product(
             extra, supplier, delivered_to, ownership, customer, received_by, notes, ticket, spreadsheet_fn,
         )
@@ -1434,6 +1445,104 @@ def _shared_delivery_missing(supplier, delivered_to, ownership, received_by, dri
     if received_by not in set(drivers or []):
         missing.append("who received it")
     return missing
+
+
+def _apply_photo_count(plan, selected_jobs):
+    """Copy a finished photo count into empty delivery boxes once. Never saves."""
+    import streamlit as st
+    import photo_count
+
+    count = st.session_state.get("inventory_photo_count") or {}
+    items = count.get("items") or []
+    if not items:
+        return
+    result = photo_count.assign_counts(items, selected_jobs)
+    st.session_state["inventory_photo_review"] = result
+    if not plan:
+        return
+    count_id = count.get("id")
+    if st.session_state.get("inventory_photo_applied_id") != count_id:
+        st.session_state["inventory_photo_applied"] = []
+        st.session_state["inventory_photo_applied_id"] = count_id
+    applied = set(st.session_state.get("inventory_photo_applied") or [])
+    for fill in result["filled"]:
+        for job, line, suffix in plan:
+            if str(job.get("job_number") or "") != fill["job_number"]:
+                continue
+            if canon_name(line["product"]) != canon_name(fill["product"]):
+                continue
+            if suffix in applied:
+                break
+            st.session_state["inventory_fpo_qty_" + suffix] = float(fill["quantity"])
+            if fill["unit"] in UNITS:
+                st.session_state["inventory_fpo_unit_" + suffix] = fill["unit"]
+            applied.add(suffix)
+            break
+    st.session_state["inventory_photo_applied"] = list(applied)
+    st.session_state["inventory_photo_review"] = result
+
+
+def _render_photo_count(ticket, selected_jobs):
+    import streamlit as st
+    import photo_count
+
+    if ticket is None:
+        return
+    name = getattr(ticket, "name", "") or ""
+    data = b""
+    try:
+        data = ticket.getvalue()
+    except Exception:
+        data = b""
+    if photo_count.is_pdf_upload(name, data):
+        st.caption("Count from photo works on a picture, not a PDF.")
+        return
+    try:
+        settings = photo_count.vision_settings(st.secrets)
+    except Exception:
+        settings = None
+    if not settings:
+        st.button("Count from photo", key="inventory_count_photo", disabled=True, use_container_width=True)
+        st.caption(photo_count.PHOTO_COUNT_NEEDS_KEY)
+        return
+    if st.button("Count from photo", key="inventory_count_photo", use_container_width=True):
+        try:
+            items = photo_count.count_delivery_photo(data, name, st.secrets)
+        except photo_count.PhotoCountError as exc:
+            st.error(str(exc))
+            return
+        except Exception:
+            st.error("The photo count could not be finished. Try again.")
+            return
+        st.session_state["inventory_photo_count"] = {"id": uuid.uuid4().hex, "items": items}
+        st.session_state["inventory_photo_applied"] = []
+        st.session_state.pop("inventory_photo_applied_id", None)
+        st.rerun()
+    review = st.session_state.get("inventory_photo_review") or {}
+    if not st.session_state.get("inventory_photo_count"):
+        return
+    if not selected_jobs:
+        st.warning("Select the FPO job so the counted amounts can fill the boxes.")
+    for item in review.get("unmatched") or []:
+        amount = item.get("total_amount")
+        unit = item.get("total_unit") or item.get("printed_unit") or ""
+        label = item.get("product") or "Item"
+        detail = label
+        if amount is not None:
+            detail += " — " + format_quantity(amount) + (" " + unit if unit else "")
+        if item.get("note"):
+            detail += ". " + str(item["note"])
+        st.warning("Not on the selected jobs: " + detail)
+        if amount is None or not unit or unit not in UNITS:
+            continue
+        button = "Add " + label + " as a product not on a job"
+        if st.button(button, key="inventory_add_unmatched_" + canon_name(label).replace(" ", "_")):
+            st.session_state["inventory_product"] = OTHER_PRODUCT
+            st.session_state["inventory_product_other"] = label
+            st.session_state["inventory_quantity"] = float(amount)
+            st.session_state["inventory_unit"] = unit
+            st.session_state["inventory_manual_open"] = True
+            st.rerun()
 
 
 def _entry_suffix(job, line):

@@ -88,6 +88,7 @@ class LocalModuleReloadTests(unittest.TestCase):
                 "loading_sheet_pdf",
                 "inventory",
                 "batch_sheet",
+                "photo_count",
             ),
         )
         import employee_receipts

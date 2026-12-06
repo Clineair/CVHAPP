@@ -41,6 +41,26 @@ The amount beside the name is the sheet's Gallons column when that column is abo
 
 Product delivered from, where it went, who owns it, who received it, the ticket (photo or PDF), and notes apply to the whole delivery. If the Loading Sheet customer or Product Provided By matches one supplier (Valley Ag Service matches Valley Ag), that supplier is selected. **Save delivery** writes one `Inventory_Deliveries` row for each product with an amount filled in, and stores that job number on the row. Blank boxes are skipped. If that job and product were already saved, the app warns and does not write until **Save this delivery anyway**. A second tap of Save does not silently write another row. The confirmation lists what was saved. Those product names are the same ones Job sprayed subtracts. If the sheet has no Total Volume, the needed amount falls back to rate per acre times acres.
 
+**Count from photo** sits under the delivery ticket. It runs on a picture, not a PDF. The app sends the photo to a vision model and fills the amount boxes for products that match the selected jobs (Interlock matches InterLock). A case labeled 2 X 2.5 GAL counts as 5 gal, and a loose 2.5 gal jug of the same product is added to that. Nothing is saved by the count. The note says **Check these numbers before saving.** A product in the photo that is not on the selected jobs is listed on its own, with a button to add it under **Add a product not on a job**.
+
+If no AI key is set, the button is off and the caption says **Photo counting needs an AI key in the app settings.**
+
+On Streamlit Cloud, open the app, then **App settings** and **Secrets**. Add one of these. If both keys are present, the xAI key is used. `INVENTORY_VISION_MODEL` is optional.
+
+```toml
+XAI_API_KEY = "xai-paste-the-key-here"
+INVENTORY_VISION_MODEL = "grok-2-vision-1212"
+```
+
+Or, instead of the xAI key:
+
+```toml
+OPENAI_API_KEY = "sk-paste-the-key-here"
+INVENTORY_VISION_MODEL = "gpt-4o"
+```
+
+Leave out `INVENTORY_VISION_MODEL` to use those models. The key is not shown on the page and is not written into the spreadsheet.
+
 **Add a product not on a job** is the earlier single-product form, folded away until you open it.
 
 Date defaults to today, Pacific time. Product delivered from is Ferrovia, Valley Ag, McGregor, Midstate, Wilbur Ellis Spokane, Wilbur Ellis Mt Vernon, Helena, and Simplot (`SUPPLIERS` in `inventory.py`). On the manual form, product buttons start from the batch-sheet names (InterLock, Patriot, Preference, Stinger, Prowl H2O, Crosshair, Whetstone, Panoramic 2 SL) plus any name saved before. **Other** takes a typed name.
