@@ -352,18 +352,45 @@ class OnHandTests(unittest.TestCase):
                 return [list(row) for row in self.cells]
 
             def update_cell(self, row, col, value):
-                if col > self.col_count or row > self.row_count:
-                    letter = chr(ord("A") + col - 1)
-                    raise GridError(
-                        "[400]: Range (Inventory_Deliveries!%s%d) exceeds grid limits. Max rows: %d, max columns: %d"
-                        % (letter, row, self.row_count, self.col_count)
-                    )
-                while len(self.cells) < row:
-                    self.cells.append([])
-                current = self.cells[row - 1]
-                while len(current) < col:
-                    current.append("")
-                current[col - 1] = value
+                raise AssertionError("Save delivery must not write one cell at a time")
+
+            def _parse_a1(self, label):
+                def cell(token):
+                    letters = "".join(ch for ch in token if ch.isalpha())
+                    digits = "".join(ch for ch in token if ch.isdigit())
+                    col = 0
+                    for ch in letters:
+                        col = col * 26 + (ord(ch.upper()) - 64)
+                    return int(digits), col
+                if ":" in label:
+                    start, end = label.split(":")
+                    row1, col1 = cell(start)
+                    row2, col2 = cell(end)
+                    return row1, col1, row2, col2
+                row, col = cell(label)
+                return row, col, row, col
+
+            def batch_update(self, data, raw=True, **kwargs):
+                parsed = []
+                for item in data:
+                    row1, col1, row2, col2 = self._parse_a1(item["range"])
+                    if col2 > self.col_count or row2 > self.row_count:
+                        raise GridError(
+                            "[400]: Range (Inventory_Deliveries!%s) exceeds grid limits. Max rows: %d, max columns: %d"
+                            % (item["range"], self.row_count, self.col_count)
+                        )
+                    parsed.append((row1, col1, item["values"]))
+                for row1, col1, matrix in parsed:
+                    for offset, line in enumerate(matrix):
+                        row = row1 + offset
+                        while len(self.cells) < row:
+                            self.cells.append([])
+                        current = self.cells[row - 1]
+                        end = col1 - 1 + len(line)
+                        while len(current) < end:
+                            current.append("")
+                        for index, value in enumerate(line):
+                            current[col1 - 1 + index] = value
 
             def append_row(self, row, value_input_option=None):
                 if len(row) > self.col_count or len(self.cells) + 1 > self.row_count:
@@ -495,6 +522,147 @@ class OnHandTests(unittest.TestCase):
         warnings = inv.repeated_delivery_warnings(deliveries, pending)
         self.assertEqual(warnings, ["Stinger for job 1001 was already delivered."])
         self.assertEqual(inv.repeated_delivery_warnings(deliveries, [pending[1]]), [])
+
+
+class QuotaError(Exception):
+    def __init__(self, status, text):
+        super().__init__(text)
+        self.response = type("Response", (), {"status_code": status})()
+
+
+class WriteCountTests(unittest.TestCase):
+    def _ready_book(self):
+        class CountingSheet:
+            def __init__(self):
+                self.writes = []
+                self.col_count = 26
+                self.row_count = 200
+                self.cells = [list(inv.DELIVERY_COLUMNS)]
+
+            def row_values(self, number):
+                if number < 1 or number > len(self.cells):
+                    return []
+                return list(self.cells[number - 1])
+
+            def get_all_values(self):
+                return [list(row) for row in self.cells]
+
+            def add_cols(self, count):
+                self.writes.append(("add_cols", count))
+                self.col_count += count
+
+            def add_rows(self, count):
+                self.writes.append(("add_rows", count))
+                self.row_count += count
+
+            def update_cell(self, row, col, value):
+                self.writes.append(("update_cell", row, col))
+                raise AssertionError("Save delivery must not write one cell at a time")
+
+            def batch_update(self, data, raw=True, **kwargs):
+                self.writes.append(("batch_update", len(data)))
+                for item in data:
+                    start, end = item["range"].split(":")
+                    row = int("".join(ch for ch in start if ch.isdigit()))
+                    col = 0
+                    for ch in start:
+                        if ch.isalpha():
+                            col = col * 26 + (ord(ch.upper()) - 64)
+                    for offset, line in enumerate(item["values"]):
+                        while len(self.cells) < row + offset:
+                            self.cells.append([])
+                        current = self.cells[row + offset - 1]
+                        while len(current) < col - 1 + len(line):
+                            current.append("")
+                        for index, value in enumerate(line):
+                            current[col - 1 + index] = value
+
+        class Book:
+            def __init__(self, sheet):
+                self.sheet = sheet
+                self.id = "inventory-write-count"
+
+            def worksheet(self, title):
+                return self.sheet
+
+        inv._SHEET_READY.clear()
+        sheet = CountingSheet()
+        return Book(sheet), sheet
+
+    def test_one_save_delivery_is_a_single_write(self):
+        # Before this change one product was 20 update_cell writes, and three
+        # products were 60, which is the per-minute Sheets write quota.
+        book, sheet = self._ready_book()
+        records = [
+            inv.build_delivery_record(
+                "Valley Ag", product, 1, "gal", "Heli4", "Customer-provided",
+                customer="Robert Schnebly", job_number="3416597", received_by="Ron Cline",
+                photo_hash="same-ticket",
+            )
+            for product in ("InterLock", "Patriot", "Preference")
+        ]
+        inv.save_deliveries(records, book)
+        self.assertLessEqual(len(sheet.writes), 1)
+        self.assertEqual(sheet.writes, [("batch_update", 1)])
+        self.assertEqual(
+            [row[sheet.cells[0].index("Product")] for row in sheet.cells[1:]],
+            ["InterLock", "Patriot", "Preference"],
+        )
+        saved = inv.load_deliveries(book)
+        self.assertEqual(len(saved), 3)
+
+    def test_a_retry_does_not_write_the_delivery_twice(self):
+        book, sheet = self._ready_book()
+        sheet.failures = 1
+        original = sheet.batch_update
+
+        def flaky(data, raw=True, **kwargs):
+            original(data, raw=raw, **kwargs)
+            if sheet.failures:
+                sheet.failures -= 1
+                raise QuotaError(500, "[500]: backend error")
+
+        sheet.batch_update = flaky
+        slept = []
+        previous = inv._sheets_sleep
+        inv._sheets_sleep = slept.append
+        inv._SHEET_READY.clear()
+        record = inv.build_delivery_record(
+            "Valley Ag", "Stinger", 4, "gal", "Heli4", "Customer-provided",
+            job_number="3416597", received_by="Ron Cline", photo_hash="abc123",
+        )
+        try:
+            inv.save_delivery(record, book)
+        finally:
+            inv._sheets_sleep = previous
+        self.assertEqual(slept, [2])
+        saved = inv.load_deliveries(book)
+        self.assertEqual(len(saved), 1)
+        self.assertEqual(saved[0]["Product"], "Stinger")
+        self.assertEqual(saved[0]["Photo hash"], "abc123")
+
+    def test_quota_errors_use_the_short_message(self):
+        slept = []
+        previous = inv._sheets_sleep
+        inv._sheets_sleep = slept.append
+
+        def always_busy():
+            raise QuotaError(
+                429,
+                "[429]: Quota exceeded for quota metric 'Write requests' and limit "
+                "'Write requests per minute per user'",
+            )
+
+        try:
+            with self.assertRaises(inv.SheetsBusy) as caught:
+                inv.sheets_io(always_busy)
+        finally:
+            inv._sheets_sleep = previous
+        self.assertEqual(str(caught.exception), "Google is busy, try again in a minute.")
+        self.assertEqual(slept, [2, 5, 10])
+        self.assertEqual(inv._sheet_message(caught.exception), inv.SHEETS_BUSY_MESSAGE)
+        self.assertNotIn("project_number", inv._sheet_message(caught.exception.__cause__))
+        self.assertEqual(inv._sheet_message(caught.exception.__cause__), inv.SHEETS_BUSY_MESSAGE)
 
 
 if __name__ == "__main__":
