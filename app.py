@@ -20,6 +20,7 @@ import fpo_client
 import loading_sheet_pdf
 import inventory
 import batch_sheet
+import sms
 from zoneinfo import ZoneInfo
 
 # Helper modules Streamlit can keep stale in sys.modules after a git deploy.
@@ -38,6 +39,7 @@ _LOCAL_HELPER_MODULES = (
     "inventory",
     "batch_sheet",
     "photo_count",
+    "sms",
 )
 _LOCAL_MODULE_SIGNATURE_CACHE = "_cvhapp_local_module_signatures"
 
@@ -514,7 +516,7 @@ with header_right:
         _header_btn("DOM", "DOM", "nav_dom")
     with r3c3:
         _header_btn("EMPLOYEES", "EMPLOYEES", "nav_employees")
-    r4c1, r4c2, _r4c3 = st.columns(3)
+    r4c1, r4c2, r4c3 = st.columns(3)
     with r4c1:
         st.link_button(
             MAPS_CREW_MAP_LABEL,
@@ -526,6 +528,8 @@ with header_right:
         st.caption(MAPS_CREW_MAP_CAPTION)
     with r4c2:
         _header_btn("Inventory", "Inventory", "nav_inventory")
+    with r4c3:
+        _header_btn("SMS", "SMS", "nav_sms")
     opened_blt_log = bool(st.session_state.get("blt_check_show_form"))
     blt_log_toggle = "Close check log" if opened_blt_log else "Log a BL2 check"
     if st.button(blt_log_toggle, key="blt_check_toggle", use_container_width=True):
@@ -12490,6 +12494,29 @@ def compute_hover_ceiling(da_ft, weight_lbs, aircraft):
 # Color the Monthly Safety Meeting header button from the current Pacific month.
 apply_monthly_safety_header_style()
 
+
+def _sms_reporting_employee():
+    """Name already on this phone: time-sheet PIN, Employees selection, or sign-in."""
+    pin = ""
+    try:
+        pin = timesheet_verified_pin_employee()
+    except Exception:
+        pin = ""
+    selected = ""
+    try:
+        selected = st.session_state.get("employees_selected") or ""
+    except Exception:
+        selected = ""
+    signed = ""
+    try:
+        info = timesheet_user_info()
+        if info.get("is_logged_in"):
+            signed = info.get("name") or ""
+    except Exception:
+        signed = ""
+    return sms.reporting_employee(pin, selected, signed)
+
+
 # ────────────────────────────────────────────────
 # Pilot Mode
 # ────────────────────────────────────────────────
@@ -12906,6 +12933,9 @@ elif st.session_state.current_mode == "Driver":
 # ────────────────────────────────────────────────
 elif st.session_state.current_mode == "Inventory":
     inventory.render_inventory(DRIVERS, _gsheets_spreadsheet)
+
+elif st.session_state.current_mode == "SMS":
+    sms.render_sms(_gsheets_spreadsheet, _sms_reporting_employee())
 
 elif st.session_state.current_mode == "Equipment":
     show_equipment_page()
