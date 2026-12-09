@@ -21,6 +21,7 @@ import loading_sheet_pdf
 import inventory
 import batch_sheet
 import sms
+import flight_time
 from zoneinfo import ZoneInfo
 
 # Helper modules Streamlit can keep stale in sys.modules after a git deploy.
@@ -40,6 +41,7 @@ _LOCAL_HELPER_MODULES = (
     "batch_sheet",
     "photo_count",
     "sms",
+    "flight_time",
 )
 _LOCAL_MODULE_SIGNATURE_CACHE = "_cvhapp_local_module_signatures"
 
@@ -7940,7 +7942,7 @@ def show_anthony_timesheet(employee):
         else:
             st.session_state["anthony_ts_gen_" + employee] = gen + 1
             st.session_state["anthony_ts_saved_" + employee] = "Saved time sheet for week of " + week.isoformat() + "."
-            mark_timesheet_clock_out(employee, week, today)
+            begin_timesheet_clock_out(employee, week, today)
             st.rerun()
 
     show_timesheet_clock_out(employee, week, prefix)
@@ -8385,7 +8387,7 @@ def show_employee_timesheet(employee):
         else:
             st.session_state["timesheet_gen_" + employee] = gen + 1
             st.session_state["timesheet_saved_" + employee] = "Saved time sheet for week of " + week.isoformat() + "."
-            mark_timesheet_clock_out(employee, week, today)
+            begin_timesheet_clock_out(employee, week, today)
             st.rerun()
 
     show_timesheet_clock_out(employee, week, prefix)
@@ -9738,7 +9740,43 @@ def show_timesheet_clock_in(employee, day, day_date, today, week, key_prefix):
         )
 
 
+def begin_timesheet_clock_out(employee, week, today):
+    """Pilots answer flight time first. Everyone else clocks out immediately."""
+    if flight_time.is_flight_pilot(employee):
+        st.session_state[flight_time.pending_key(employee, week)] = {
+            "date": today.isoformat() if hasattr(today, "isoformat") else str(today),
+        }
+        return
+    mark_timesheet_clock_out(employee, week, today)
+
+
 def show_timesheet_clock_out(employee, week, key_prefix):
+    pending = st.session_state.get(flight_time.pending_key(employee, week))
+    if flight_time.is_flight_pilot(employee) and pending:
+        entry_date = pending.get("date") if isinstance(pending, dict) else pending
+        try:
+            outcome = flight_time.render_clock_out_step(employee, entry_date, key_prefix)
+        except Exception as exc:
+            st.error("Could not save flight time. " + str(exc)[:200])
+            return
+        if outcome is None:
+            return
+        if outcome != "skipped":
+            try:
+                flight_time.save_flight_rows(outcome, _gsheets_spreadsheet())
+            except Exception as exc:
+                st.error("Could not save flight time. " + str(exc)[:200])
+                return
+            st.session_state["flight_time_saved"] = "Flight time saved."
+        st.session_state.pop(flight_time.pending_key(employee, week), None)
+        mark_timesheet_clock_out(
+            employee, week,
+            parse_equipment_date(entry_date) or datetime.now(ZoneInfo("America/Los_Angeles")).date(),
+        )
+        st.rerun()
+        return
+    if st.session_state.get("flight_time_saved"):
+        st.success(st.session_state.pop("flight_time_saved"))
     state = timesheet_location_state(employee, week)
     if not state.get("prompt_out"):
         return
@@ -9798,6 +9836,7 @@ def show_employees_page():
                     st.session_state.employees_selected = name
                     st.session_state.employees_show_calendar = False
                     st.session_state.employees_show_receipts_summary = False
+                    st.session_state.employees_show_flight_time = False
                     st.session_state.employees_section = "Time Sheet"
                     st.rerun()
 
@@ -9808,6 +9847,7 @@ def show_employees_page():
         if st.button(cal_label, key="employees_calendar", use_container_width=True, type="primary"):
             st.session_state.employees_show_calendar = True
             st.session_state.employees_show_receipts_summary = False
+            st.session_state.employees_show_flight_time = False
             st.session_state.employees_selected = None
             st.rerun()
     with sum_col:
@@ -9816,14 +9856,30 @@ def show_employees_page():
                      help="Ron and Patti: look at live receipts and email a summary"):
             st.session_state.employees_show_receipts_summary = True
             st.session_state.employees_show_calendar = False
+            st.session_state.employees_show_flight_time = False
             st.session_state.employees_selected = None
             st.rerun()
+
+    show_flights = bool(st.session_state.get("employees_show_flight_time"))
+    flight_label = ("● " if show_flights else "") + "Flight Time"
+    if st.button(flight_label, key="employees_flight_time", use_container_width=True, type="primary"):
+        st.session_state.employees_show_flight_time = True
+        st.session_state.employees_show_calendar = False
+        st.session_state.employees_show_receipts_summary = False
+        st.session_state.employees_selected = None
+        st.rerun()
 
     if show_cal:
         show_time_off_calendar_page()
         return
     if show_summary:
         show_receipts_summary_page()
+        return
+    if show_flights:
+        if st.button("Back", key="employees_flight_time_back", use_container_width=True):
+            st.session_state.employees_show_flight_time = False
+            st.rerun()
+        flight_time.render_flight_totals(_gsheets_spreadsheet)
         return
 
     if selected:

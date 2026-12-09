@@ -1,0 +1,327 @@
+"""Flight time asked when a pilot clocks out.
+
+Hours are stored to a tenth (1.3). The pilot list and aircraft list are the
+only places to edit who is asked and which tails they can pick.
+"""
+
+from __future__ import annotations
+
+import uuid
+from datetime import datetime, date
+from decimal import Decimal, ROUND_HALF_UP
+from zoneinfo import ZoneInfo
+
+PACIFIC = ZoneInfo("America/Los_Angeles")
+
+# Names match the Employees page. Add a pilot here to ask for flight time at clock-out.
+FLIGHT_PILOTS = (
+    "Ron Cline",
+    "Anthony Root",
+    "Carl Mulvaney",
+)
+
+# Tail numbers match Aircraft Maint (N893PC, N480ML). Add a registration to offer it.
+FLIGHT_AIRCRAFT = (
+    "N893PC",
+    "N480ML",
+)
+
+FAR_PARTS = ("91", "133", "135", "137")
+
+FLIGHT_SHEET = "Flight Time"
+FLIGHT_COLUMNS = (
+    "Entry ID",
+    "Timestamp",
+    "Date",
+    "Pilot",
+    "Aircraft",
+    "FAR Part",
+    "Hours",
+    "Clock Out",
+)
+
+
+def is_flight_pilot(name):
+    return " ".join(str(name or "").split()) in FLIGHT_PILOTS
+
+
+def pending_key(employee, week):
+    week_text = week.isoformat() if hasattr(week, "isoformat") else str(week or "")
+    return "flight_time_pending_" + " ".join(str(employee or "").split()) + "_" + week_text
+
+
+def format_timestamp(when=None):
+    when = when or datetime.now(PACIFIC)
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=PACIFIC)
+    else:
+        when = when.astimezone(PACIFIC)
+    return when.strftime("%Y-%m-%d %H:%M:%S")
+
+
+def format_hours(value):
+    """Hours to the nearest tenth. 1.25 becomes 1.3."""
+    number = Decimal(str(value)).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)
+    return f"{number:.1f}"
+
+
+def _parse_date(value):
+    text = str(value or "").strip()
+    if not text:
+        return None
+    try:
+        return date.fromisoformat(text[:10])
+    except ValueError:
+        return None
+
+
+def build_flight_record(pilot, aircraft, far_part, hours, entry_date, clock_out, when=None):
+    """One flight row linked to a clock-out. entry_date is the Pacific work day."""
+    pilot = " ".join(str(pilot or "").split())
+    aircraft = str(aircraft or "").strip()
+    part = str(far_part or "").strip()
+    if aircraft not in FLIGHT_AIRCRAFT:
+        raise ValueError("Pick an aircraft.")
+    if part not in FAR_PARTS:
+        raise ValueError("Pick a FAR part.")
+    if isinstance(entry_date, datetime):
+        entry_date = entry_date.date()
+    if not isinstance(entry_date, date):
+        entry_date = _parse_date(entry_date)
+    if entry_date is None:
+        raise ValueError("Flight date is missing.")
+    when = when or datetime.now(PACIFIC)
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=PACIFIC)
+    else:
+        when = when.astimezone(PACIFIC)
+    hours_text = format_hours(hours)
+    if Decimal(hours_text) <= 0:
+        raise ValueError("Enter flight time in hours.")
+    clock_out_text = str(clock_out or "").strip() or format_timestamp(when)
+    return {
+        "Entry ID": "FLT-" + uuid.uuid4().hex[:12],
+        "Timestamp": format_timestamp(when),
+        "Date": entry_date.isoformat(),
+        "Pilot": pilot,
+        "Aircraft": aircraft,
+        "FAR Part": part,
+        "Hours": hours_text,
+        "Clock Out": clock_out_text,
+    }
+
+
+def flight_rows_from_entries(pilot, entry_date, clock_out, entries, when=None):
+    """Turn filled form rows into records. A blank row is skipped. A half-filled row is an error."""
+    records = []
+    for entry in entries or []:
+        aircraft = str((entry or {}).get("aircraft") or "").strip()
+        part = str((entry or {}).get("part") or "").strip()
+        hours = (entry or {}).get("hours")
+        empty_hours = hours in (None, "", 0, 0.0)
+        if not aircraft and not part and empty_hours:
+            continue
+        if not aircraft or not part or empty_hours:
+            raise ValueError("Each flight needs an aircraft, hours, and a FAR part.")
+        records.append(build_flight_record(pilot, aircraft, part, hours, entry_date, clock_out, when=when))
+    if not records:
+        raise ValueError("Add a flight, or tap No flight time today.")
+    return records
+
+
+def filter_flights(records, pilot="", start=None, end=None):
+    """Keep rows for one pilot and an inclusive date range. Blank pilot means everyone."""
+    wanted = " ".join(str(pilot or "").split())
+    start_day = start.date() if isinstance(start, datetime) else start
+    end_day = end.date() if isinstance(end, datetime) else end
+    chosen = []
+    for record in records or []:
+        if wanted and wanted != "All" and str(record.get("Pilot") or "").strip() != wanted:
+            continue
+        day = _parse_date(record.get("Date"))
+        if start_day and (day is None or day < start_day):
+            continue
+        if end_day and (day is None or day > end_day):
+            continue
+        chosen.append(record)
+    return chosen
+
+
+def summarize_flights(records):
+    """Hours per aircraft and per FAR part."""
+    by_aircraft = {aircraft: Decimal("0.0") for aircraft in FLIGHT_AIRCRAFT}
+    by_part = {part: Decimal("0.0") for part in FAR_PARTS}
+    for record in records or []:
+        hours = Decimal(str(record.get("Hours") or "0"))
+        aircraft = str(record.get("Aircraft") or "").strip()
+        part = str(record.get("FAR Part") or "").strip()
+        if aircraft:
+            by_aircraft[aircraft] = by_aircraft.get(aircraft, Decimal("0.0")) + hours
+        if part:
+            by_part[part] = by_part.get(part, Decimal("0.0")) + hours
+    return {"by_aircraft": by_aircraft, "by_part": by_part}
+
+
+def _worksheet(spreadsheet, title):
+    try:
+        return spreadsheet.worksheet(title)
+    except Exception as exc:
+        if exc.__class__.__name__ == "WorksheetNotFound":
+            return None
+        raise
+
+
+def _header_cells(ws):
+    if hasattr(ws, "row_values"):
+        cells = ws.row_values(1) or []
+    else:
+        values = ws.get_all_values() if hasattr(ws, "get_all_values") else []
+        cells = values[0] if values else []
+    header = [str(cell).strip() for cell in cells]
+    while header and header[-1] == "":
+        header.pop()
+    return header
+
+
+def _append_rows(ws, rows):
+    """One Sheets write for every flight in this clock-out."""
+    if hasattr(ws, "append_rows"):
+        ws.append_rows(rows, value_input_option="RAW")
+        return
+    for row in rows:
+        ws.append_row(row, value_input_option="RAW")
+
+
+def ensure_flight_worksheet(spreadsheet):
+    ws = _worksheet(spreadsheet, FLIGHT_SHEET)
+    if ws is None:
+        ws = spreadsheet.add_worksheet(title=FLIGHT_SHEET, rows=500, cols=max(len(FLIGHT_COLUMNS), 8))
+        ws.append_row(list(FLIGHT_COLUMNS), value_input_option="RAW")
+        return ws
+    header = _header_cells(ws)
+    if not any(header):
+        ws.append_row(list(FLIGHT_COLUMNS), value_input_option="RAW")
+    return ws
+
+
+def save_flight_rows(records, spreadsheet):
+    if not records:
+        return []
+    ws = ensure_flight_worksheet(spreadsheet)
+    header = _header_cells(ws) or list(FLIGHT_COLUMNS)
+    _append_rows(ws, [[record.get(column, "") for column in header] for record in records])
+    return list(records)
+
+
+def load_flight_records(spreadsheet):
+    ws = _worksheet(spreadsheet, FLIGHT_SHEET)
+    if ws is None:
+        return []
+    values = ws.get_all_values() if hasattr(ws, "get_all_values") else []
+    if not values:
+        return []
+    header = [str(cell).strip() for cell in values[0]]
+    records = []
+    for row in values[1:]:
+        if not any(str(cell).strip() for cell in row):
+            continue
+        record = {column: "" for column in FLIGHT_COLUMNS}
+        for index, name in enumerate(header):
+            if name:
+                record[name] = str(row[index]).strip() if index < len(row) else ""
+        records.append(record)
+    return records
+
+
+def _row_count_key(key_prefix):
+    return key_prefix + "flight_rows"
+
+
+def render_clock_out_step(employee, entry_date, key_prefix):
+    """Draw the flight-time step. Returns 'saved' entries, 'skipped', or None while waiting.
+
+    'saved' is a list of form rows. The caller writes them and finishes clock-out.
+    """
+    import streamlit as st
+
+    st.markdown("**Flight time**")
+    st.caption("Add each aircraft you flew, the hours to a tenth (1.3), and the FAR part. Or tap No flight time today.")
+    count = int(st.session_state.get(_row_count_key(key_prefix)) or 1)
+    entries = []
+    for index in range(count):
+        st.markdown("Flight " + str(index + 1))
+        aircraft = st.segmented_control(
+            "Aircraft",
+            list(FLIGHT_AIRCRAFT),
+            key=key_prefix + "flight_ac_" + str(index),
+            required=False,
+            wrap=True,
+        )
+        hours = st.number_input(
+            "Hours",
+            min_value=0.0,
+            step=0.1,
+            key=key_prefix + "flight_hrs_" + str(index),
+        )
+        part = st.segmented_control(
+            "FAR part",
+            list(FAR_PARTS),
+            key=key_prefix + "flight_part_" + str(index),
+            required=False,
+            wrap=True,
+        )
+        entries.append({"aircraft": aircraft, "hours": hours, "part": part})
+    if st.button("Add another flight", key=key_prefix + "flight_add", use_container_width=True):
+        st.session_state[_row_count_key(key_prefix)] = count + 1
+        st.rerun()
+    if st.button("Save flight time", key=key_prefix + "flight_save", type="primary", use_container_width=True):
+        when = datetime.now(PACIFIC)
+        clock_out = format_timestamp(when)
+        try:
+            return flight_rows_from_entries(employee, entry_date, clock_out, entries, when=when)
+        except ValueError as exc:
+            st.error(str(exc))
+            return None
+    if st.button("No flight time today", key=key_prefix + "flight_none", use_container_width=True):
+        return "skipped"
+    return None
+
+
+def render_flight_totals(spreadsheet_fn):
+    """Totals per aircraft and per FAR part, for one pilot and a date range."""
+    import streamlit as st
+
+    st.subheader("Flight Time")
+    st.caption("Hours by aircraft and by FAR part. Pick a pilot and a date range.")
+    try:
+        spreadsheet = spreadsheet_fn()
+        records = load_flight_records(spreadsheet) if spreadsheet is not None else []
+    except Exception as exc:
+        st.error("Could not open flight time. " + str(exc)[:200])
+        return
+    pilot = st.segmented_control(
+        "Pilot",
+        ["All"] + list(FLIGHT_PILOTS),
+        default="All",
+        key="flight_totals_pilot",
+        required=False,
+        wrap=True,
+    )
+    start_col, end_col = st.columns(2)
+    with start_col:
+        start = st.date_input("From", key="flight_totals_from")
+    with end_col:
+        end = st.date_input("Through", key="flight_totals_through")
+    chosen = filter_flights(records, pilot or "", start, end)
+    if not chosen:
+        st.info("No flight time in that range.")
+        return
+    totals = summarize_flights(chosen)
+    st.markdown("**By aircraft**")
+    for aircraft, hours in totals["by_aircraft"].items():
+        if hours:
+            st.markdown(aircraft + " — " + format_hours(hours) + " hours")
+    st.markdown("**By FAR part**")
+    for part, hours in totals["by_part"].items():
+        if hours:
+            st.markdown("FAR " + part + " — " + format_hours(hours) + " hours")
