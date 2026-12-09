@@ -5491,6 +5491,9 @@ class HeaderAndEquipmentPageTests(unittest.TestCase):
             at.button(key=[b.key for b in at.button if b.label == "Save week"][0]).click().run()
             self.assertFalse(list(at.exception))
             self.assertTrue(any("Saved time sheet for week of " in (s.value or "") for s in at.success))
+            self.assertTrue(any(b.label == "No flight time today" for b in at.button))
+            at.button(key=[b.key for b in at.button if b.label == "No flight time today"][0]).click().run()
+            self.assertFalse(list(at.exception))
             md = " ".join(m.value or "" for m in at.markdown)
             self.assertIn("Stop sharing your location", md)
             self.assertIn("Clock-in location", md)
@@ -5528,6 +5531,8 @@ class HeaderAndEquipmentPageTests(unittest.TestCase):
             next(b for b in at.button if b.label == "Save week").click().run()
             self.assertFalse(list(at.exception))
             self.assertTrue(any("Saved time sheet for week of " in (s.value or "") for s in at.success))
+            next(b for b in at.button if b.label == "No flight time today").click().run()
+            self.assertFalse(list(at.exception))
             ron_sheet = at.session_state["_workbook"].sheets["Time Sheets"]
             ron_header = ron_sheet.rows[0]
             ron_row = ron_sheet.rows[-1]
