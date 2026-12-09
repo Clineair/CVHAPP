@@ -13,7 +13,7 @@ class FlightTimeRecordTests(unittest.TestCase):
         self.assertEqual(ft.FLIGHT_PILOTS, ("Ron Cline", "Anthony Root", "Carl Mulvaney"))
         self.assertTrue(ft.is_flight_pilot("Carl Mulvaney"))
         self.assertFalse(ft.is_flight_pilot("Barry Markham"))
-        self.assertEqual(ft.FLIGHT_AIRCRAFT, ("N893PC", "N480ML"))
+        self.assertEqual(ft.FLIGHT_AIRCRAFT, ("N893PC", "N480ML", "N480MT", "N911WF", "N952RB"))
         self.assertEqual(ft.FAR_PARTS, ("91", "133", "135", "137"))
 
     def test_hours_round_to_tenths_and_rows_share_one_clock_out(self):

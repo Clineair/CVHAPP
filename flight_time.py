@@ -20,10 +20,13 @@ FLIGHT_PILOTS = (
     "Carl Mulvaney",
 )
 
-# Tail numbers match Aircraft Maint (N893PC, N480ML). Add a registration to offer it.
+# Tail numbers. N480ML stays until Ron says otherwise. Add a registration here to offer it at clock-out.
 FLIGHT_AIRCRAFT = (
     "N893PC",
     "N480ML",
+    "N480MT",
+    "N911WF",
+    "N952RB",
 )
 
 FAR_PARTS = ("91", "133", "135", "137")
