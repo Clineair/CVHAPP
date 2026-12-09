@@ -22,6 +22,7 @@ import inventory
 import batch_sheet
 import sms
 import flight_time
+import duty_log
 from zoneinfo import ZoneInfo
 
 # Helper modules Streamlit can keep stale in sys.modules after a git deploy.
@@ -42,6 +43,7 @@ _LOCAL_HELPER_MODULES = (
     "photo_count",
     "sms",
     "flight_time",
+    "duty_log",
 )
 _LOCAL_MODULE_SIGNATURE_CACHE = "_cvhapp_local_module_signatures"
 
@@ -9789,6 +9791,16 @@ def show_timesheet_clock_out(employee, week, key_prefix):
         width="stretch",
     )
     st.caption(MAPS_STOP_SHARING_CAPTION)
+    day = state.get("pending_day") or ""
+    stamps = (state.get("stamps") or {}).get(day) or {} if day else {}
+    duty_log.render_clock_out_panel(
+        employee,
+        datetime.now(ZoneInfo("America/Los_Angeles")).date(),
+        stamps.get("in"),
+        stamps.get("out"),
+        _gsheets_spreadsheet,
+        key_prefix,
+    )
 
 
 def show_maps_location_link(label, caption, key):
@@ -9837,6 +9849,7 @@ def show_employees_page():
                     st.session_state.employees_show_calendar = False
                     st.session_state.employees_show_receipts_summary = False
                     st.session_state.employees_show_flight_time = False
+                    st.session_state.employees_show_duty = False
                     st.session_state.employees_section = "Time Sheet"
                     st.rerun()
 
@@ -9848,6 +9861,7 @@ def show_employees_page():
             st.session_state.employees_show_calendar = True
             st.session_state.employees_show_receipts_summary = False
             st.session_state.employees_show_flight_time = False
+            st.session_state.employees_show_duty = False
             st.session_state.employees_selected = None
             st.rerun()
     with sum_col:
@@ -9857,13 +9871,24 @@ def show_employees_page():
             st.session_state.employees_show_receipts_summary = True
             st.session_state.employees_show_calendar = False
             st.session_state.employees_show_flight_time = False
+            st.session_state.employees_show_duty = False
             st.session_state.employees_selected = None
             st.rerun()
 
     show_flights = bool(st.session_state.get("employees_show_flight_time"))
+    show_duty = bool(st.session_state.get("employees_show_duty"))
     flight_label = ("● " if show_flights else "") + "Flight Time"
     if st.button(flight_label, key="employees_flight_time", use_container_width=True, type="primary"):
         st.session_state.employees_show_flight_time = True
+        st.session_state.employees_show_duty = False
+        st.session_state.employees_show_calendar = False
+        st.session_state.employees_show_receipts_summary = False
+        st.session_state.employees_selected = None
+        st.rerun()
+    duty_label = ("● " if show_duty else "") + "Duty Compliance"
+    if st.button(duty_label, key="employees_duty", use_container_width=True, type="primary"):
+        st.session_state.employees_show_duty = True
+        st.session_state.employees_show_flight_time = False
         st.session_state.employees_show_calendar = False
         st.session_state.employees_show_receipts_summary = False
         st.session_state.employees_selected = None
@@ -9880,6 +9905,12 @@ def show_employees_page():
             st.session_state.employees_show_flight_time = False
             st.rerun()
         flight_time.render_flight_totals(_gsheets_spreadsheet)
+        return
+    if show_duty:
+        if st.button("Back", key="employees_duty_back", use_container_width=True):
+            st.session_state.employees_show_duty = False
+            st.rerun()
+        duty_log.render_compliance(_gsheets_spreadsheet, list(EMPLOYEES))
         return
 
     if selected:

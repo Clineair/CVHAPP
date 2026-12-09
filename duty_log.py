@@ -1,0 +1,876 @@
+"""DOT duty time for short-haul drivers and Part 135 pilots.
+
+Duty Log rows are append-only. A correction is a new row that points at the
+original. Clock-out warnings are advisory and never stop the clock-out.
+
+Part 135 limits apply only to PART135_PILOTS. Carl Mulvaney still logs Flight
+Time and is not checked against 135.267.
+"""
+
+from __future__ import annotations
+
+import csv
+import io
+import math
+import uuid
+from datetime import datetime, date, time, timedelta
+from decimal import Decimal, ROUND_HALF_UP
+from zoneinfo import ZoneInfo
+
+import flight_time
+
+PACIFIC = ZoneInfo("America/Los_Angeles")
+
+# Part 135 duty and rest checks. Carl Mulvaney is a Flight Time pilot and is not on this list.
+PART135_PILOTS = ["Ron Cline", "Anthony Root"]
+
+# FMCSA short-haul cycle. "70/8" or "60/7". CVH works 7 days in season, so 70/8 is the default.
+DUTY_CYCLE = "70/8"
+
+# Approximate point for 891 Prater Rd, Ellensburg, WA. Straight-line air miles use this base.
+BASE_LAT = 46.996
+BASE_LON = -120.548
+BASE_LABEL = "891 Prater Rd, Ellensburg, WA"
+SHORT_HAUL_MILES = 150
+
+DUTY_TRUCKS = ("Heli2", "Heli3", "Heli4", "Other")
+CERTIFICATION_TEXT = "I certify these entries are true and correct"
+COMMERCIAL_PARTS = ("135", "137")
+FLIGHT_24H_LIMIT = Decimal("8")
+QUARTER_FLIGHT_LIMIT = Decimal("500")
+YEAR_FLIGHT_LIMIT = Decimal("1400")
+QUARTER_REST_PERIODS = 13
+MIN_OFF_DUTY_HOURS = Decimal("10")
+MAX_DUTY_WINDOW_HOURS = Decimal("14")
+EARTH_RADIUS_MILES = 3958.8
+
+DUTY_SHEET = "Duty Log"
+DUTY_COLUMNS = (
+    "Entry ID",
+    "Created At",
+    "Employee",
+    "Date",
+    "On Duty",
+    "Off Duty",
+    "Total On Duty Hours",
+    "Drove CMV",
+    "Truck",
+    "Air Miles",
+    "Clock In Lat",
+    "Clock In Lon",
+    "Clock Out Lat",
+    "Clock Out Lon",
+    "Notes",
+    "Certification",
+    "Certified Name",
+    "Certified At",
+    "Corrects",
+    "Record Kind",
+)
+
+RETENTION_NOTE = (
+    "Driver records are kept at least 6 months. Pilot records are kept at least 12 months. "
+    "This app does not delete them."
+)
+
+
+def is_part135_pilot(name):
+    return " ".join(str(name or "").split()) in PART135_PILOTS
+
+
+def format_timestamp(when=None):
+    when = when or datetime.now(PACIFIC)
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=PACIFIC)
+    else:
+        when = when.astimezone(PACIFIC)
+    return when.strftime("%Y-%m-%d %H:%M:%S")
+
+
+def format_clock(value):
+    if isinstance(value, time):
+        return value.strftime("%H:%M")
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    for fmt in ("%H:%M", "%H:%M:%S"):
+        try:
+            return datetime.strptime(text, fmt).strftime("%H:%M")
+        except ValueError:
+            continue
+    return text
+
+
+def format_hours(value):
+    number = Decimal(str(value)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    return f"{number:.2f}"
+
+
+def _parse_date(value):
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    text = str(value or "").strip()
+    if not text:
+        return None
+    try:
+        return date.fromisoformat(text[:10])
+    except ValueError:
+        return None
+
+
+def _parse_stamp(value):
+    text = str(value or "").strip()
+    if not text:
+        return None
+    try:
+        parsed = datetime.strptime(text, "%Y-%m-%d %H:%M:%S")
+    except ValueError:
+        day = _parse_date(text)
+        if day is None:
+            return None
+        parsed = datetime(day.year, day.month, day.day, 12, 0, 0)
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=PACIFIC)
+    return parsed
+
+
+def clock_minutes(value):
+    text = format_clock(value)
+    if not text or ":" not in text:
+        return None
+    hour, minute = text.split(":", 1)
+    try:
+        return int(hour) * 60 + int(minute)
+    except ValueError:
+        return None
+
+
+def period_hours(on_duty, off_duty):
+    """Hours from on-duty to off-duty. An earlier off time is the next morning."""
+    start = clock_minutes(on_duty)
+    end = clock_minutes(off_duty)
+    if start is None or end is None:
+        raise ValueError("Enter both an on-duty time and an off-duty time.")
+    if end < start:
+        end += 24 * 60
+    return Decimal(end - start) / Decimal(60)
+
+
+def duty_window_hours(periods):
+    """Hours from the first on-duty to the last release, including breaks."""
+    starts = []
+    ends = []
+    for period in periods or []:
+        start = clock_minutes(period.get("on"))
+        end = clock_minutes(period.get("off"))
+        if start is None or end is None:
+            continue
+        if end < start:
+            end += 24 * 60
+        starts.append(start)
+        ends.append(end)
+    if not starts:
+        return Decimal(0)
+    return Decimal(max(ends) - min(starts)) / Decimal(60)
+
+
+def _coord(value):
+    text = str(value or "").strip()
+    if not text or text.lower() == "not available":
+        return None
+    try:
+        return float(text)
+    except ValueError:
+        return None
+
+
+def air_miles(lat1, lon1, lat2, lon2):
+    """Straight-line statute miles between two points."""
+    phi1 = math.radians(float(lat1))
+    phi2 = math.radians(float(lat2))
+    d_phi = math.radians(float(lat2) - float(lat1))
+    d_lon = math.radians(float(lon2) - float(lon1))
+    a = math.sin(d_phi / 2) ** 2 + math.cos(phi1) * math.cos(phi2) * math.sin(d_lon / 2) ** 2
+    return EARTH_RADIUS_MILES * 2 * math.asin(math.sqrt(a))
+
+
+def miles_from_base(lat, lon):
+    if lat is None or lon is None:
+        return None
+    return air_miles(BASE_LAT, BASE_LON, lat, lon)
+
+
+def farthest_air_miles(clock_in, clock_out):
+    """Miles from base to each GPS point, and the farther of the two."""
+    points = []
+    for stamp, label in ((clock_in, "Clock-in"), (clock_out, "Clock-out")):
+        if not isinstance(stamp, dict):
+            points.append((label, None))
+            continue
+        miles = miles_from_base(_coord(stamp.get("lat")), _coord(stamp.get("lon")))
+        points.append((label, miles))
+    known = [miles for _label, miles in points if miles is not None]
+    farthest = max(known) if known else None
+    return points, farthest
+
+
+def _root_id(record, by_id):
+    seen = set()
+    current = record
+    while current and str(current.get("Corrects") or "").strip():
+        entry_id = str(current.get("Entry ID") or "")
+        if entry_id in seen:
+            break
+        seen.add(entry_id)
+        parent_id = str(current.get("Corrects") or "").strip()
+        parent = by_id.get(parent_id)
+        if parent is None:
+            return parent_id
+        current = parent
+    return str((current or record).get("Entry ID") or "")
+
+
+def current_records(records):
+    """Latest row in each correction chain. Older rows stay on the sheet."""
+    by_id = {str(record.get("Entry ID") or ""): record for record in records or [] if record.get("Entry ID")}
+    groups = {}
+    for record in records or []:
+        groups.setdefault(_root_id(record, by_id), []).append(record)
+    chosen = []
+    for group in groups.values():
+        group.sort(key=lambda record: str(record.get("Created At") or ""))
+        chosen.append(group[-1])
+    return chosen
+
+
+def _as_datetime(day, clock_value):
+    minutes = clock_minutes(clock_value)
+    if day is None or minutes is None:
+        return None
+    extra, minutes = divmod(minutes, 24 * 60)
+    return datetime(day.year, day.month, day.day, minutes // 60, minutes % 60, tzinfo=PACIFIC) + timedelta(days=extra)
+
+
+def _intervals(records):
+    intervals = []
+    for record in records or []:
+        day = _parse_date(record.get("Date"))
+        start = _as_datetime(day, record.get("On Duty"))
+        end = _as_datetime(day, record.get("Off Duty"))
+        if start is None or end is None:
+            continue
+        if end < start:
+            end += timedelta(days=1)
+        intervals.append((start, end, record))
+    intervals.sort(key=lambda item: item[0])
+    return intervals
+
+
+def on_duty_hours_between(records, start_day, end_day):
+    total = Decimal(0)
+    for record in current_records(records):
+        day = _parse_date(record.get("Date"))
+        if day is None or day < start_day or day > end_day:
+            continue
+        try:
+            total += Decimal(str(record.get("Total On Duty Hours") or "0"))
+        except Exception:
+            continue
+    return total
+
+
+def rest_before_hours(records, day, first_on):
+    """Hours from the previous release to this first on-duty. None if there is no earlier duty."""
+    start = _as_datetime(day, first_on)
+    if start is None:
+        return None
+    previous_end = None
+    for _begin, end, _record in _intervals(current_records(records)):
+        if end <= start and (previous_end is None or end > previous_end):
+            previous_end = end
+    if previous_end is None:
+        return None
+    return Decimal(str((start - previous_end).total_seconds())) / Decimal(3600)
+
+
+def distinct_duty_dates(records, start_day, end_day):
+    found = set()
+    for record in current_records(records):
+        day = _parse_date(record.get("Date"))
+        if day is not None and start_day <= day <= end_day:
+            found.add(day)
+    return found
+
+
+def quarter_bounds(day):
+    quarter = (day.month - 1) // 3
+    start_month = quarter * 3 + 1
+    start = date(day.year, start_month, 1)
+    if start_month == 10:
+        end = date(day.year, 12, 31)
+    else:
+        end = date(day.year, start_month + 3, 1) - timedelta(days=1)
+    return start, end
+
+
+def rest_periods_24h(records, start_day, end_day):
+    """Count gaps of at least 24 hours between duty periods in the range."""
+    intervals = []
+    for start, end, record in _intervals(current_records(records)):
+        day = _parse_date(record.get("Date"))
+        if day is None or day < start_day or day > end_day:
+            continue
+        intervals.append((start, end))
+    count = 0
+    for index in range(1, len(intervals)):
+        gap = intervals[index][0] - intervals[index - 1][1]
+        if gap >= timedelta(hours=24):
+            count += 1
+    return count
+
+
+def commercial_flight_hours(flights, start, end):
+    """Part 135 and Part 137 hours with a clock-out inside the window."""
+    total = Decimal(0)
+    for record in flights or []:
+        part = str(record.get("FAR Part") or "").strip()
+        if part not in COMMERCIAL_PARTS:
+            continue
+        stamp = _parse_stamp(record.get("Clock Out")) or _parse_stamp(record.get("Date"))
+        if stamp is None:
+            continue
+        if start is not None and stamp < start:
+            continue
+        if end is not None and stamp > end:
+            continue
+        try:
+            total += Decimal(str(record.get("Hours") or "0"))
+        except Exception:
+            continue
+    return total
+
+
+def cycle_choice(cycle=None):
+    choice = str(cycle or DUTY_CYCLE).strip()
+    if choice == "60/7":
+        return Decimal(60), 7
+    return Decimal(70), 8
+
+
+def fmcsa_warnings(employee, day, periods, history, drove_cmv, clock_in=None, clock_out=None, cycle=None):
+    """Advisory short-haul notes. history already includes any unsaved periods. They do not stop clock-out."""
+    messages = []
+    points, farthest = farthest_air_miles(clock_in, clock_out)
+    for label, miles in points:
+        if miles is None:
+            messages.append(("info", label + " location was not available, so air miles from " + BASE_LABEL + " were not calculated."))
+            continue
+        if Decimal(str(miles)) > Decimal(SHORT_HAUL_MILES):
+            messages.append((
+                "warn",
+                label + " is " + format_hours(miles) + " air miles from " + BASE_LABEL
+                + ". That is outside the 150 air-mile short-haul exception. A logbook or ELD is needed today.",
+            ))
+    window = duty_window_hours(periods)
+    if window > MAX_DUTY_WINDOW_HOURS:
+        messages.append((
+            "warn",
+            "Released more than 14 hours after first on-duty (" + format_hours(window) + " hours).",
+        ))
+    first_on = None
+    for period in periods or []:
+        if clock_minutes(period.get("on")) is not None:
+            if first_on is None or clock_minutes(period.get("on")) < clock_minutes(first_on):
+                first_on = period.get("on")
+    rest = rest_before_hours(history, day, first_on) if first_on else None
+    if rest is not None and rest < MIN_OFF_DUTY_HOURS:
+        messages.append((
+            "warn",
+            "Less than 10 consecutive hours off before this shift (" + format_hours(rest) + " hours).",
+        ))
+    seven = on_duty_hours_between(history, day - timedelta(days=6), day)
+    eight = on_duty_hours_between(history, day - timedelta(days=7), day)
+    limit, length = cycle_choice(cycle)
+    messages.append((
+        "info",
+        "On duty " + format_hours(seven) + " hours in 7 days and " + format_hours(eight)
+        + " hours in 8 days. The limit in use is " + format_hours(limit) + " hours in " + str(length) + " days.",
+    ))
+    if length == 7 and seven > limit:
+        messages.append(("warn", "Over the 60-hour / 7-day limit."))
+    if length == 8 and eight > limit:
+        messages.append(("warn", "Over the 70-hour / 8-day limit."))
+    prior = distinct_duty_dates(history, day - timedelta(days=7), day - timedelta(days=1))
+    if len(prior) < 7:
+        messages.append((
+            "info",
+            "First-time or intermittent drivers must have the prior 7 days of on-duty hours. "
+            + str(len(prior)) + " of those days are on the Duty Log.",
+        ))
+    if str(drove_cmv or "").strip().upper() != "Y":
+        messages.append(("info", "Short-haul driving limits apply on days a batch truck is driven."))
+    return messages, farthest
+
+
+def _draft_rows(employee, day, periods):
+    rows = []
+    for period in periods or []:
+        try:
+            hours = period_hours(period.get("on"), period.get("off"))
+        except ValueError:
+            continue
+        rows.append({
+            "Entry ID": "draft-" + str(len(rows) + 1),
+            "Employee": employee,
+            "Date": day.isoformat(),
+            "On Duty": format_clock(period.get("on")),
+            "Off Duty": format_clock(period.get("off")),
+            "Total On Duty Hours": format_hours(hours),
+            "Created At": "",
+        })
+    return rows
+
+
+def part135_warnings(employee, when, duty_records, flights):
+    """135.267 checks for Ron Cline and Anthony Root only. Commercial hours are 135 and 137."""
+    if not is_part135_pilot(employee):
+        return []
+    when = when or datetime.now(PACIFIC)
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=PACIFIC)
+    else:
+        when = when.astimezone(PACIFIC)
+    messages = []
+    day = when.date()
+    last_24 = commercial_flight_hours(flights, when - timedelta(hours=24), when)
+    messages.append((
+        "info",
+        "Commercial flying (Part 135 and Part 137) in the last 24 hours: " + format_hours(last_24)
+        + " hours. One-pilot limit is 8.",
+    ))
+    if last_24 > FLIGHT_24H_LIMIT:
+        messages.append(("warn", "Over 8 commercial flight hours in the last 24 hours."))
+    start, end = quarter_bounds(day)
+    quarter_start = datetime(start.year, start.month, start.day, tzinfo=PACIFIC)
+    quarter_end = datetime(end.year, end.month, end.day, 23, 59, 59, tzinfo=PACIFIC)
+    quarter_hours = commercial_flight_hours(flights, quarter_start, quarter_end)
+    messages.append((
+        "info",
+        "Commercial flying (Part 135 and Part 137) this calendar quarter: " + format_hours(quarter_hours)
+        + " hours. Limit is 500.",
+    ))
+    if quarter_hours > QUARTER_FLIGHT_LIMIT:
+        messages.append(("warn", "Over 500 commercial flight hours this calendar quarter."))
+    year_start = datetime(day.year, 1, 1, tzinfo=PACIFIC)
+    year_end = datetime(day.year, 12, 31, 23, 59, 59, tzinfo=PACIFIC)
+    year_hours = commercial_flight_hours(flights, year_start, year_end)
+    messages.append((
+        "info",
+        "Commercial flying (Part 135 and Part 137) this calendar year: " + format_hours(year_hours)
+        + " hours. Limit is 1400.",
+    ))
+    if year_hours > YEAR_FLIGHT_LIMIT:
+        messages.append(("warn", "Over 1400 commercial flight hours this calendar year."))
+    mine = [record for record in duty_records or [] if str(record.get("Employee") or "").strip() == employee]
+    rests = rest_periods_24h(mine, start, end)
+    messages.append((
+        "info",
+        str(rests) + " rest periods of at least 24 hours this calendar quarter. 13 are required.",
+    ))
+    if rests < QUARTER_REST_PERIODS:
+        messages.append(("warn", "Fewer than 13 rest periods of 24 hours this calendar quarter."))
+    return messages
+
+
+def build_duty_record(
+    employee, entry_date, on_duty, off_duty, drove_cmv, truck="", notes="",
+    clock_in=None, clock_out=None, certified_name="", corrects="", when=None,
+):
+    when = when or datetime.now(PACIFIC)
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=PACIFIC)
+    else:
+        when = when.astimezone(PACIFIC)
+    day = _parse_date(entry_date)
+    if day is None:
+        raise ValueError("Duty date is missing.")
+    hours = period_hours(on_duty, off_duty)
+    drove = "Y" if str(drove_cmv or "").strip().upper() in ("Y", "YES") else "N"
+    truck_name = str(truck or "").strip()
+    if drove == "Y" and truck_name not in DUTY_TRUCKS:
+        raise ValueError("Pick the truck: Heli2, Heli3, Heli4, or Other.")
+    if drove != "Y":
+        truck_name = ""
+    name = " ".join(str(certified_name or "").split())
+    if not name:
+        raise ValueError("Type your name to certify the entries.")
+    _points, farthest = farthest_air_miles(clock_in, clock_out)
+    return {
+        "Entry ID": "DUTY-" + uuid.uuid4().hex[:12],
+        "Created At": format_timestamp(when),
+        "Employee": " ".join(str(employee or "").split()),
+        "Date": day.isoformat(),
+        "On Duty": format_clock(on_duty),
+        "Off Duty": format_clock(off_duty),
+        "Total On Duty Hours": format_hours(hours),
+        "Drove CMV": drove,
+        "Truck": truck_name,
+        "Air Miles": "" if farthest is None else format_hours(farthest),
+        "Clock In Lat": "" if not isinstance(clock_in, dict) else str(clock_in.get("lat") or ""),
+        "Clock In Lon": "" if not isinstance(clock_in, dict) else str(clock_in.get("lon") or ""),
+        "Clock Out Lat": "" if not isinstance(clock_out, dict) else str(clock_out.get("lat") or ""),
+        "Clock Out Lon": "" if not isinstance(clock_out, dict) else str(clock_out.get("lon") or ""),
+        "Notes": str(notes or "").strip(),
+        "Certification": CERTIFICATION_TEXT,
+        "Certified Name": name,
+        "Certified At": format_timestamp(when),
+        "Corrects": str(corrects or "").strip(),
+        "Record Kind": "Edit" if str(corrects or "").strip() else "Original",
+    }
+
+
+def duty_rows_from_periods(employee, entry_date, periods, drove_cmv, truck, notes, clock_in, clock_out, certified_name, when=None, corrects=""):
+    rows = []
+    for period in periods or []:
+        on_duty = format_clock(period.get("on"))
+        off_duty = format_clock(period.get("off"))
+        if not on_duty and not off_duty:
+            continue
+        rows.append(build_duty_record(
+            employee, entry_date, on_duty, off_duty, drove_cmv, truck, notes,
+            clock_in, clock_out, certified_name, corrects=corrects, when=when,
+        ))
+    if not rows:
+        raise ValueError("Enter at least one on-duty and off-duty time.")
+    return rows
+
+
+def _worksheet(spreadsheet, title):
+    try:
+        return spreadsheet.worksheet(title)
+    except Exception as exc:
+        if exc.__class__.__name__ == "WorksheetNotFound":
+            return None
+        raise
+
+
+def _header_cells(ws):
+    if hasattr(ws, "row_values"):
+        cells = ws.row_values(1) or []
+    else:
+        values = ws.get_all_values() if hasattr(ws, "get_all_values") else []
+        cells = values[0] if values else []
+    header = [str(cell).strip() for cell in cells]
+    while header and header[-1] == "":
+        header.pop()
+    return header
+
+
+def _append_rows(ws, rows):
+    if hasattr(ws, "append_rows"):
+        ws.append_rows(rows, value_input_option="RAW")
+        return
+    for row in rows:
+        ws.append_row(row, value_input_option="RAW")
+
+
+def ensure_duty_worksheet(spreadsheet):
+    ws = _worksheet(spreadsheet, DUTY_SHEET)
+    if ws is None:
+        ws = spreadsheet.add_worksheet(title=DUTY_SHEET, rows=1000, cols=max(len(DUTY_COLUMNS), 8))
+        ws.append_row(list(DUTY_COLUMNS), value_input_option="RAW")
+        return ws
+    header = _header_cells(ws)
+    if not any(header):
+        ws.append_row(list(DUTY_COLUMNS), value_input_option="RAW")
+    return ws
+
+
+def save_duty_rows(records, spreadsheet):
+    """Append every period. Existing Duty Log rows are not changed."""
+    if not records:
+        return []
+    ws = ensure_duty_worksheet(spreadsheet)
+    header = _header_cells(ws) or list(DUTY_COLUMNS)
+    _append_rows(ws, [[record.get(column, "") for column in header] for record in records])
+    return list(records)
+
+
+def load_duty_records(spreadsheet):
+    ws = _worksheet(spreadsheet, DUTY_SHEET)
+    if ws is None:
+        return []
+    values = ws.get_all_values() if hasattr(ws, "get_all_values") else []
+    if not values:
+        return []
+    header = [str(cell).strip() for cell in values[0]]
+    records = []
+    for row in values[1:]:
+        if not any(str(cell).strip() for cell in row):
+            continue
+        record = {column: "" for column in DUTY_COLUMNS}
+        for index, name in enumerate(header):
+            if name:
+                record[name] = str(row[index]).strip() if index < len(row) else ""
+        records.append(record)
+    return records
+
+
+def filter_duty(records, employee="", start=None, end=None, current_only=False):
+    wanted = " ".join(str(employee or "").split())
+    start_day = _parse_date(start)
+    end_day = _parse_date(end)
+    source = current_records(records) if current_only else list(records or [])
+    chosen = []
+    for record in source:
+        if wanted and wanted != "All" and str(record.get("Employee") or "").strip() != wanted:
+            continue
+        day = _parse_date(record.get("Date"))
+        if start_day and (day is None or day < start_day):
+            continue
+        if end_day and (day is None or day > end_day):
+            continue
+        chosen.append(record)
+    chosen.sort(key=lambda record: (str(record.get("Date") or ""), str(record.get("On Duty") or ""), str(record.get("Created At") or "")))
+    return chosen
+
+
+def duty_csv(records, notes):
+    buffer = io.StringIO()
+    writer = csv.writer(buffer)
+    writer.writerow(list(DUTY_COLUMNS))
+    for record in records or []:
+        writer.writerow([record.get(column, "") for column in DUTY_COLUMNS])
+    writer.writerow([])
+    for note in notes or []:
+        writer.writerow([note])
+    writer.writerow([RETENTION_NOTE])
+    return buffer.getvalue()
+
+
+def _stamp_time(stamp):
+    parsed = _parse_stamp((stamp or {}).get("time") if isinstance(stamp, dict) else "")
+    if parsed is None:
+        return None
+    return parsed.time().replace(second=0, microsecond=0)
+
+
+def render_clock_out_panel(employee, entry_date, clock_in, clock_out, spreadsheet_fn, key_prefix):
+    """CMV question and duty periods. Shown with clock-out. Does not block it."""
+    import streamlit as st
+
+    st.markdown("**Duty log**")
+    st.caption("This does not stop clock-out. Add each on-duty period. A correction later is a new row.")
+    drove = st.segmented_control(
+        "Did you drive a CMV (batch truck) today?",
+        ["Yes", "No"],
+        key=key_prefix + "duty_cmv",
+        required=False,
+        wrap=True,
+    )
+    truck = ""
+    if drove == "Yes":
+        truck = st.segmented_control(
+            "Truck",
+            list(DUTY_TRUCKS),
+            key=key_prefix + "duty_truck",
+            required=False,
+            wrap=True,
+        )
+    count_key = key_prefix + "duty_periods"
+    count = int(st.session_state.get(count_key) or 1)
+    on_default = _stamp_time(clock_in)
+    off_default = _stamp_time(clock_out) or datetime.now(PACIFIC).time().replace(second=0, microsecond=0)
+    periods = []
+    for index in range(count):
+        st.markdown("Period " + str(index + 1))
+        on_key = key_prefix + "duty_on_" + str(index)
+        off_key = key_prefix + "duty_off_" + str(index)
+        if on_key not in st.session_state and on_default is not None:
+            st.session_state[on_key] = on_default
+        if off_key not in st.session_state and off_default is not None:
+            st.session_state[off_key] = off_default
+        on_value = st.time_input("On duty", key=on_key)
+        off_value = st.time_input("Off duty", key=off_key)
+        periods.append({"on": on_value, "off": off_value})
+    if st.button("Add another on-duty period", key=key_prefix + "duty_add", use_container_width=True):
+        st.session_state[count_key] = count + 1
+        st.rerun()
+    notes = st.text_area("Notes", key=key_prefix + "duty_notes")
+    st.caption(CERTIFICATION_TEXT)
+    if key_prefix + "duty_name" not in st.session_state:
+        st.session_state[key_prefix + "duty_name"] = employee
+    certified = st.text_input("Certified name", key=key_prefix + "duty_name")
+    history, flights = _load_history(spreadsheet_fn)
+    mine = [record for record in history if str(record.get("Employee") or "").strip() == employee]
+    try:
+        draft = [{"on": format_clock(item.get("on")), "off": format_clock(item.get("off"))} for item in periods]
+        combined = mine + _draft_rows(employee, entry_date, draft)
+        fmcsa, _farthest = fmcsa_warnings(
+            employee, entry_date, draft, combined, "Y" if drove == "Yes" else "N", clock_in, clock_out,
+        )
+    except Exception:
+        fmcsa = []
+    pilot_notes = part135_warnings(employee, datetime.now(PACIFIC), history, _flights_for(flights, employee))
+    for level, message in list(fmcsa) + list(pilot_notes):
+        if level == "warn":
+            st.warning(message)
+        else:
+            st.caption(message)
+    if st.button("Save duty log", key=key_prefix + "duty_save", use_container_width=True):
+        if drove not in ("Yes", "No"):
+            st.error("Answer whether you drove a batch truck.")
+            return
+        try:
+            rows = duty_rows_from_periods(
+                employee, entry_date, periods, "Y" if drove == "Yes" else "N", truck or "",
+                notes, clock_in, clock_out, certified,
+            )
+            save_duty_rows(rows, spreadsheet_fn())
+        except Exception as exc:
+            st.error(str(exc)[:240])
+            return
+        st.success("Duty log saved. Clock-out is unchanged.")
+
+
+def _flights_for(flights, employee):
+    return [record for record in flights or [] if str(record.get("Pilot") or "").strip() == employee]
+
+
+def _load_history(spreadsheet_fn):
+    try:
+        spreadsheet = spreadsheet_fn()
+    except Exception:
+        return [], []
+    if spreadsheet is None:
+        return [], []
+    try:
+        duty = load_duty_records(spreadsheet)
+    except Exception:
+        duty = []
+    try:
+        flights = flight_time.load_flight_records(spreadsheet)
+    except Exception:
+        flights = []
+    return duty, flights
+
+
+def render_compliance(spreadsheet_fn, employees):
+    """Daily duty rows, rolling totals, warnings, and an inspector export."""
+    import streamlit as st
+
+    st.subheader("Duty Compliance")
+    st.caption(RETENTION_NOTE)
+    duty, flights = _load_history(spreadsheet_fn)
+    names = ["All"] + [name for name in employees or [] if name]
+    employee = st.segmented_control(
+        "Employee",
+        names,
+        default="All",
+        key="duty_employee",
+        required=False,
+        wrap=True,
+    )
+    today = datetime.now(PACIFIC).date()
+    if "duty_from" not in st.session_state:
+        st.session_state["duty_from"] = today - timedelta(days=7)
+    if "duty_through" not in st.session_state:
+        st.session_state["duty_through"] = today
+    start_col, end_col = st.columns(2)
+    with start_col:
+        start = st.date_input("From", key="duty_from")
+    with end_col:
+        end = st.date_input("Through", key="duty_through")
+    shown = filter_duty(duty, employee or "", start, end, current_only=False)
+    current = filter_duty(duty, employee or "", start, end, current_only=True)
+    if not shown:
+        st.info("No duty records in that range.")
+    else:
+        st.markdown("**Daily records**")
+        for record in shown:
+            kind = record.get("Record Kind") or "Original"
+            label = kind
+            if record.get("Corrects"):
+                label += " of " + record.get("Corrects")
+            st.markdown(
+                str(record.get("Date") or "") + " " + str(record.get("Employee") or "")
+                + " " + str(record.get("On Duty") or "") + "–" + str(record.get("Off Duty") or "")
+                + " (" + str(record.get("Total On Duty Hours") or "") + " h) "
+                + label
+                + (" · CMV " + str(record.get("Truck") or "") if record.get("Drove CMV") == "Y" else " · no CMV")
+            )
+    people = [employee] if employee and employee != "All" else [
+        name for name in names if name != "All"
+    ]
+    summary = []
+    as_of = _parse_date(end) or today
+    for name in people:
+        mine = [record for record in duty if str(record.get("Employee") or "").strip() == name]
+        seven = on_duty_hours_between(mine, as_of - timedelta(days=6), as_of)
+        eight = on_duty_hours_between(mine, as_of - timedelta(days=7), as_of)
+        line = name + ": " + format_hours(seven) + " h in 7 days, " + format_hours(eight) + " h in 8 days"
+        summary.append(line)
+        st.markdown(line)
+        if employee and employee != "All":
+            periods = [
+                {"on": record.get("On Duty"), "off": record.get("Off Duty")}
+                for record in current_records(mine)
+                if _parse_date(record.get("Date")) == as_of
+            ]
+            drove_today = "Y" if any(record.get("Drove CMV") == "Y" and _parse_date(record.get("Date")) == as_of for record in current_records(mine)) else "N"
+            messages, _miles = fmcsa_warnings(name, as_of, periods, mine, drove_today)
+            pilot_messages = part135_warnings(
+                name,
+                datetime(as_of.year, as_of.month, as_of.day, 23, 59, tzinfo=PACIFIC),
+                duty,
+                _flights_for(flights, name),
+            )
+            for level, message in messages + pilot_messages:
+                if level == "warn":
+                    st.warning(message)
+                else:
+                    st.caption(message)
+                summary.append(message)
+    summary.append(RETENTION_NOTE)
+    st.download_button(
+        "Download CSV",
+        data=duty_csv(shown, summary),
+        file_name="duty-log.csv",
+        mime="text/csv",
+        key="duty_csv",
+        use_container_width=True,
+    )
+    st.caption("Print this page from the browser for an inspector. " + RETENTION_NOTE)
+    with st.expander("Correct a record"):
+        st.caption("Saving a correction adds a new row. The original row stays.")
+        entry_id = st.text_input("Entry ID to correct", key="duty_correct_id")
+        on_value = st.time_input("Corrected on duty", key="duty_correct_on")
+        off_value = st.time_input("Corrected off duty", key="duty_correct_off")
+        drove = st.segmented_control(
+            "Drove a CMV",
+            ["Yes", "No"],
+            key="duty_correct_cmv",
+            required=False,
+            wrap=True,
+        )
+        truck = st.segmented_control("Truck", list(DUTY_TRUCKS), key="duty_correct_truck", required=False, wrap=True)
+        notes = st.text_area("Correction notes", key="duty_correct_notes")
+        name = st.text_input("Certified name", key="duty_correct_name")
+        if st.button("Save correction", key="duty_correct_save", use_container_width=True):
+            original = next((record for record in duty if record.get("Entry ID") == str(entry_id or "").strip()), None)
+            if original is None:
+                st.error("That entry id is not on the Duty Log.")
+            else:
+                try:
+                    corrected = build_duty_record(
+                        original.get("Employee"), original.get("Date"), on_value, off_value,
+                        "Y" if drove == "Yes" else "N", truck or "", notes, None, None, name,
+                        corrects=original.get("Entry ID"),
+                    )
+                    save_duty_rows([corrected], spreadsheet_fn())
+                except Exception as exc:
+                    st.error(str(exc)[:240])
+                else:
+                    st.success("Correction saved as a new row.")
