@@ -9742,14 +9742,31 @@ def show_timesheet_clock_in(employee, day, day_date, today, week, key_prefix):
         )
 
 
+def _clock_out_day(value):
+    parsed = parse_equipment_date(value)
+    if parsed is not None:
+        return parsed
+    return datetime.now(ZoneInfo("America/Los_Angeles")).date()
+
+
 def begin_timesheet_clock_out(employee, week, today):
-    """Pilots answer flight time first. Everyone else clocks out immediately."""
+    """Pilots answer flight time first. Then everyone answers the duty questions."""
+    payload = {"date": today.isoformat() if hasattr(today, "isoformat") else str(today)}
     if flight_time.is_flight_pilot(employee):
-        st.session_state[flight_time.pending_key(employee, week)] = {
-            "date": today.isoformat() if hasattr(today, "isoformat") else str(today),
-        }
+        st.session_state[flight_time.pending_key(employee, week)] = payload
         return
+    st.session_state[duty_log.pending_key(employee, week)] = payload
     mark_timesheet_clock_out(employee, week, today)
+
+
+def _finish_flight_time(employee, week, entry_date):
+    st.session_state.pop(flight_time.pending_key(employee, week), None)
+    st.session_state[duty_log.pending_key(employee, week)] = {
+        "date": entry_date if isinstance(entry_date, str) else (
+            entry_date.isoformat() if hasattr(entry_date, "isoformat") else str(entry_date)
+        ),
+    }
+    mark_timesheet_clock_out(employee, week, _clock_out_day(entry_date))
 
 
 def show_timesheet_clock_out(employee, week, key_prefix):
@@ -9770,15 +9787,46 @@ def show_timesheet_clock_out(employee, week, key_prefix):
                 st.error("Could not save flight time. " + str(exc)[:200])
                 return
             st.session_state["flight_time_saved"] = "Flight time saved."
-        st.session_state.pop(flight_time.pending_key(employee, week), None)
-        mark_timesheet_clock_out(
-            employee, week,
-            parse_equipment_date(entry_date) or datetime.now(ZoneInfo("America/Los_Angeles")).date(),
-        )
+        _finish_flight_time(employee, week, entry_date)
+        st.rerun()
+        return
+    duty_pending = st.session_state.get(duty_log.pending_key(employee, week))
+    if duty_pending:
+        if st.session_state.get("flight_time_saved"):
+            st.success(st.session_state.get("flight_time_saved"))
+        entry_date = duty_pending.get("date") if isinstance(duty_pending, dict) else duty_pending
+        state = timesheet_location_state(employee, week)
+        day = state.get("pending_day") or ""
+        stamps = (state.get("stamps") or {}).get(day) or {} if day else {}
+        try:
+            duty_rows = duty_log.render_clock_out_step(
+                employee,
+                _clock_out_day(entry_date),
+                stamps.get("in"),
+                stamps.get("out"),
+                _gsheets_spreadsheet,
+                key_prefix,
+            )
+        except Exception as exc:
+            st.error("Could not save the duty log. " + str(exc)[:200])
+            return
+        if duty_rows is None:
+            return
+        try:
+            duty_log.save_duty_rows(duty_rows, _gsheets_spreadsheet())
+        except Exception as exc:
+            st.error("Could not save the duty log. " + str(exc)[:200])
+            return
+        st.session_state.pop(duty_log.pending_key(employee, week), None)
+        st.session_state.pop("flight_time_saved", None)
+        st.session_state["duty_log_saved"] = "Duty log saved."
+        mark_timesheet_clock_out(employee, week, _clock_out_day(entry_date))
         st.rerun()
         return
     if st.session_state.get("flight_time_saved"):
         st.success(st.session_state.pop("flight_time_saved"))
+    if st.session_state.get("duty_log_saved"):
+        st.success(st.session_state.pop("duty_log_saved"))
     state = timesheet_location_state(employee, week)
     if not state.get("prompt_out"):
         return
@@ -9791,16 +9839,6 @@ def show_timesheet_clock_out(employee, week, key_prefix):
         width="stretch",
     )
     st.caption(MAPS_STOP_SHARING_CAPTION)
-    day = state.get("pending_day") or ""
-    stamps = (state.get("stamps") or {}).get(day) or {} if day else {}
-    duty_log.render_clock_out_panel(
-        employee,
-        datetime.now(ZoneInfo("America/Los_Angeles")).date(),
-        stamps.get("in"),
-        stamps.get("out"),
-        _gsheets_spreadsheet,
-        key_prefix,
-    )
 
 
 def show_maps_location_link(label, caption, key):

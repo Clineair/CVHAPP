@@ -1,10 +1,11 @@
 """Duty-log hour math, rest gaps, rolling windows, and air miles. No live Sheets."""
 import unittest
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from zoneinfo import ZoneInfo
 
 import duty_log as duty
+from streamlit.testing.v1 import AppTest
 
 
 def _row(entry_id, employee, day, on_duty, off_duty, hours, created="2026-12-01 08:00:00", corrects="", kind="Original"):
@@ -24,6 +25,23 @@ def _row(entry_id, employee, day, on_duty, off_duty, hours, created="2026-12-01 
 
 
 class DutyMathTests(unittest.TestCase):
+    def test_clock_stamps_fill_the_duty_period(self):
+        filled = duty.period_from_stamps(
+            {"time": "2026-12-09 07:15:22", "lat": "46.996000", "lon": "-120.548000"},
+            {"time": "2026-12-09 16:05:01", "lat": "47.010000", "lon": "-120.550000"},
+        )
+        self.assertFalse(filled["missing_clock_in"])
+        self.assertEqual(filled["on_text"], "07:15")
+        self.assertEqual(filled["off_text"], "16:05")
+        missing = duty.period_from_stamps(
+            None,
+            {"time": "2026-12-09 16:05:01"},
+            now=datetime(2026, 12, 9, 16, 5, tzinfo=ZoneInfo("America/Los_Angeles")),
+        )
+        self.assertTrue(missing["missing_clock_in"])
+        self.assertEqual(missing["on_text"], "")
+        self.assertEqual(missing["off_text"], "16:05")
+        self.assertIn("No clock-in", duty.MISSING_CLOCK_IN_NOTE)
     def test_period_hours_and_fourteen_hour_window(self):
         self.assertEqual(duty.period_hours("06:00", "14:30"), Decimal("8.5"))
         self.assertEqual(duty.period_hours("22:00", "06:00"), Decimal("8"))
@@ -208,6 +226,104 @@ class DutySheetTests(unittest.TestCase):
         self.assertEqual(loaded[2]["Corrects"], first[0]["Entry ID"])
         self.assertEqual(loaded[2]["Certification"], duty.CERTIFICATION_TEXT)
         self.assertEqual(duty.on_duty_hours_between(loaded, date(2026, 12, 9), date(2026, 12, 9)), Decimal("7"))
+
+
+AUTOFILL_SCRIPT = """
+import streamlit as st
+from datetime import date
+import duty_log as duty
+
+class WorksheetNotFound(Exception):
+    pass
+
+class Sheet:
+    def __init__(self):
+        self.rows = []
+    def append_row(self, row, value_input_option=None):
+        self.rows.append(list(row))
+    def append_rows(self, rows, value_input_option=None):
+        for row in rows:
+            self.rows.append(list(row))
+    def row_values(self, number):
+        if number < 1 or number > len(self.rows):
+            return []
+        return list(self.rows[number - 1])
+    def get_all_values(self):
+        return [list(row) for row in self.rows]
+
+class Book:
+    def __init__(self):
+        self.tabs = {}
+    def worksheet(self, title):
+        if title not in self.tabs:
+            raise WorksheetNotFound(title)
+        return self.tabs[title]
+    def add_worksheet(self, title, rows, cols):
+        sheet = Sheet()
+        self.tabs[title] = sheet
+        return sheet
+
+if "book" not in st.session_state:
+    st.session_state["book"] = Book()
+
+clock_in = st.session_state.get("clock_in")
+clock_out = st.session_state.get("clock_out")
+rows = duty.render_clock_out_step(
+    "Ron Cline", date(2026, 12, 9), clock_in, clock_out, lambda: st.session_state["book"], "t_",
+)
+if rows:
+    duty.save_duty_rows(rows, st.session_state["book"])
+    st.session_state["finished"] = True
+"""
+
+
+class DutyAutofillScreenTests(unittest.TestCase):
+    def test_clock_out_uses_the_stamps_and_one_button(self):
+        at = AppTest.from_string(AUTOFILL_SCRIPT, default_timeout=30)
+        at.session_state["clock_in"] = {"time": "2026-12-09 07:15:00", "lat": "46.996000", "lon": "-120.548000"}
+        at.session_state["clock_out"] = {"time": "2026-12-09 16:05:00", "lat": "47.100000", "lon": "-120.548000"}
+        at.run()
+        self.assertFalse(list(at.exception), [str(item) for item in at.exception])
+        text = " ".join(item.value or "" for item in at.markdown)
+        self.assertIn("On duty 07:15", text)
+        self.assertIn("Off duty 16:05", text)
+        self.assertFalse(any(widget.label == "On duty" for widget in at.time_input))
+        self.assertFalse(any(widget.label == "Save duty log" for widget in at.button))
+        at.segmented_control(key="t_duty_cmv").set_value("Yes").run()
+        at.segmented_control(key="t_duty_truck").set_value("Heli4").run()
+        at.checkbox(key="t_duty_confirm").set_value(True).run()
+        at.button(key="t_duty_finish").click().run()
+        self.assertFalse(list(at.exception), [str(item) for item in at.exception])
+        self.assertTrue(at.session_state.get("finished"))
+        sheet = at.session_state["book"].tabs[duty.DUTY_SHEET]
+        header = sheet.rows[0]
+        saved = sheet.rows[1]
+        self.assertEqual(saved[header.index("On Duty")], "07:15")
+        self.assertEqual(saved[header.index("Off Duty")], "16:05")
+        self.assertEqual(saved[header.index("Drove CMV")], "Y")
+        self.assertEqual(saved[header.index("Truck")], "Heli4")
+        self.assertEqual(saved[header.index("Clock In Lat")], "46.996000")
+        self.assertEqual(saved[header.index("Certified Name")], "Ron Cline")
+        self.assertEqual(saved[header.index("Record Kind")], "Original")
+
+    def test_missing_clock_in_asks_for_the_times(self):
+        at = AppTest.from_string(AUTOFILL_SCRIPT, default_timeout=30)
+        at.session_state["clock_in"] = None
+        at.session_state["clock_out"] = {"time": "2026-12-09 16:05:00", "lat": "47.1", "lon": "-120.5"}
+        at.run()
+        self.assertFalse(list(at.exception), [str(item) for item in at.exception])
+        self.assertTrue(any("No clock-in" in (item.value or "") for item in list(at.warning) + list(at.markdown)))
+        self.assertTrue(any(widget.label == "On duty" for widget in at.time_input))
+        at.time_input(key="t_duty_on_0").set_value(time(8, 0)).run()
+        at.time_input(key="t_duty_off_0").set_value(time(12, 30)).run()
+        at.segmented_control(key="t_duty_cmv").set_value("No").run()
+        at.checkbox(key="t_duty_confirm").set_value(True).run()
+        at.button(key="t_duty_finish").click().run()
+        self.assertFalse(list(at.exception), [str(item) for item in at.exception])
+        sheet = at.session_state["book"].tabs[duty.DUTY_SHEET]
+        header = sheet.rows[0]
+        self.assertEqual(sheet.rows[1][header.index("On Duty")], "08:00")
+        self.assertEqual(sheet.rows[1][header.index("Off Duty")], "12:30")
 
 
 if __name__ == "__main__":

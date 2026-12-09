@@ -650,6 +650,14 @@ def duty_csv(records, notes):
     return buffer.getvalue()
 
 
+MISSING_CLOCK_IN_NOTE = "No clock-in was found for today. Enter the on-duty and off-duty times."
+
+
+def pending_key(employee, week):
+    week_text = week.isoformat() if hasattr(week, "isoformat") else str(week or "")
+    return "duty_log_pending_" + " ".join(str(employee or "").split()) + "_" + week_text
+
+
 def _stamp_time(stamp):
     parsed = _parse_stamp((stamp or {}).get("time") if isinstance(stamp, dict) else "")
     if parsed is None:
@@ -657,14 +665,38 @@ def _stamp_time(stamp):
     return parsed.time().replace(second=0, microsecond=0)
 
 
-def render_clock_out_panel(employee, entry_date, clock_in, clock_out, spreadsheet_fn, key_prefix):
-    """CMV question and duty periods. Shown with clock-out. Does not block it."""
+def period_from_stamps(clock_in, clock_out, now=None):
+    """On-duty from the clock-in stamp. Off-duty from the clock-out stamp, or now."""
+    now = now or datetime.now(PACIFIC)
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=PACIFIC)
+    else:
+        now = now.astimezone(PACIFIC)
+    on_duty = _stamp_time(clock_in)
+    off_duty = _stamp_time(clock_out) or now.time().replace(second=0, microsecond=0)
+    return {
+        "on": on_duty,
+        "off": off_duty,
+        "on_text": format_clock(on_duty) if on_duty else "",
+        "off_text": format_clock(off_duty) if off_duty else "",
+        "missing_clock_in": on_duty is None,
+    }
+
+
+def render_clock_out_step(employee, entry_date, clock_in, clock_out, spreadsheet_fn, key_prefix):
+    """Truck and certification only. Times come from the time sheet. Returns rows to save, or None."""
     import streamlit as st
 
+    filled = period_from_stamps(clock_in, clock_out)
     st.markdown("**Duty log**")
-    st.caption("This does not stop clock-out. Add each on-duty period. A correction later is a new row.")
+    if filled["missing_clock_in"]:
+        st.warning(MISSING_CLOCK_IN_NOTE)
+    else:
+        st.markdown("On duty " + filled["on_text"])
+        st.markdown("Off duty " + filled["off_text"])
+        st.caption("Taken from today's clock-in and clock-out. You do not type these again.")
     drove = st.segmented_control(
-        "Did you drive a CMV (batch truck) today?",
+        "Did you drive a batch truck today?",
         ["Yes", "No"],
         key=key_prefix + "duty_cmv",
         required=False,
@@ -679,30 +711,40 @@ def render_clock_out_panel(employee, entry_date, clock_in, clock_out, spreadshee
             required=False,
             wrap=True,
         )
-    count_key = key_prefix + "duty_periods"
-    count = int(st.session_state.get(count_key) or 1)
-    on_default = _stamp_time(clock_in)
-    off_default = _stamp_time(clock_out) or datetime.now(PACIFIC).time().replace(second=0, microsecond=0)
-    periods = []
-    for index in range(count):
-        st.markdown("Period " + str(index + 1))
-        on_key = key_prefix + "duty_on_" + str(index)
-        off_key = key_prefix + "duty_off_" + str(index)
-        if on_key not in st.session_state and on_default is not None:
-            st.session_state[on_key] = on_default
-        if off_key not in st.session_state and off_default is not None:
-            st.session_state[off_key] = off_default
-        on_value = st.time_input("On duty", key=on_key)
-        off_value = st.time_input("Off duty", key=off_key)
-        periods.append({"on": on_value, "off": off_value})
-    if st.button("Add another on-duty period", key=key_prefix + "duty_add", use_container_width=True):
-        st.session_state[count_key] = count + 1
-        st.rerun()
-    notes = st.text_area("Notes", key=key_prefix + "duty_notes")
+    edit_key = key_prefix + "duty_edit"
+    use_manual = filled["missing_clock_in"] or bool(st.session_state.get(edit_key))
+    with st.expander("Edit / add another shift", expanded=use_manual):
+        if not use_manual and st.button("Edit these times", key=key_prefix + "duty_edit_btn", use_container_width=True):
+            st.session_state[edit_key] = True
+            st.rerun()
+        manual_periods = []
+        if use_manual:
+            count_key = key_prefix + "duty_periods"
+            count = int(st.session_state.get(count_key) or 1)
+            for index in range(count):
+                st.markdown("Shift " + str(index + 1))
+                on_key = key_prefix + "duty_on_" + str(index)
+                off_key = key_prefix + "duty_off_" + str(index)
+                if on_key not in st.session_state and filled["on"] is not None:
+                    st.session_state[on_key] = filled["on"]
+                if off_key not in st.session_state and filled["off"] is not None:
+                    st.session_state[off_key] = filled["off"]
+                manual_periods.append({
+                    "on": st.time_input("On duty", key=on_key),
+                    "off": st.time_input("Off duty", key=off_key),
+                })
+            if st.button("Add another shift", key=key_prefix + "duty_add", use_container_width=True):
+                st.session_state[count_key] = count + 1
+                st.rerun()
+            notes = st.text_area("Notes", key=key_prefix + "duty_notes")
+        else:
+            notes = ""
     st.caption(CERTIFICATION_TEXT)
     if key_prefix + "duty_name" not in st.session_state:
         st.session_state[key_prefix + "duty_name"] = employee
     certified = st.text_input("Certified name", key=key_prefix + "duty_name")
+    confirmed = st.checkbox("I confirm these entries are true and correct", key=key_prefix + "duty_confirm")
+    periods = manual_periods if use_manual else [{"on": filled["on"], "off": filled["off"]}]
     history, flights = _load_history(spreadsheet_fn)
     mine = [record for record in history if str(record.get("Employee") or "").strip() == employee]
     try:
@@ -719,20 +761,22 @@ def render_clock_out_panel(employee, entry_date, clock_in, clock_out, spreadshee
             st.warning(message)
         else:
             st.caption(message)
-    if st.button("Save duty log", key=key_prefix + "duty_save", use_container_width=True):
-        if drove not in ("Yes", "No"):
-            st.error("Answer whether you drove a batch truck.")
-            return
-        try:
-            rows = duty_rows_from_periods(
-                employee, entry_date, periods, "Y" if drove == "Yes" else "N", truck or "",
-                notes, clock_in, clock_out, certified,
-            )
-            save_duty_rows(rows, spreadsheet_fn())
-        except Exception as exc:
-            st.error(str(exc)[:240])
-            return
-        st.success("Duty log saved. Clock-out is unchanged.")
+    if not st.button("Clock out", key=key_prefix + "duty_finish", type="primary", use_container_width=True):
+        return None
+    if drove not in ("Yes", "No"):
+        st.error("Answer whether you drove a batch truck.")
+        return None
+    if not confirmed:
+        st.error("Confirm the entries are true and correct.")
+        return None
+    try:
+        return duty_rows_from_periods(
+            employee, entry_date, periods, "Y" if drove == "Yes" else "N", truck or "",
+            notes, clock_in, clock_out, certified,
+        )
+    except Exception as exc:
+        st.error(str(exc)[:240])
+        return None
 
 
 def _flights_for(flights, employee):
