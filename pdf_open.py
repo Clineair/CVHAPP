@@ -52,6 +52,28 @@ def apply_home(state):
     state["selected_heli"] = None
 
 
+def show_pdf_file_button(data, filename, label="Download PDF", *, key):
+    """Offer the PDF as a file button.
+
+    A data: link does not open on iPhone Safari, so the report looks like it
+    never loads. This button serves the file from the app. on_click ignore
+    keeps the page from rerunning and cancelling the download.
+    """
+    import streamlit as st
+
+    st.download_button(
+        label or "Download PDF",
+        data=data or b"",
+        file_name=filename or "download.pdf",
+        mime="application/pdf",
+        key=key,
+        type="primary",
+        use_container_width=True,
+        on_click="ignore",
+    )
+    st.caption("Tap to download the PDF. On iPhone, open the file, then come back to this page.")
+
+
 def show_pdf_download(data, filename, label="Download PDF", *, preview=True, home=False, home_key="pdf_open_home"):
     """Link, the iPhone hint, an in-page preview, and an optional Home button."""
     import streamlit as st

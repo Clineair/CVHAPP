@@ -1,5 +1,6 @@
 """Flight and Duty Report and the saved WSDA checklist print."""
 import io
+import os
 import unittest
 from datetime import date, datetime
 from decimal import Decimal
@@ -20,6 +21,91 @@ def _pdf_text(data):
     text = "\n".join((page.extract_text() or "") for page in pages)
     streams = "\n".join(page.get_contents().get_data().decode("latin1", errors="replace") for page in pages)
     return text, len(pages), streams
+
+
+class DutyPdfDownloadTests(unittest.TestCase):
+    def _sample(self, year, month, pilots):
+        marks = [
+            {
+                "employee": "Ron Cline",
+                "date": date(year, month, 1),
+                "clock_in": "%04d-%02d-01 22:30:00" % (year, month),
+                "clock_out": "%04d-%02d-01 06:15:00" % (year, month),
+            },
+            {
+                "employee": "Anthony Root",
+                "date": date(year, month, 3),
+                "clock_in": "%04d-%02d-03 06:00:00" % (year, month),
+                "clock_out": "%04d-%02d-03 15:00:00" % (year, month),
+            },
+        ]
+        when = datetime(year, month, 4, 12, tzinfo=PACIFIC)
+        flights = [
+            flight_time.build_flight_record(
+                "Ron Cline", "N893PC", "135", 1.3, date(year, month, 1),
+                "%04d-%02d-01 06:15:00" % (year, month), when=when,
+            ),
+        ]
+        return ir.pilot_duty_report(
+            marks, flights, year, month, pilots=pilots,
+            now=datetime(year, month, 15, 12, tzinfo=PACIFIC),
+        )
+
+    def test_november_and_december_pdfs_for_each_pilot_and_both(self):
+        for year, month, pages in ((2026, 12, 1), (2026, 11, 1)):
+            for pilots in (["Ron Cline"], ["Anthony Root"]):
+                pdf = ir.build_pilot_duty_pdf(self._sample(year, month, pilots))
+                text, count, _streams = _pdf_text(pdf)
+                self.assertTrue(pdf.startswith(b"%PDF"))
+                self.assertEqual(count, pages)
+                self.assertIn(pilots[0], text)
+                self.assertIn("%02d /%04d" % (month, year), text)
+        both = ir.build_pilot_duty_pdf(self._sample(2026, 12, ["Ron Cline", "Anthony Root"]))
+        text, count, _streams = _pdf_text(both)
+        self.assertEqual(count, 2)
+        self.assertIn("Ron Cline", text)
+        self.assertIn("Anthony Root", text)
+
+    def test_missing_font_still_builds(self):
+        real = os.path.isfile
+        os.path.isfile = lambda path: False
+        try:
+            pdf = ir.build_pilot_duty_pdf(self._sample(2026, 12, ["Ron Cline"]))
+        finally:
+            os.path.isfile = real
+        self.assertTrue(pdf.startswith(b"%PDF"))
+
+    def test_a_build_failure_is_shown_instead_of_crashing(self):
+        from streamlit.testing.v1 import AppTest
+
+        original = ir.build_pilot_duty_pdf
+        try:
+            at = AppTest.from_string(BUILD_FAILS, default_timeout=30).run()
+            self.assertFalse(list(at.exception), [str(item.value) for item in at.exception])
+            messages = " ".join(item.value or "" for item in at.error)
+            self.assertIn("Could not build the Flight and Duty Report", messages)
+            self.assertIn("sample failure", messages)
+            self.assertFalse(any(item.label == "Print Flight and Duty Report" for item in at.download_button))
+        finally:
+            ir.build_pilot_duty_pdf = original
+
+
+BUILD_FAILS = '''
+import inspection_reports as ir
+
+class WorksheetNotFound(Exception):
+    pass
+
+class Book:
+    def worksheet(self, title):
+        raise WorksheetNotFound(title)
+
+def boom(report):
+    raise RuntimeError("sample failure")
+
+ir.build_pilot_duty_pdf = boom
+ir.render_flight_duty_print(lambda: Book(), "Ron Cline")
+'''
 
 
 class NoInspectionReportsLabelTests(unittest.TestCase):

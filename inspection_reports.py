@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import calendar
 import io
+import os
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -401,23 +402,33 @@ def _hour_flowable(spans, width, height):
     return HourShade()
 
 
+def _report_fonts():
+    """Arial-like faces when the system font is installed. Helvetica otherwise."""
+    from reportlab.pdfbase import pdfmetrics
+    from reportlab.pdfbase.ttfonts import TTFont
+
+    regular = "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf"
+    bold = "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf"
+    if os.path.isfile(regular) and os.path.isfile(bold):
+        try:
+            if "Arial" not in pdfmetrics.getRegisteredFontNames():
+                pdfmetrics.registerFont(TTFont("Arial", regular))
+                pdfmetrics.registerFont(TTFont("Arial-Bold", bold))
+            return "Arial", "Arial-Bold"
+        except Exception:
+            pass
+    return "Helvetica", "Helvetica-Bold"
+
+
 def build_pilot_duty_pdf(report):
     """Landscape Flight and Duty Report. One page per pilot for the month."""
     from reportlab.lib.colors import HexColor, black
     from reportlab.lib.pagesizes import letter, landscape
     from reportlab.lib.styles import ParagraphStyle
     from reportlab.lib.units import inch
-    from reportlab.pdfbase import pdfmetrics
-    from reportlab.pdfbase.ttfonts import TTFont
     from reportlab.platypus import PageBreak, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
-    regular = "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf"
-    bold = "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf"
-    if "Arial" not in pdfmetrics.getRegisteredFontNames():
-        pdfmetrics.registerFont(TTFont("Arial", regular))
-        pdfmetrics.registerFont(TTFont("Arial-Bold", bold))
-    font = "Arial"
-    font_bold = "Arial-Bold"
+    font, font_bold = _report_fonts()
     buf = io.BytesIO()
     doc = SimpleDocTemplate(
         buf, pagesize=landscape(letter),
@@ -590,9 +601,18 @@ def _render_pilot_duty(spreadsheet_fn, pilot):
                 st.warning(warning["message"])
             else:
                 st.caption(warning["message"])
-    pdf = build_pilot_duty_pdf(report)
-    pdf_open.show_pdf_download(
-        pdf, "CVH_Flight_and_Duty_" + "%04d-%02d" % (year, month) + ".pdf",
-        "Print Flight and Duty Report", preview=False,
+    filename = "CVH_Flight_and_Duty_" + "%04d-%02d" % (year, month) + "_" + pilot.replace(" ", "_") + ".pdf"
+    try:
+        with st.spinner("Preparing the Flight and Duty Report..."):
+            pdf = build_pilot_duty_pdf(report)
+    except Exception as exc:
+        st.error("Could not build the Flight and Duty Report: " + str(exc)[:300])
+        return
+    if not pdf:
+        st.error("Could not build the Flight and Duty Report.")
+        return
+    pdf_open.show_pdf_file_button(
+        pdf, filename, "Print Flight and Duty Report",
+        key="flight_duty_pdf_" + pilot.replace(" ", "_") + "_" + "%04d_%02d" % (year, month),
     )
 
