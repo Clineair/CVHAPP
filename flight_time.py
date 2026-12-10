@@ -128,6 +128,73 @@ def build_flight_record(pilot, aircraft, far_part, hours, entry_date, clock_out,
     }
 
 
+def flight_draft_key(employee):
+    """Session store for flights typed on a day that is not on screen."""
+    return "flight_drafts_" + " ".join(str(employee or "").split())
+
+
+def new_flight_draft():
+    return {"local_id": uuid.uuid4().hex[:8], "aircraft": "", "hours": 0.0, "part": ""}
+
+
+def flight_drafts(store, employee, day):
+    """Draft rows for one pilot and one work day. The list lives in store, not in a widget."""
+    bucket = store.setdefault(flight_draft_key(employee), {})
+    if isinstance(day, datetime):
+        day = day.date()
+    iso = day.isoformat() if hasattr(day, "isoformat") else str(day or "")[:10]
+    return bucket.setdefault(iso, [])
+
+
+def remember_flight_draft(draft, aircraft, hours, part, widgets_present):
+    """Copy the on-screen fields into the draft. A hidden day keeps what was already stored."""
+    if not widgets_present:
+        return draft
+    draft["aircraft"] = "" if aircraft is None else str(aircraft)
+    try:
+        draft["hours"] = float(hours or 0)
+    except (TypeError, ValueError):
+        draft["hours"] = 0.0
+    draft["part"] = "" if part is None else str(part)
+    return draft
+
+
+def draft_is_complete(draft):
+    aircraft = str((draft or {}).get("aircraft") or "").strip()
+    part = str((draft or {}).get("part") or "").strip()
+    if aircraft not in FLIGHT_AIRCRAFT or part not in FAR_PARTS:
+        return False
+    try:
+        return Decimal(format_hours((draft or {}).get("hours") or 0)) > 0
+    except Exception:
+        return False
+
+
+def draft_to_record(employee, day, draft, clock_out, when=None):
+    """A new flight row for that work day, with its own Entry ID."""
+    return build_flight_record(
+        employee,
+        (draft or {}).get("aircraft"),
+        (draft or {}).get("part"),
+        (draft or {}).get("hours"),
+        day,
+        clock_out,
+        when=when,
+    )
+
+
+def take_complete_drafts(employee, day, drafts, clock_out, when=None):
+    """Pull finished drafts out as records. Unfinished ones stay in the list."""
+    ready = []
+    remain = []
+    for draft in drafts or []:
+        if draft_is_complete(draft):
+            ready.append(draft_to_record(employee, day, draft, clock_out, when=when))
+        else:
+            remain.append(draft)
+    return ready, remain
+
+
 def flight_rows_from_entries(pilot, entry_date, clock_out, entries, when=None):
     """Turn filled form rows into records. A blank row is skipped. A half-filled row is an error."""
     records = []
@@ -302,6 +369,55 @@ def load_flight_records(spreadsheet):
 
 def _row_count_key(key_prefix):
     return key_prefix + "flight_rows"
+
+
+def render_added_flights(employee, entry_date, drafts, key_prefix, clock_out):
+    """Fields for flights added on this day. Returns add, save, or None.
+
+    Values are copied into each draft on every run, so a day that is not
+    on screen still has what was typed.
+    """
+    import streamlit as st
+
+    for draft in drafts or []:
+        local_id = str(draft.get("local_id") or "")
+        ac_key = key_prefix + local_id + "_ac"
+        hrs_key = key_prefix + local_id + "_hrs"
+        part_key = key_prefix + local_id + "_part"
+        if ac_key not in st.session_state:
+            st.session_state[ac_key] = draft.get("aircraft") or None
+        if hrs_key not in st.session_state:
+            try:
+                st.session_state[hrs_key] = float(draft.get("hours") or 0)
+            except (TypeError, ValueError):
+                st.session_state[hrs_key] = 0.0
+        if part_key not in st.session_state:
+            st.session_state[part_key] = draft.get("part") or None
+        st.markdown("**New flight**")
+        aircraft = st.segmented_control(
+            "Aircraft",
+            aircraft_choices(draft.get("aircraft")),
+            key=ac_key,
+            required=False,
+            wrap=True,
+        )
+        hours = st.number_input(
+            "Flight hours", min_value=0.0, step=0.1, key=hrs_key,
+        )
+        part = st.segmented_control(
+            "FAR part", list(FAR_PARTS), key=part_key, required=False, wrap=True,
+        )
+        remember_flight_draft(draft, aircraft, hours, part, True)
+        if st.button("Save flight", key=key_prefix + local_id + "_save", use_container_width=True):
+            try:
+                record = draft_to_record(employee, entry_date, draft, clock_out)
+            except ValueError as exc:
+                st.error(str(exc))
+            else:
+                return ("save", record, draft)
+    if st.button("Add flight", key=key_prefix + "add", use_container_width=True):
+        return ("add", None, None)
+    return None
 
 
 def render_clock_out_step(employee, entry_date, key_prefix):

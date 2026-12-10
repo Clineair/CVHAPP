@@ -210,6 +210,93 @@ ft.render_flight_totals(lambda: Book())
 """
 
 
+class AddedFlightTests(unittest.TestCase):
+    def test_a_hidden_day_keeps_the_typed_flight(self):
+        store = {}
+        day = date(2026, 12, 9)
+        drafts = ft.flight_drafts(store, "Ron Cline", day)
+        draft = ft.new_flight_draft()
+        drafts.append(draft)
+        ft.remember_flight_draft(draft, "N893PC", 1.25, "135", True)
+        self.assertEqual(draft["hours"], 1.25)
+        ft.remember_flight_draft(draft, "", 0, "", False)
+        self.assertEqual(draft["aircraft"], "N893PC")
+        self.assertEqual(draft["part"], "135")
+        self.assertNotIn("gen", ft.flight_draft_key("Ron Cline"))
+        ready, remain = ft.take_complete_drafts(
+            "Ron Cline", day, drafts, "2026-12-09 17:00:00",
+            when=datetime(2026, 12, 10, 9, 0, tzinfo=ZoneInfo("America/Los_Angeles")),
+        )
+        self.assertEqual(remain, [])
+        self.assertEqual(ready[0]["Date"], "2026-12-09")
+        self.assertEqual(ready[0]["Pilot"], "Ron Cline")
+        self.assertEqual(ready[0]["Aircraft"], "N893PC")
+        self.assertEqual(ready[0]["FAR Part"], "135")
+        self.assertEqual(ready[0]["Hours"], "1.3")
+        self.assertTrue(ready[0]["Entry ID"].startswith("FLT-"))
+        self.assertEqual(ready[0]["Clock Out"], "2026-12-09 17:00:00")
+        self.assertEqual(ready[0]["Record Kind"], "Original")
+        blank = ft.new_flight_draft()
+        ready_blank, still = ft.take_complete_drafts("Skylar Fingerle", day, [blank], "2026-12-09 12:00:00")
+        self.assertEqual(ready_blank, [])
+        self.assertEqual(still, [blank])
+        self.assertFalse(ft.is_flight_pilot("Barry Markham"))
+        self.assertTrue(ft.is_flight_pilot("Skylar Fingerle"))
+
+
+ADD_SCRIPT = '''
+import streamlit as st
+import flight_time as ft
+from datetime import date
+
+class WorksheetNotFound(Exception):
+    pass
+
+class Sheet:
+    def __init__(self):
+        self.rows = []
+    def append_row(self, row, value_input_option=None):
+        self.rows.append(list(row))
+    def append_rows(self, rows, value_input_option=None):
+        for row in rows:
+            self.rows.append(list(row))
+    def row_values(self, number):
+        if number < 1 or number > len(self.rows):
+            return []
+        return list(self.rows[number - 1])
+    def get_all_values(self):
+        return [list(row) for row in self.rows]
+
+class Book:
+    def __init__(self):
+        self.tabs = {}
+    def worksheet(self, title):
+        if title not in self.tabs:
+            raise WorksheetNotFound(title)
+        return self.tabs[title]
+    def add_worksheet(self, title, rows, cols):
+        sheet = Sheet()
+        self.tabs[title] = sheet
+        return sheet
+
+if "book" not in st.session_state:
+    st.session_state["book"] = Book()
+
+day = date(2026, 12, 9)
+drafts = ft.flight_drafts(st.session_state, "Ron Cline", day)
+outcome = ft.render_added_flights("Ron Cline", day, drafts, "t_", "2026-12-09 17:00:00")
+if outcome and outcome[0] == "add":
+    drafts.append(ft.new_flight_draft())
+    st.rerun()
+elif outcome and outcome[0] == "save":
+    ft.save_flight_rows([outcome[1]], st.session_state["book"])
+    if outcome[2] in drafts:
+        drafts.remove(outcome[2])
+    st.session_state["saved_flight"] = outcome[1]
+    st.rerun()
+'''
+
+
 class FlightTimeScreenTests(unittest.TestCase):
     def test_no_flight_time_does_not_write_a_row(self):
         at = AppTest.from_string(STEP_SCRIPT, default_timeout=30).run()
@@ -281,6 +368,37 @@ class FlightTimeScreenTests(unittest.TestCase):
         carl.segmented_control(key="flight_totals_pilot").set_value("Skylar Fingerle").run()
         self.assertIn("No flight time in that range.", " ".join(item.value or "" for item in carl.info))
         self.assertFalse(any(item.label == "Print Flight and Duty Report" for item in carl.download_button))
+
+    def test_add_flight_on_a_past_day_saves_and_counts(self):
+        import inspection_reports as ir
+        at = AppTest.from_string(ADD_SCRIPT, default_timeout=30).run()
+        self.assertFalse(list(at.exception), [str(item) for item in at.exception])
+        self.assertTrue(any(item.label == "Add flight" for item in at.button))
+        at.button(key="t_add").click().run()
+        self.assertFalse(list(at.exception), [str(item) for item in at.exception])
+        self.assertTrue(any("New flight" in (item.value or "") for item in at.markdown))
+        local_id = at.session_state["flight_drafts_Ron Cline"]["2026-12-09"][0]["local_id"]
+        at.segmented_control(key="t_" + local_id + "_ac").set_value("N893PC").run()
+        at.number_input(key="t_" + local_id + "_hrs").set_value(1.3).run()
+        at.segmented_control(key="t_" + local_id + "_part").set_value("135").run()
+        stored = at.session_state["flight_drafts_Ron Cline"]["2026-12-09"][0]
+        self.assertEqual(stored["aircraft"], "N893PC")
+        self.assertEqual(stored["hours"], 1.3)
+        self.assertEqual(stored["part"], "135")
+        at.button(key="t_" + local_id + "_save").click().run()
+        self.assertFalse(list(at.exception), [str(item) for item in at.exception])
+        saved = at.session_state["saved_flight"]
+        self.assertEqual(saved["Date"], "2026-12-09")
+        self.assertEqual(saved["Pilot"], "Ron Cline")
+        self.assertEqual(saved["Hours"], "1.3")
+        loaded = ft.load_flight_records(at.session_state["book"])
+        totals = ft.summarize_flights(ft.filter_flights(loaded, "Ron Cline", date(2026, 12, 1), date(2026, 12, 31)))
+        self.assertEqual(totals["by_aircraft"]["N893PC"], Decimal("1.3"))
+        self.assertEqual(totals["by_part"]["135"], Decimal("1.3"))
+        report = ir.pilot_duty_report(None, loaded, 2026, 12, pilots=["Ron Cline"])
+        self.assertEqual(report["people"][0]["rows"][8]["flight_total"], Decimal("1.3"))
+        self.assertEqual(report["people"][0]["rows"][8]["parts"]["135"], Decimal("1.3"))
+        self.assertEqual(at.session_state["flight_drafts_Ron Cline"]["2026-12-09"], [])
 
 
 if __name__ == "__main__":
