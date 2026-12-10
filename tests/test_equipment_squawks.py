@@ -864,7 +864,7 @@ class PlaceholderAndLogicTests(unittest.TestCase):
         self.assertEqual(self.s["employee_button_key"]("Skylar Fingerle"), "employee_btn_Skylar_Fingerle")
         self.assertEqual(
             self.s["HEADER_PAGES"],
-            ["Monthly Safety Meeting", "Yearly Items", "Equipment", "DOM", "EMPLOYEES"],
+            ["Monthly Safety Meeting", "Yearly Items", "Equipment", "Aircraft", "EMPLOYEES"],
         )
         self.assertEqual(self.s["BLT_LABEL"], "Bulletins Live Two")
         self.assertEqual(
@@ -4990,7 +4990,7 @@ class HeaderAndEquipmentPageTests(unittest.TestCase):
             self.assertNotIn("Yearly Items", book.sheets)
         at.button(key="nav_dom").click().run()
         self.assertFalse(list(at.exception))
-        self.assertTrue(any(t.value == "DOM" for t in at.title))
+        self.assertTrue(any(t.value == "Aircraft" for t in at.title))
         self.assertEqual(
             [m.value for m in at.markdown if m.value in ("**N893PC**", "**N480ML**")],
             ["**N893PC**", "**N480ML**"],
@@ -5049,8 +5049,8 @@ class HeaderAndEquipmentPageTests(unittest.TestCase):
         # between Emergency and EMPLOYEES.
         nav_labels = [label for label in labels if label in {
             "🚁 Pilot", "🚚 Driver", "🚨 Emergency", "Bulletins Live Two",
-            "Monthly Safety Meeting", "Yearly Items", "Equipment", "DOM", "EMPLOYEES",
-        } or (label or "").endswith("EMPLOYEES") or (label or "").endswith("Monthly Safety Meeting") or (label or "").endswith("Yearly Items") or (label or "").endswith("Equipment") or (label or "").endswith("DOM")]
+            "Monthly Safety Meeting", "Yearly Items", "Equipment", "Aircraft", "EMPLOYEES",
+        } or (label or "").endswith("EMPLOYEES") or (label or "").endswith("Monthly Safety Meeting") or (label or "").endswith("Yearly Items") or (label or "").endswith("Equipment") or (label or "").endswith("Aircraft")]
         # Strip the active-page "● " prefix used by section header buttons.
         normalized = [label[2:] if label.startswith("● ") else label for label in nav_labels]
         self.assertEqual(normalized, [
@@ -5061,7 +5061,7 @@ class HeaderAndEquipmentPageTests(unittest.TestCase):
             "Monthly Safety Meeting",
             "Yearly Items",
             "Equipment",
-            "DOM",
+            "Aircraft",
             "EMPLOYEES",
         ])
         self.assertIn("🚨 Emergency", labels)
@@ -6153,6 +6153,64 @@ class HeaderAndEquipmentPageTests(unittest.TestCase):
             secrets_singleton._programmatic_secrets = previous
             secrets_singleton._secrets = None
 
+    def test_part135_warning_shows_for_ron_from_clocks_and_not_for_carl(self):
+        from streamlit.testing.v1 import AppTest
+        import timesheet_pin
+        from streamlit.runtime.secrets import secrets_singleton
+
+        pin_map = {
+            "timesheet_pin": {"cookie_secret": "test-cookie-secret-0123456789"},
+            "timesheet_pins": {
+                name: timesheet_pin.make_pin_hash("2468" + name[-1])
+                for name in timesheet_pin.PIN_EMPLOYEES
+            },
+        }
+        previous = secrets_singleton._programmatic_secrets
+        secrets_singleton.merge_programmatic_secrets(pin_map)
+        try:
+            at = AppTest.from_string(equipment_offline_app(), default_timeout=30).run()
+            helpers = _exec_equipment_helpers()
+            book = at.session_state["_workbook"]
+            cols = helpers["timesheet_columns"]()
+            sheet = book.add_worksheet("Time Sheets", 80, len(cols))
+            sheet.append_row(cols)
+
+            def _row(name):
+                row = [""] * len(cols)
+                index = {column: pos for pos, column in enumerate(cols)}
+                row[index["Employee"]] = name
+                row[index["Week Of"]] = "2026-12-06"
+                row[index["Timestamp"]] = "2026-12-10 08:00:00"
+                row[index["Thur Clock In Time"]] = "2026-12-10 06:00:00"
+                row[index["Thur Clock Out Time"]] = "2026-12-10 21:00:00"
+                row[index["Thur CVH Hours"]] = "8"
+                return row
+
+            sheet.append_row(_row("Ron Cline"))
+            sheet.append_row(_row("Carl Mulvaney"))
+            at.session_state["timesheet_pin_employee"] = "Ron Cline"
+            at.button(key="nav_employees").click().run()
+            at.button(key="employee_btn_Ron_Cline").click().run()
+            self.assertFalse(list(at.exception))
+            md = " ".join(m.value or "" for m in at.markdown)
+            warnings = " ".join(w.value or "" for w in at.warning)
+            self.assertIn("Part 135 duty and rest", md)
+            self.assertIn("14 hours", warnings)
+            self.assertIn("Hours: 15 hrs", md)
+            at.session_state["timesheet_pin_employee"] = "Carl Mulvaney"
+            at.button(key="employee_btn_Carl_Mulvaney").click().run()
+            self.assertFalse(list(at.exception))
+            carl = " ".join(m.value or "" for m in at.markdown)
+            self.assertNotIn("Part 135 duty and rest", carl)
+            next(b for b in at.button if b.label == "🚁 Pilot").click().run()
+            self.assertFalse(list(at.exception))
+            radio_labels = " ".join(r.label or "" for r in at.radio)
+            self.assertIn("from today's clock times (§135.267)", radio_labels)
+            self.assertNotIn("duty log", radio_labels.lower())
+        finally:
+            secrets_singleton._programmatic_secrets = previous
+            secrets_singleton._secrets = None
+
     def test_hidden_day_keeps_saved_cvh_hours_on_a_fresh_session(self):
         from datetime import time
         from streamlit.testing.v1 import AppTest
@@ -6561,9 +6619,22 @@ class HeaderAndEquipmentPageTests(unittest.TestCase):
 
             at.button(key="nav_employees").click().run()
             self.assertFalse(any(b.label == "Duty Compliance" for b in at.button))
-            at.button(key="employees_inspections").click().run()
+            visible = " ".join(
+                (getattr(item, "label", None) or getattr(item, "value", None) or "")
+                for group in (at.button, at.subheader, at.title, at.caption, at.markdown)
+                for item in group
+            )
+            self.assertNotIn("Inspection reports", visible)
+            self.assertFalse(any((b.key or "") == "employees_inspections" for b in at.button))
+            at.button(key="employees_flight_time").click().run()
             self.assertFalse(list(at.exception))
             self.assertFalse(any(message in (item.value or "") for item in at.error))
+            flight_visible = " ".join(
+                (getattr(item, "label", None) or getattr(item, "value", None) or "")
+                for group in (at.button, at.subheader, at.title, at.caption, at.markdown)
+                for item in group
+            )
+            self.assertNotIn("Inspection reports", flight_visible)
 
             next(b for b in at.button if b.label == "🚁 Pilot").click().run()
             next(t for t in at.time_input if t.label == "Clock out for " + started_day.isoformat()).set_value(time(17, 30))
@@ -7261,7 +7332,7 @@ class HeaderAndEquipmentPageTests(unittest.TestCase):
         self.assertTrue(all((b.label or "").endswith("No data") for b in annual))
         at.button(key="dom_annual_N893PC").click().run()
         self.assertFalse(list(at.exception))
-        self.assertTrue(any(t.value == "DOM" for t in at.title))
+        self.assertTrue(any(t.value == "Aircraft" for t in at.title))
         self.assertTrue(any(t.value == "Annual/100 Hr — N893PC" for t in at.subheader))
         self.assertFalse(any("Coming soon - Ron to define contents" in (i.value or "") for i in at.info))
         labels = [t.label for t in at.text_input]
@@ -7453,7 +7524,7 @@ class HeaderAndEquipmentPageTests(unittest.TestCase):
         ])
         at.button(key="dom_sysmaint_N893PC").click().run()
         self.assertFalse(list(at.exception))
-        self.assertTrue(any(t.value == "DOM" for t in at.title))
+        self.assertTrue(any(t.value == "Aircraft" for t in at.title))
         self.assertTrue(any(t.value == "System Maintenance — N893PC" for t in at.subheader))
         self.assertTrue(any(b.label == "Back" for b in at.button))
         self.assertTrue(any(d.label == "Date" for d in at.date_input))
@@ -7520,7 +7591,7 @@ class HeaderAndEquipmentPageTests(unittest.TestCase):
 
         next(b for b in at.button if b.label == "Back").click().run()
         self.assertFalse(list(at.exception))
-        self.assertTrue(any(t.value == "DOM" for t in at.title))
+        self.assertTrue(any(t.value == "Aircraft" for t in at.title))
         self.assertEqual(at.button(key="dom_sysmaint_N893PC").label, "System Maintenance")
         at.button(key="dom_sysmaint_N480ML").click().run()
         self.assertFalse(list(at.exception))

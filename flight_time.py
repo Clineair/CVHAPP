@@ -13,10 +13,12 @@ from zoneinfo import ZoneInfo
 
 PACIFIC = ZoneInfo("America/Los_Angeles")
 
-# Names match the Employees page. Add a pilot here to ask for flight time at clock-out.
+# Employees page order for the Flight Time list. Add a name here to ask for flight time at clock-out.
+# Part 135 duty stays on duty_log.PART135_PILOTS (Ron Cline and Anthony Root only).
 FLIGHT_PILOTS = (
-    "Ron Cline",
     "Anthony Root",
+    "Ron Cline",
+    "Skylar Fingerle",
     "Carl Mulvaney",
 )
 
@@ -353,23 +355,19 @@ def render_clock_out_step(employee, entry_date, key_prefix):
 
 
 def render_flight_totals(spreadsheet_fn):
-    """Totals per aircraft and per FAR part, for one pilot and a date range."""
+    """One pilot's hours, then the monthly Flight and Duty print for Ron and Anthony."""
     import streamlit as st
+    import duty_log
 
     st.subheader("Flight Time")
-    st.caption("Hours by aircraft and by FAR part. Pick a pilot and a date range.")
-    try:
-        spreadsheet = spreadsheet_fn()
-        records = load_flight_records(spreadsheet) if spreadsheet is not None else []
-    except Exception as exc:
-        st.error("Could not open flight time. " + str(exc)[:200])
-        return
+    st.caption("Pick a pilot. Hours are by aircraft and by FAR part.")
+    if st.session_state.get("flight_totals_pilot") not in FLIGHT_PILOTS:
+        st.session_state["flight_totals_pilot"] = FLIGHT_PILOTS[0]
     pilot = st.segmented_control(
         "Pilot",
-        ["All"] + list(FLIGHT_PILOTS),
-        default="All",
+        list(FLIGHT_PILOTS),
         key="flight_totals_pilot",
-        required=False,
+        required=True,
         wrap=True,
     )
     start_col, end_col = st.columns(2)
@@ -377,16 +375,27 @@ def render_flight_totals(spreadsheet_fn):
         start = st.date_input("From", key="flight_totals_from")
     with end_col:
         end = st.date_input("Through", key="flight_totals_through")
-    chosen = filter_flights(records, pilot or "", start, end)
+    if not pilot:
+        return
+    try:
+        spreadsheet = spreadsheet_fn()
+        records = load_flight_records(spreadsheet) if spreadsheet is not None else []
+    except Exception as exc:
+        st.error("Could not open flight time. " + str(exc)[:200])
+        return
+    chosen = filter_flights(records, pilot, start, end)
     if not chosen:
         st.info("No flight time in that range.")
-        return
-    totals = summarize_flights(chosen)
-    st.markdown("**By aircraft**")
-    for aircraft, hours in totals["by_aircraft"].items():
-        if hours:
-            st.markdown(aircraft + " — " + format_hours(hours) + " hours")
-    st.markdown("**By FAR part**")
-    for part, hours in totals["by_part"].items():
-        if hours:
-            st.markdown("FAR " + part + " — " + format_hours(hours) + " hours")
+    else:
+        totals = summarize_flights(chosen)
+        st.markdown("**By aircraft**")
+        for aircraft, hours in totals["by_aircraft"].items():
+            if hours:
+                st.markdown(aircraft + " — " + format_hours(hours) + " hours")
+        st.markdown("**By FAR part**")
+        for part, hours in totals["by_part"].items():
+            if hours:
+                st.markdown("FAR " + part + " — " + format_hours(hours) + " hours")
+    if duty_log.is_part135_pilot(pilot):
+        import inspection_reports
+        inspection_reports.render_flight_duty_print(spreadsheet_fn, pilot)

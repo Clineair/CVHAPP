@@ -258,7 +258,7 @@ st.markdown(f"""
 
 # CVH Logo and header navigation (logo left, all main buttons right)
 LOGO_URL = "flaglogo.png"
-HEADER_PAGES = ["Monthly Safety Meeting", "Yearly Items", "Equipment", "DOM", "EMPLOYEES"]
+HEADER_PAGES = ["Monthly Safety Meeting", "Yearly Items", "Equipment", "Aircraft", "EMPLOYEES"]
 BLT_LABEL = "Bulletins Live Two"
 BLT_URL = "https://www.epa.gov/endangered-species/bulletins-live-two-view-bulletins"
 BLT_HELP = "EPA Bulletins Live! Two – check pesticide use limitations"
@@ -485,7 +485,6 @@ with header_right:
                 st.session_state.employees_selected = None
                 st.session_state.employees_show_calendar = False
                 st.session_state.employees_show_receipts_summary = False
-                st.session_state.employees_show_inspections = False
             st.rerun()
     # Wrapping rows so the header fits a phone-width screen.
     # Order: Pilot, Driver, Emergency, Bulletins Live Two, then the section buttons,
@@ -520,7 +519,7 @@ with header_right:
     with r3c1:
         _header_btn("Equipment", "Equipment", "nav_equipment")
     with r3c2:
-        _header_btn("DOM", "DOM", "nav_dom")
+        _header_btn("Aircraft", "DOM", "nav_dom")
     with r3c3:
         _header_btn("EMPLOYEES", "EMPLOYEES", "nav_employees")
     r4c1, r4c2, r4c3 = st.columns(3)
@@ -642,7 +641,7 @@ PART_STOPS = {
         ("stop_pilot_fit", "Pilot fit to fly (IMSAFE)"),
     ],
     "Part 135": [
-        ("stop_duty", "Within duty and rest limits per today's duty log (§135.267)"),
+        ("stop_duty", "Within duty and rest limits from today's clock times (§135.267)"),
         ("stop_wx", "Weather at or above company minimums for the route (§135.203/§135.205)"),
         ("stop_airworthy", "Aircraft airworthy with no open grounding squawks"),
         ("stop_wb_perf", "Weight & balance and performance within limits for the landing zones"),
@@ -3935,6 +3934,32 @@ def show_wsda_inspection_checklist(records, year):
         + "</span>",
         unsafe_allow_html=True,
     )
+    if saved.get("saved"):
+        sections = []
+        for heading, citation, items in WSDA_INSPECTION_SECTIONS:
+            sections.append({
+                "heading": heading,
+                "citation": citation,
+                "items": [
+                    {"text": item, "checked": bool(saved["checked"].get(item))}
+                    for item in items
+                ],
+            })
+        done = saved["date"].isoformat() if saved.get("date") else ""
+        import pdf_open
+        pdf_open.show_pdf_download(
+            inspection_reports.build_wsda_pdf({
+                "year": year,
+                "date": done,
+                "inspected_by": saved.get("inspected_by") or "",
+                "aircraft": list(saved.get("aircraft") or []),
+                "sections": sections,
+                "footer": WSDA_INSPECTION_FOOTER,
+            }),
+            "CVH_WSDA_Inspection_" + str(year) + ".pdf",
+            "Print saved checklist",
+            preview=False,
+        )
     gen = int(st.session_state.get("wsda_form_gen_" + str(year)) or 0)
     prefix = "wsda_" + str(year) + "_" + str(gen) + "_"
     today = datetime.now(ZoneInfo("America/Los_Angeles")).date()
@@ -5358,6 +5383,56 @@ def timesheet_kept_day_value(prefix, day, field, widget_key, saved_default=""):
         return bucket[field]
     bucket[field] = saved_default
     return saved_default
+
+
+def show_part135_clock_duty(employee, timesheet_records, flights, when=None, live_marks=None):
+    """Part 135 notes for Ron and Anthony. Other people see nothing. Does not write a sheet."""
+    if not duty_log.is_part135_pilot(employee):
+        return
+    when = when or datetime.now(ZoneInfo("America/Los_Angeles"))
+    marks = list(live_marks) if live_marks is not None else duty_log.clock_marks_from_rows(timesheet_records)
+    marks = [mark for mark in marks if str(mark.get("employee") or "").strip() == employee]
+    rows = duty_log.duty_rows_from_marks(marks, now=when)
+    notes = duty_log.part135_warnings(employee, when, rows, flights or [])
+    st.markdown("**Part 135 duty and rest**")
+    st.caption("Clock in and clock out are the duty day. Commercial flight time is Part 135 and Part 137.")
+    if not notes:
+        return
+    for level, message in notes:
+        if level == "warn":
+            st.warning(message)
+        else:
+            st.caption(message)
+
+
+def timesheet_live_clock_marks(employee, dates, days, prefix, saved_records):
+    """Saved clock times, with any clock widgets already on screen laid over them."""
+    marks = {
+        mark["date"]: dict(mark)
+        for mark in duty_log.clock_marks_from_rows(saved_records)
+        if str(mark.get("employee") or "").strip() == employee
+    }
+    for day_name, day_date in zip(days, dates):
+        in_key = prefix + day_name + "_clock_in"
+        out_key = prefix + day_name + "_clock_out"
+        if in_key not in st.session_state and out_key not in st.session_state:
+            continue
+        current = dict(marks.get(day_date) or {"employee": employee, "date": day_date, "clock_in": "", "clock_out": ""})
+
+        def _stamp(value, day_date=day_date):
+            text = duty_log.format_clock(value)
+            if not text:
+                return ""
+            return day_date.isoformat() + " " + text + ":00"
+
+        if in_key in st.session_state:
+            current["clock_in"] = _stamp(st.session_state.get(in_key))
+        if out_key in st.session_state:
+            current["clock_out"] = _stamp(st.session_state.get(out_key))
+        current["employee"] = employee
+        current["date"] = day_date
+        marks[day_date] = current
+    return list(marks.values())
 
 
 def timesheet_prepare_kept_widget(prefix, day, field, widget_key, saved_default=""):
@@ -8214,6 +8289,10 @@ def show_anthony_timesheet(employee):
             persist_state="session",
         )
         _anthony_kept(day, field)
+    show_part135_clock_duty(
+        employee, records, flight_records, when=datetime.now(ZoneInfo("America/Los_Angeles")),
+        live_marks=timesheet_live_clock_marks(employee, dates, ANTHONY_TIMESHEET_DAYS, prefix, records),
+    )
 
     try:
         live_days = {}
@@ -8441,6 +8520,10 @@ def show_employee_timesheet(employee):
             duty_text = "Hours: —"
         st.markdown("**" + duty_text + "**")
     timesheet_kept_day_value(prefix, day, "CVH Hours", cvh_key, saved_cvh)
+    show_part135_clock_duty(
+        employee, records, flight_records, when=datetime.now(ZoneInfo("America/Los_Angeles")),
+        live_marks=timesheet_live_clock_marks(employee, dates, TIMESHEET_DAYS, prefix, records),
+    )
 
     with st.expander("Time sheet extras (payroll)"):
         st.caption(
@@ -10310,74 +10393,6 @@ def show_employee_section_switch(selected):
     return section
 
 
-def _inspection_wsda_saved():
-    """Saved WSDA checklists, newest year first. Blank when Yearly Items cannot be read."""
-    try:
-        records = load_yearly_item_records_readonly()
-    except Exception as exc:
-        return [], "Could not open Yearly Items: " + str(exc)[:200]
-    years = []
-    seen = set()
-    for record in records or []:
-        if _cell(record.get("Group")) != WSDA_INSPECTION_GROUP:
-            continue
-        year = yearly_item_year_value(record)
-        if year is None or year in seen:
-            continue
-        seen.add(year)
-        years.append(year)
-    years.sort(reverse=True)
-    saved = []
-    for year in years:
-        fields = wsda_saved_fields(records, year)
-        if not fields.get("saved"):
-            continue
-        sections = []
-        for heading, citation, items in WSDA_INSPECTION_SECTIONS:
-            sections.append({
-                "heading": heading,
-                "citation": citation,
-                "items": [
-                    {"text": item, "checked": bool(fields["checked"].get(item))}
-                    for item in items
-                ],
-            })
-        inspected = fields.get("inspected_by") or ""
-        done = fields["date"].isoformat() if fields.get("date") else ""
-        label = str(year)
-        if inspected:
-            label += " — " + inspected
-        if done:
-            label += " — " + done
-        saved.append({
-            "year": year,
-            "date": done,
-            "inspected_by": inspected,
-            "aircraft": list(fields.get("aircraft") or []),
-            "sections": sections,
-            "footer": WSDA_INSPECTION_FOOTER,
-            "label": label,
-        })
-    return saved, ""
-
-
-def _inspection_blank_wsda():
-    path = _bundled_file_path(WSDA_INSPECTION_PDF_NAME)
-    if path is None:
-        return None
-    return path.read_bytes()
-
-
-def show_inspection_reports():
-    """Duty packet, aircraft inspections, and a saved WSDA checklist."""
-    inspection_reports.render_reports(
-        _gsheets_spreadsheet,
-        list(EMPLOYEES),
-        _inspection_wsda_saved,
-        _inspection_blank_wsda(),
-    )
-
-
 def show_employees_page():
     """Employee buttons at the top, Calendar below, and per-person pages."""
     timesheet_verified_pin_employee()
@@ -10396,7 +10411,6 @@ def show_employees_page():
                     st.session_state.employees_show_receipts_summary = False
                     st.session_state.employees_show_flight_time = False
                     st.session_state.employees_show_duty = False
-                    st.session_state.employees_show_inspections = False
                     st.session_state.employees_section = "Time Sheet"
                     st.rerun()
 
@@ -10409,7 +10423,6 @@ def show_employees_page():
             st.session_state.employees_show_receipts_summary = False
             st.session_state.employees_show_flight_time = False
             st.session_state.employees_show_duty = False
-            st.session_state.employees_show_inspections = False
             st.session_state.employees_selected = None
             st.rerun()
     with sum_col:
@@ -10420,7 +10433,6 @@ def show_employees_page():
             st.session_state.employees_show_calendar = False
             st.session_state.employees_show_flight_time = False
             st.session_state.employees_show_duty = False
-            st.session_state.employees_show_inspections = False
             st.session_state.employees_selected = None
             st.rerun()
 
@@ -10428,16 +10440,6 @@ def show_employees_page():
     flight_label = ("● " if show_flights else "") + "Flight Time"
     if st.button(flight_label, key="employees_flight_time", use_container_width=True, type="primary"):
         st.session_state.employees_show_flight_time = True
-        st.session_state.employees_show_inspections = False
-        st.session_state.employees_show_calendar = False
-        st.session_state.employees_show_receipts_summary = False
-        st.session_state.employees_selected = None
-        st.rerun()
-    show_inspections = bool(st.session_state.get("employees_show_inspections"))
-    insp_label = ("● " if show_inspections else "") + "Inspection reports"
-    if st.button(insp_label, key="employees_inspections", use_container_width=True, type="primary"):
-        st.session_state.employees_show_inspections = True
-        st.session_state.employees_show_flight_time = False
         st.session_state.employees_show_calendar = False
         st.session_state.employees_show_receipts_summary = False
         st.session_state.employees_selected = None
@@ -10454,12 +10456,6 @@ def show_employees_page():
             st.session_state.employees_show_flight_time = False
             st.rerun()
         flight_time.render_flight_totals(_gsheets_spreadsheet)
-        return
-    if show_inspections:
-        if st.button("Back", key="employees_inspections_back", use_container_width=True):
-            st.session_state.employees_show_inspections = False
-            st.rerun()
-        show_inspection_reports()
         return
 
     if selected:
@@ -10861,7 +10857,7 @@ def clear_aircraft_maint_widgets(aircraft_id):
 def show_aircraft_annual_page(aircraft_id, profile, spreadsheet=None):
     """Phone-friendly Annual/100 Hr form for one aircraft, with latest values and history."""
     aid = _cell(aircraft_id)
-    st.title("DOM")
+    st.title("Aircraft")
     st.subheader(DOM_ACTION_ANNUAL + " — " + aid)
     if st.button("Back", key="dom_annual_back", use_container_width=True):
         clear_aircraft_maint_widgets(aid)
@@ -11199,7 +11195,7 @@ def show_n480ml_annual_page(profile, spreadsheet=None):
     amber_hours = profile.get("amber_hours", 10)
     offsets = grease_offsets_for(profile)
     today = datetime.now(ZoneInfo("America/Los_Angeles")).date()
-    st.title("DOM")
+    st.title("Aircraft")
     st.subheader(DOM_ACTION_ANNUAL + " — " + aid)
     if st.button("Back", key="dom_annual_back", use_container_width=True):
         clear_n480ml_maint_widgets()
@@ -11624,7 +11620,7 @@ def clear_system_maint_widgets(aircraft_id):
 def show_system_maint_page(aircraft_id, spreadsheet=None):
     """Phone-friendly System Maintenance log for one aircraft, with past entries."""
     aid = _cell(aircraft_id)
-    st.title("DOM")
+    st.title("Aircraft")
     st.subheader(DOM_ACTION_SYSTEM_MAINT + " — " + aid)
     if st.button("Back", key="dom_sysmaint_back", use_container_width=True):
         clear_system_maint_widgets(aid)
@@ -11724,7 +11720,7 @@ def show_dom_annual_panel(aircraft_id):
     if profile:
         show_aircraft_annual_page(aircraft_id, profile)
         return
-    st.title("DOM")
+    st.title("Aircraft")
     st.subheader(DOM_ACTION_ANNUAL + " — " + _cell(aircraft_id))
     st.info("Coming soon - Ron to define contents")
     if st.button("Back", key="dom_annual_back", use_container_width=True):
@@ -11742,7 +11738,7 @@ def show_dom_page():
     if selected_sys:
         show_system_maint_page(selected_sys)
         return
-    st.title("DOM")
+    st.title("Aircraft")
     try:
         statuses = dom_annual_statuses()
     except Exception:
@@ -12932,6 +12928,19 @@ def show_risk_assessment(part, config, da_hint=None, default_aircraft_idx=0):
         if key == "stop_pax_brief" and pax == 0:
             stops[key] = "N/A"
             continue
+        if key == "stop_duty":
+            sheet_name = {"Ronald A Cline": "Ron Cline"}.get(pilot or "", pilot or "")
+            if duty_log.is_part135_pilot(sheet_name):
+                try:
+                    if sheet_name == ANTHONY_TIMESHEET_EMPLOYEE:
+                        duty_sheets = load_anthony_timesheet_records_readonly(employee=sheet_name)
+                    else:
+                        duty_sheets = load_timesheet_records_readonly(employee=sheet_name)
+                    duty_flights = flight_time.load_flight_records(_gsheets_spreadsheet())
+                except Exception:
+                    duty_sheets, duty_flights = [], []
+                st.caption("This stop uses today's clock in and clock out, not a separate duty log.")
+                show_part135_clock_duty(sheet_name, duty_sheets, duty_flights)
         ans = st.radio(label, ["Yes", "No"], index=None, horizontal=True, key=assessment_key(f"frat_{part}_{key}"))
         stops[key] = ans if ans else ""
     stop_failed = any(v == "No" for v in stops.values())
@@ -13177,12 +13186,21 @@ if st.session_state.current_mode == "Pilot":
             st.session_state.employees_show_calendar = False
             st.session_state.employees_show_duty = False
             st.session_state.employees_show_flight_time = False
-            st.session_state.employees_show_inspections = False
             st.session_state.employees_show_receipts_summary = False
             st.session_state.employees_section = "Time Sheet"
 
         if _home_sheets:
             show_forgotten_clock_warnings(_home_sheets, _home_employee, "home_forgot_", _home_clock_out)
+        if duty_log.is_part135_pilot(_home_employee):
+            try:
+                if _home_employee == ANTHONY_TIMESHEET_EMPLOYEE:
+                    _pilot_sheets = load_anthony_timesheet_records_readonly(employee=_home_employee)
+                else:
+                    _pilot_sheets = _home_sheets
+                _home_flights = flight_time.load_flight_records(_gsheets_spreadsheet())
+            except Exception:
+                _pilot_sheets, _home_flights = [], []
+            show_part135_clock_duty(_home_employee, _pilot_sheets, _home_flights)
     if HELICOPTER_ICON_PATH is not None:
         title_icon, title_text = st.columns([1, 6], vertical_alignment="center")
         with title_icon:

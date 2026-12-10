@@ -9,8 +9,9 @@ from streamlit.testing.v1 import AppTest
 
 
 class FlightTimeRecordTests(unittest.TestCase):
-    def test_pilots_are_ron_anthony_and_carl(self):
-        self.assertEqual(ft.FLIGHT_PILOTS, ("Ron Cline", "Anthony Root", "Carl Mulvaney"))
+    def test_pilots_are_anthony_ron_skylar_and_carl(self):
+        self.assertEqual(ft.FLIGHT_PILOTS, ("Anthony Root", "Ron Cline", "Skylar Fingerle", "Carl Mulvaney"))
+        self.assertTrue(ft.is_flight_pilot("Skylar Fingerle"))
         self.assertTrue(ft.is_flight_pilot("Carl Mulvaney"))
         self.assertFalse(ft.is_flight_pilot("Barry Markham"))
         self.assertEqual(ft.FLIGHT_AIRCRAFT, ("N893PC", "N480ML", "N480MT", "N911WF"))
@@ -189,6 +190,9 @@ class Sheet:
     def get_all_values(self):
         return [list(row) for row in self.rows]
 
+class WorksheetNotFound(Exception):
+    pass
+
 class Book:
     def __init__(self):
         header = list(ft.FLIGHT_COLUMNS)
@@ -198,6 +202,8 @@ class Book:
             ["FLT-2", "2026-12-09 16:05:00", "2026-12-09", "Carl Mulvaney", "N480ML", "137", "2.0", "2026-12-09 16:05:00"],
         ])}
     def worksheet(self, title):
+        if title not in self.tabs:
+            raise WorksheetNotFound(title)
         return self.tabs[title]
 
 ft.render_flight_totals(lambda: Book())
@@ -242,17 +248,39 @@ class FlightTimeScreenTests(unittest.TestCase):
     def test_totals_view_splits_aircraft_and_far_part(self):
         at = AppTest.from_string(TOTALS_SCRIPT, default_timeout=30).run()
         self.assertFalse(list(at.exception), [str(item) for item in at.exception])
+        pilot = at.segmented_control(key="flight_totals_pilot")
+        self.assertEqual(
+            list(pilot.options),
+            ["Anthony Root", "Ron Cline", "Skylar Fingerle", "Carl Mulvaney"],
+        )
         at.date_input(key="flight_totals_from").set_value(date(2026, 12, 1)).run()
         at.date_input(key="flight_totals_through").set_value(date(2026, 12, 31)).run()
+        at.segmented_control(key="flight_totals_pilot").set_value("Ron Cline").run()
         text = " ".join(item.value or "" for item in at.markdown)
         self.assertIn("N893PC — 1.5 hours", text)
-        self.assertIn("N480ML — 2.0 hours", text)
         self.assertIn("FAR 91 — 1.5 hours", text)
-        self.assertIn("FAR 137 — 2.0 hours", text)
-        at.segmented_control(key="flight_totals_pilot").set_value("Carl Mulvaney").run()
-        text = " ".join(item.value or "" for item in at.markdown)
+        self.assertNotIn("N480ML — 2.0 hours", text)
+        self.assertIn("Print Flight and Duty Report", text)
+        self.assertNotIn("Inspection reports", text)
+
+        carl = AppTest.from_string(TOTALS_SCRIPT, default_timeout=30)
+        carl.session_state["flight_totals_pilot"] = "Carl Mulvaney"
+        carl.run()
+        self.assertFalse(list(carl.exception), [str(item) for item in carl.exception])
+        carl.date_input(key="flight_totals_from").set_value(date(2026, 12, 1)).run()
+        carl.date_input(key="flight_totals_through").set_value(date(2026, 12, 31)).run()
+        text = " ".join(item.value or "" for item in carl.markdown)
         self.assertIn("N480ML — 2.0 hours", text)
+        self.assertIn("FAR 137 — 2.0 hours", text)
         self.assertNotIn("N893PC — 1.5 hours", text)
+        self.assertNotIn("Print Flight and Duty Report", text)
+        self.assertNotIn("Inspection reports", text)
+        carl.segmented_control(key="flight_totals_pilot").set_value("Skylar Fingerle").run()
+        self.assertIn("No flight time in that range.", " ".join(item.value or "" for item in carl.info))
+        self.assertNotIn(
+            "Print Flight and Duty Report",
+            " ".join(item.value or "" for item in carl.markdown),
+        )
 
 
 if __name__ == "__main__":

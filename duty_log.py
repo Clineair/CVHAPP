@@ -8,10 +8,22 @@ read or written here.
 from __future__ import annotations
 
 from datetime import datetime, date, time, timedelta
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 from zoneinfo import ZoneInfo
 
+import flight_time
+
 PACIFIC = ZoneInfo("America/Los_Angeles")
+
+# Part 135 duty and rest. Skylar Fingerle and Carl Mulvaney log flight time and are not on this list.
+PART135_PILOTS = ["Ron Cline", "Anthony Root"]
+COMMERCIAL_PARTS = ("135", "137")
+FLIGHT_24H_LIMIT = Decimal("8")
+QUARTER_FLIGHT_LIMIT = Decimal("500")
+YEAR_FLIGHT_LIMIT = Decimal("1400")
+QUARTER_REST_PERIODS = 13
+MIN_OFF_DUTY_HOURS = Decimal("10")
+MAX_DUTY_WINDOW_HOURS = Decimal("14")
 
 CLOCK_24H_CAPTION = "24-hour time (5:30 PM = 17:30)."
 CLOCK_ORDER_WARNING = "Clock out is earlier than clock in. Times are 24-hour, so 5:30 PM is 17:30."
@@ -223,3 +235,247 @@ def updated_clock_stamp(existing, day_date, clock_value):
         updated["time"] = when
         return updated
     return {"lat": "not available", "lon": "", "accuracy": "", "time": when}
+
+
+def is_part135_pilot(name):
+    return " ".join(str(name or "").split()) in PART135_PILOTS
+
+
+def format_hours(value):
+    number = Decimal(str(value)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    return f"{number:.2f}"
+
+
+def _as_datetime(day, clock_value):
+    minutes = clock_minutes(clock_value)
+    if day is None or minutes is None:
+        return None
+    extra, minutes = divmod(minutes, 24 * 60)
+    return datetime(day.year, day.month, day.day, minutes // 60, minutes % 60, tzinfo=PACIFIC) + timedelta(days=extra)
+
+
+def _intervals(records):
+    intervals = []
+    for record in records or []:
+        day = _parse_date(record.get("Date"))
+        start = _as_datetime(day, record.get("On Duty"))
+        end = _as_datetime(day, record.get("Off Duty"))
+        if start is None or end is None:
+            continue
+        if end < start:
+            end += timedelta(days=1)
+        intervals.append((start, end, record))
+    intervals.sort(key=lambda item: item[0])
+    return intervals
+
+
+def rest_before_hours(records, day, first_on):
+    """Hours from the previous clock-out to this clock-in. None when there is no earlier day."""
+    start = _as_datetime(day, first_on)
+    if start is None:
+        return None
+    previous_end = None
+    for _begin, end, _record in _intervals(records):
+        if end <= start and (previous_end is None or end > previous_end):
+            previous_end = end
+    if previous_end is None:
+        return None
+    return Decimal(str((start - previous_end).total_seconds())) / Decimal(3600)
+
+
+def quarter_bounds(day):
+    quarter = (day.month - 1) // 3
+    start_month = quarter * 3 + 1
+    start = date(day.year, start_month, 1)
+    if start_month == 10:
+        end = date(day.year, 12, 31)
+    else:
+        end = date(day.year, start_month + 3, 1) - timedelta(days=1)
+    return start, end
+
+
+def rest_periods_24h(records, start_day, end_day):
+    """Gaps of at least 24 hours between clock-based duty periods in the range."""
+    intervals = []
+    for start, end, record in _intervals(records):
+        day = _parse_date(record.get("Date"))
+        if day is None or day < start_day or day > end_day:
+            continue
+        intervals.append((start, end))
+    count = 0
+    for index in range(1, len(intervals)):
+        gap = intervals[index][0] - intervals[index - 1][1]
+        if gap >= timedelta(hours=24):
+            count += 1
+    return count
+
+
+def commercial_flight_hours(flights, start, end, pilot=""):
+    """Part 135 and Part 137 hours with a clock-out inside the window."""
+    total = Decimal(0)
+    wanted = " ".join(str(pilot or "").split())
+    for record in flight_time.current_flights(flights or []):
+        if wanted and " ".join(str(record.get("Pilot") or "").split()) != wanted:
+            continue
+        part = str(record.get("FAR Part") or "").strip()
+        if part not in COMMERCIAL_PARTS:
+            continue
+        stamp = _parse_stamp(record.get("Clock Out")) or _parse_stamp(record.get("Date"))
+        if stamp is None:
+            continue
+        if start is not None and stamp < start:
+            continue
+        if end is not None and stamp > end:
+            continue
+        try:
+            total += Decimal(str(record.get("Hours") or "0"))
+        except Exception:
+            continue
+    return total
+
+
+def duty_rows_from_marks(marks, now=None):
+    """Clock in and clock out become duty on and off. An open clock-in today runs until now.
+
+    A clock-out earlier than clock-in is not turned into an overnight duty day.
+    """
+    now = now or datetime.now(PACIFIC)
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=PACIFIC)
+    else:
+        now = now.astimezone(PACIFIC)
+    rows = []
+    for mark in marks or []:
+        on = _clock_face(mark.get("clock_in"))
+        off = _clock_face(mark.get("clock_out")) if str(mark.get("clock_out") or "").strip() else ""
+        if not on:
+            continue
+        day = mark.get("date")
+        day = day.date() if isinstance(day, datetime) else day
+        if not hasattr(day, "isoformat"):
+            day = _parse_date(day)
+        if day is None:
+            continue
+        off_for_hours = off
+        if not off and day == now.date():
+            off_for_hours = format_clock(now.time())
+        if off and clocks_out_before_in(on, off):
+            hours = None
+        else:
+            hours = same_day_hours(on, off_for_hours) if off_for_hours else None
+        rows.append({
+            "Employee": " ".join(str(mark.get("employee") or "").split()),
+            "Date": day.isoformat(),
+            "On Duty": on,
+            "Off Duty": off_for_hours or "",
+            "Total On Duty Hours": format_hours(hours) if hours is not None else "",
+            "Still In": not bool(off),
+        })
+    return rows
+
+
+def part135_warnings(employee, when, duty_rows, flights):
+    """135.267 for Ron Cline and Anthony Root, from clock times and flight time."""
+    if not is_part135_pilot(employee):
+        return []
+    when = when or datetime.now(PACIFIC)
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=PACIFIC)
+    else:
+        when = when.astimezone(PACIFIC)
+    employee = " ".join(str(employee or "").split())
+    day = when.date()
+    mine = [
+        record for record in duty_rows or []
+        if " ".join(str(record.get("Employee") or "").split()) == employee
+    ]
+    messages = []
+    for record in mine:
+        if _parse_date(record.get("Date")) != day:
+            continue
+        span = same_day_hours(record.get("On Duty"), record.get("Off Duty"))
+        if span is not None and span > MAX_DUTY_WINDOW_HOURS:
+            messages.append((
+                "warn",
+                "Duty day is over 14 hours (" + format_hours(span)
+                + " hours) from clock in to clock out.",
+            ))
+    first_on = None
+    for record in mine:
+        if _parse_date(record.get("Date")) != day:
+            continue
+        if clock_minutes(record.get("On Duty")) is None:
+            continue
+        if first_on is None or clock_minutes(record.get("On Duty")) < clock_minutes(first_on):
+            first_on = record.get("On Duty")
+    rest = rest_before_hours(mine, day, first_on) if first_on else None
+    if rest is not None and rest < MIN_OFF_DUTY_HOURS:
+        messages.append((
+            "warn",
+            "Less than 10 consecutive hours off before this shift (" + format_hours(rest) + " hours).",
+        ))
+    last_24 = commercial_flight_hours(flights, when - timedelta(hours=24), when, employee)
+    messages.append((
+        "info",
+        "Commercial flying (Part 135 and Part 137) in the last 24 hours: " + format_hours(last_24)
+        + " hours. One-pilot limit is 8.",
+    ))
+    if last_24 > FLIGHT_24H_LIMIT:
+        messages.append(("warn", "Over 8 commercial flight hours in the last 24 hours."))
+    start, end = quarter_bounds(day)
+    quarter_start = datetime(start.year, start.month, start.day, tzinfo=PACIFIC)
+    quarter_end = datetime(end.year, end.month, end.day, 23, 59, 59, tzinfo=PACIFIC)
+    quarter_hours = commercial_flight_hours(flights, quarter_start, quarter_end, employee)
+    messages.append((
+        "info",
+        "Commercial flying (Part 135 and Part 137) this calendar quarter: " + format_hours(quarter_hours)
+        + " hours. Limit is 500.",
+    ))
+    if quarter_hours > QUARTER_FLIGHT_LIMIT:
+        messages.append(("warn", "Over 500 commercial flight hours this calendar quarter."))
+    year_start = datetime(day.year, 1, 1, tzinfo=PACIFIC)
+    year_end = datetime(day.year, 12, 31, 23, 59, 59, tzinfo=PACIFIC)
+    year_hours = commercial_flight_hours(flights, year_start, year_end, employee)
+    messages.append((
+        "info",
+        "Commercial flying (Part 135 and Part 137) this calendar year: " + format_hours(year_hours)
+        + " hours. Limit is 1400.",
+    ))
+    if year_hours > YEAR_FLIGHT_LIMIT:
+        messages.append(("warn", "Over 1400 commercial flight hours this calendar year."))
+    rests = rest_periods_24h(mine, start, end)
+    messages.append((
+        "info",
+        str(rests) + " rest periods of at least 24 hours this calendar quarter. 13 are required.",
+    ))
+    if rests < QUARTER_REST_PERIODS:
+        messages.append(("warn", "Fewer than 13 rest periods of 24 hours this calendar quarter."))
+    return messages
+
+
+def read_clock_marks(spreadsheet):
+    """Clock times from the weekly sheets. Does not create or change any tab."""
+    if spreadsheet is None:
+        return []
+    marks = []
+    for title in ("Time Sheets", "Anthony Time Sheets"):
+        try:
+            ws = spreadsheet.worksheet(title)
+        except Exception as exc:
+            if exc.__class__.__name__ == "WorksheetNotFound":
+                continue
+            raise
+        values = ws.get_all_values() if hasattr(ws, "get_all_values") else []
+        if not values:
+            continue
+        header = [str(cell).strip() for cell in values[0]]
+        records = []
+        for row in values[1:]:
+            if not any(str(cell).strip() for cell in row):
+                continue
+            records.append({
+                name: (str(row[index]).strip() if index < len(row) else "")
+                for index, name in enumerate(header) if name
+            })
+        marks.extend(clock_marks_from_rows(records))
+    return marks
