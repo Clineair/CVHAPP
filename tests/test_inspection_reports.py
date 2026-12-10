@@ -6,7 +6,6 @@ from zoneinfo import ZoneInfo
 
 from pypdf import PdfReader
 
-import duty_log
 import flight_time
 import inspection_reports as ir
 
@@ -59,146 +58,6 @@ class Book:
         sheet = Sheet()
         self.tabs[title] = sheet
         return sheet
-
-
-def _duty(employee, day, on_duty, off_duty, drove="N", truck="", corrects="", when=None):
-    return duty_log.build_duty_record(
-        employee, day, on_duty, off_duty, drove, truck, "",
-        {"lat": "46.996", "lon": "-120.548"}, {"lat": "46.996", "lon": "-120.548"},
-        employee, corrects=corrects, when=when,
-    )
-
-
-class DutyReportTests(unittest.TestCase):
-    def test_latest_correction_flights_and_part135_only_for_ron_and_anthony(self):
-        when = datetime(2026, 12, 9, 16, 0, tzinfo=PACIFIC)
-        original = _duty("Ron Cline", date(2026, 12, 9), "07:00", "16:00", when=when)
-        edited = _duty(
-            "Ron Cline", date(2026, 12, 9), "08:00", "15:00", "Y", "Heli4",
-            corrects=original["Entry ID"], when=when + timedelta(hours=2),
-        )
-        long_day = _duty("Carl Mulvaney", date(2026, 12, 9), "06:00", "21:00", when=when)
-        flight = flight_time.build_flight_record(
-            "Ron Cline", "N480ML", "137", 1.0, date(2026, 12, 9), "2026-12-09 15:00:00", when=when,
-        )
-        changed = flight_time.flight_edit_if_changed(flight, "N893PC", 1.3, "135", when=when + timedelta(minutes=5))
-        heavy = flight_time.build_flight_record(
-            "Ron Cline", "N893PC", "135", 9, date(2026, 12, 9), "2026-12-09 18:00:00", when=when,
-        )
-        carl_heavy = flight_time.build_flight_record(
-            "Carl Mulvaney", "N480MT", "135", 9, date(2026, 12, 9), "2026-12-09 18:00:00", when=when,
-        )
-        report = ir.duty_report(
-            [original, edited, long_day],
-            [flight, changed, heavy, carl_heavy],
-            ["Ron Cline", "Carl Mulvaney"],
-            date(2026, 12, 1), date(2026, 12, 9),
-        )
-        ron = report["people"][0]
-        self.assertEqual(len(ron["days"]), 1)
-        self.assertEqual(ron["days"][0]["on"], "08:00")
-        self.assertEqual(ron["days"][0]["off"], "15:00")
-        self.assertTrue(ron["days"][0]["corrected"])
-        self.assertEqual(ron["days"][0]["truck"], "Heli4")
-        self.assertIn("N893PC 1.3 h Part 135", ron["days"][0]["flights"])
-        self.assertIn("N893PC 9.0 h Part 135", ron["days"][0]["flights"])
-        self.assertTrue(ron["part135"])
-        self.assertTrue(any("Over 8 commercial" in item["message"] for item in ron["warnings"]))
-        carl = report["people"][1]
-        self.assertFalse(carl["part135"])
-        self.assertFalse(any("Part 135" in item["message"] or "commercial" in item["message"].lower() for item in carl["warnings"]))
-        self.assertTrue(any("14 hours" in item["message"] for item in carl["warnings"]))
-
-        pdf = ir.build_duty_pdf(report)
-        text, pages, streams = _pdf_text(pdf)
-        self.assertGreaterEqual(pages, 1)
-        self.assertIn("Central Valley Helicopters", text)
-        self.assertNotIn("Cline Air Services", text)
-        self.assertIn("Corrected. Original kept.", text)
-        self.assertIn("08:00", text)
-        self.assertNotIn("16:00", text)
-        self.assertIn("N893PC 1.3 h Part 135", text)
-        self.assertIn(ir.CORRECTION_NOTE, text)
-        self.assertIn(duty_log.CERTIFICATION_TEXT, text)
-        self.assertIn("Signature:", text)
-        self.assertIn("Part 135 limits are not checked for this employee.", text)
-        self.assertIn("1 0 0 rg", streams)
-        warn_at = streams.find("Released more than 14 hours")
-        self.assertGreater(warn_at, 0)
-        self.assertIn("1 0 0 rg", streams[max(0, warn_at - 200):warn_at])
-
-    def test_long_report_continues_on_another_page(self):
-        when = datetime(2026, 12, 1, 17, 0, tzinfo=PACIFIC)
-        rows = [
-            _duty("Gary Grant", date(2026, 11, 1) + timedelta(days=offset), "07:00", "15:00", when=when)
-            for offset in range(40)
-        ]
-        report = ir.duty_report(rows, [], ["Gary Grant"], date(2026, 11, 1), date(2026, 12, 31))
-        pdf = ir.build_duty_pdf(report)
-        text, pages, _streams = _pdf_text(pdf)
-        self.assertGreaterEqual(pages, 2)
-        self.assertGreaterEqual(text.count("Central Valley Helicopters"), 2)
-
-    def test_duty_pdf_prints_the_cdl_vehicles(self):
-        row = duty_log.build_duty_record(
-            "Ron Cline", date(2026, 12, 9), "07:00", "15:00", "Y",
-            ["PW + Helitrailer", "RAM + trailer"], "",
-            certified_name="Ron Cline",
-            when=datetime(2026, 12, 9, 16, 0, tzinfo=PACIFIC),
-        )
-        report = ir.duty_report([row], [], ["Ron Cline"], date(2026, 12, 9), date(2026, 12, 9))
-        self.assertEqual(report["people"][0]["days"][0]["truck"], "PW + Helitrailer, RAM + trailer")
-        text, _pages, _streams = _pdf_text(ir.build_duty_pdf(report))
-        self.assertIn("CDL vehicle", text)
-        self.assertIn("PW + Helitrailer, RAM + trailer", text)
-
-    def test_report_uses_the_correction_and_flags_missing_wrapped_and_open_clocks(self):
-        when = datetime(2026, 12, 9, 16, 0, tzinfo=PACIFIC)
-        original = _duty("Ron Cline", date(2026, 12, 9), "07:00", "16:00", "N", "", when=when)
-        edited = _duty(
-            "Ron Cline", date(2026, 12, 9), "07:00", "17:30", "Y", "Heli4",
-            corrects=original["Entry ID"], when=when + timedelta(hours=3),
-        )
-        wrapped = _duty("Ron Cline", date(2026, 12, 8), "07:00", "05:30", when=when)
-        self.assertEqual(wrapped["Total On Duty Hours"], "22.50")
-        marks = [
-            {"employee": "Ron Cline", "date": date(2026, 12, 8), "clock_in": "2026-12-08 07:00:00", "clock_out": "2026-12-08 05:30:00"},
-            {"employee": "Ron Cline", "date": date(2026, 12, 9), "clock_in": "2026-12-09 07:00:00", "clock_out": "2026-12-09 17:30:00"},
-            {"employee": "Ron Cline", "date": date(2026, 12, 7), "clock_in": "2026-12-07 08:00:00", "clock_out": "2026-12-07 12:00:00"},
-            {"employee": "Carl Mulvaney", "date": date(2020, 1, 6), "clock_in": "2020-01-06 06:15:00", "clock_out": ""},
-            {"employee": "Ron Cline", "date": date(2020, 1, 6), "clock_in": "2020-01-06 07:00:00", "clock_out": ""},
-        ]
-        report = ir.duty_report(
-            [original, edited, wrapped], [], ["Ron Cline", "Carl Mulvaney"],
-            date(2020, 1, 6), date(2026, 12, 9), marks,
-        )
-        ron = report["people"][0]
-        by_date = {day["date"]: day for day in ron["days"]}
-        self.assertEqual(by_date["2026-12-09"]["off"], "17:30")
-        self.assertEqual(by_date["2026-12-09"]["truck"], "Heli4")
-        self.assertTrue(by_date["2026-12-09"]["corrected"])
-        self.assertEqual(by_date["2026-12-09"]["hours"], "10.50")
-        self.assertTrue(by_date["2026-12-08"]["wrapped"])
-        self.assertEqual(by_date["2026-12-08"]["hours"], "")
-        self.assertTrue(by_date["2026-12-07"]["missing"])
-        self.assertEqual(ron["range_hours"], "10.50")
-        self.assertEqual(ron["open_shifts"][0]["message"], "You've been clocked in 12+ hours since 07:00. Did you forget to clock out?")
-        carl = report["people"][1]
-        self.assertEqual(carl["open_shifts"][0]["employee"], "Carl Mulvaney")
-        self.assertIn("06:15", carl["open_shifts"][0]["message"])
-
-        text, _pages, streams = _pdf_text(ir.build_duty_pdf(report))
-        self.assertIn("17:30", text)
-        self.assertIn("Heli4", text)
-        self.assertIn("Corrected. Original kept.", text)
-        self.assertIn("Missing duty log", text)
-        self.assertIn("Clock out is earlier than clock", text)
-        self.assertIn("Did you forget to clock out?", text)
-        self.assertNotIn("22.50", text)
-        self.assertNotIn("16:00", text)
-        missing_at = streams.find("Missing duty log")
-        self.assertGreater(missing_at, 0)
-        self.assertIn("1 0 0 rg", streams[max(0, missing_at - 80):missing_at])
 
 
 class AircraftInspectionTests(unittest.TestCase):
@@ -363,8 +222,8 @@ class ScreenTests(unittest.TestCase):
         self.assertFalse(list(at.exception), [str(item.value) for item in at.exception])
         self.assertTrue(any(item.value == "Inspection reports" for item in at.subheader))
         kind = next(item for item in at.segmented_control if item.label == "Report")
-        self.assertEqual(list(kind.options), ["Duty records", "Aircraft inspections", "WSDA checklist"])
-        self.assertTrue(any(item.label == "Ron Cline" for item in at.checkbox))
+        self.assertEqual(list(kind.options), ["Aircraft inspections", "WSDA checklist"])
+        self.assertFalse(any(item.label == "Duty records" for item in at.button))
         kind.set_value("Aircraft inspections").run()
         self.assertFalse(list(at.exception), [str(item.value) for item in at.exception])
         captions = " ".join(item.value or "" for item in at.caption)

@@ -7948,10 +7948,9 @@ def _timesheet_note_manual_clocks(state, day, prefix):
     return manual_day
 
 
-def show_timesheet_day_clocks(employee, day, day_date, week, prefix, duty_records, flight_records):
-    """Editable clock times, and that day's duty and flight rows, inside one day."""
+def show_timesheet_day_clocks(employee, day, day_date, week, prefix, flight_records):
+    """Editable clock times, and that day's flight rows, inside one day."""
     state = timesheet_location_state(employee, week)
-    day_stamps = (state.get("stamps") or {}).get(day) or {}
     _timesheet_note_manual_clocks(state, day, prefix)
     for kind, label in (("in", "Clock in"), ("out", "Clock out")):
         key = prefix + day + "_clock_" + kind
@@ -7972,83 +7971,6 @@ def show_timesheet_day_clocks(employee, day, day_date, week, prefix, duty_record
         st.session_state.get(prefix + day + "_clock_out"),
     ):
         st.warning(duty_log.CLOCK_ORDER_WARNING)
-    if duty_records is None:
-        st.caption("Duty log could not be opened, so it is not edited from here.")
-    else:
-        current = [
-            record for record in duty_log.current_records(duty_records)
-            if str(record.get("Employee") or "").strip() == _cell(employee)
-            and duty_log._parse_date(record.get("Date")) == day_date
-        ]
-        current.sort(key=lambda record: str(record.get("On Duty") or ""))
-        if not current:
-            st.caption("No duty log for this day yet.")
-            add_key = prefix + day + "_add_duty"
-            st.checkbox("Add duty log", key=add_key, persist_state="session")
-            if st.session_state.get(add_key):
-                st.caption("On and off duty will be this day's clock in and clock out when you save the week.")
-                new_cmv = prefix + day + "_new_duty_cmv"
-                st.segmented_control(
-                    duty_log.CDL_QUESTION, ["Yes", "No"], key=new_cmv,
-                    required=False, wrap=True, persist_state="session",
-                )
-                st.caption(duty_log.CDL_CAPTION)
-                if st.session_state.get(new_cmv) == "Yes":
-                    st.segmented_control(
-                        "Vehicle",
-                        list(duty_log.DUTY_TRUCKS),
-                        key=prefix + day + "_new_duty_truck",
-                        selection_mode="multi",
-                        required=False,
-                        wrap=True,
-                        persist_state="session",
-                    )
-        else:
-            for record in current:
-                eid = str(record.get("Entry ID") or "")
-                st.caption("Duty log " + eid)
-                on_key = prefix + day + "_duty_" + eid + "_on"
-                off_key = prefix + day + "_duty_" + eid + "_off"
-                if on_key not in st.session_state:
-                    st.session_state[on_key] = duty_log.clock_to_time(record.get("On Duty"))
-                if off_key not in st.session_state:
-                    st.session_state[off_key] = duty_log.clock_to_time(record.get("Off Duty"))
-                st.time_input("Duty on", key=on_key, step=timedelta(minutes=1), persist_state="session")
-                st.time_input("Duty off", key=off_key, step=timedelta(minutes=1), persist_state="session")
-                cmv_key = prefix + day + "_duty_" + eid + "_cmv"
-                if cmv_key not in st.session_state:
-                    st.session_state[cmv_key] = "Yes" if record.get("Drove CMV") == "Y" else "No"
-                st.segmented_control(
-                    duty_log.CDL_QUESTION, ["Yes", "No"], key=cmv_key,
-                    required=False, wrap=True, persist_state="session",
-                )
-                st.caption(duty_log.CDL_CAPTION)
-                if st.session_state.get(cmv_key) == "Yes":
-                    truck_key = prefix + day + "_duty_" + eid + "_truck"
-                    if truck_key not in st.session_state:
-                        st.session_state[truck_key] = duty_log.truck_selection(record.get("Truck"))
-                    st.segmented_control(
-                        "Vehicle",
-                        list(duty_log.DUTY_TRUCKS),
-                        key=truck_key,
-                        selection_mode="multi",
-                        required=False,
-                        wrap=True,
-                        persist_state="session",
-                    )
-                notes_key = prefix + day + "_duty_" + eid + "_notes"
-                if notes_key not in st.session_state:
-                    st.session_state[notes_key] = record.get("Notes") or ""
-                timesheet_text_input("Duty notes", notes_key, persist_state="session")
-            clock_on = st.session_state.get(prefix + day + "_clock_in")
-            clock_off = st.session_state.get(prefix + day + "_clock_out")
-            stamp_on = day_stamps.get("in") if isinstance(day_stamps, dict) else None
-            stamp_off = day_stamps.get("out") if isinstance(day_stamps, dict) else None
-            if duty_log.clocks_differ_from_stamps(clock_on, clock_off, stamp_on, stamp_off):
-                sync_key = prefix + day + "_sync_duty"
-                if sync_key not in st.session_state:
-                    st.session_state[sync_key] = True
-                st.checkbox("Update duty times to match these clock times", key=sync_key, persist_state="session")
     if flight_records is not None and flight_time.is_flight_pilot(employee):
         todays = [
             record for record in flight_time.current_flights(flight_records)
@@ -8082,22 +8004,6 @@ def show_timesheet_day_clocks(employee, day, day_date, week, prefix, duty_record
             )
 
 
-def _timesheet_clock_edits(employee, week, days, prefix):
-    """Days whose clock inputs differ from the stamps already stored for that week."""
-    state = timesheet_location_state(employee, week)
-    stamps = state.get("stamps") or {}
-    edited = {}
-    for day in days:
-        day_stamps = stamps.get(day) if isinstance(stamps.get(day), dict) else {}
-        edited[day] = duty_log.clocks_differ_from_stamps(
-            st.session_state.get(prefix + day + "_clock_in"),
-            st.session_state.get(prefix + day + "_clock_out"),
-            day_stamps.get("in"),
-            day_stamps.get("out"),
-        )
-    return edited
-
-
 def _timesheet_apply_clock_edits(employee, week, days, dates, prefix):
     state = timesheet_location_state(employee, week)
     stamps = dict(state.get("stamps") or {})
@@ -8122,62 +8028,7 @@ def _timesheet_apply_clock_edits(employee, week, days, dates, prefix):
     st.session_state[_timesheet_location_state_key(employee, week)] = state
 
 
-def _timesheet_save_log_edits(employee, days, dates, prefix, duty_records, flight_records, clock_edits=None, week=None):
-    if duty_records is not None:
-        corrections = []
-        for day, day_date in zip(days, dates):
-            current = [
-                record for record in duty_log.current_records(duty_records)
-                if str(record.get("Employee") or "").strip() == _cell(employee)
-                and duty_log._parse_date(record.get("Date")) == day_date
-            ]
-            current.sort(key=lambda record: str(record.get("On Duty") or ""))
-            if not current:
-                if not st.session_state.get(prefix + day + "_add_duty"):
-                    continue
-                clock_on = st.session_state.get(prefix + day + "_clock_in")
-                clock_off = st.session_state.get(prefix + day + "_clock_out")
-                if duty_log.same_day_hours(clock_on, clock_off) is None:
-                    raise ValueError(day + ": " + duty_log.CLOCK_ORDER_WARNING)
-                drove = st.session_state.get(prefix + day + "_new_duty_cmv")
-                if drove not in ("Yes", "No"):
-                    raise ValueError(day + ": Answer whether you drove a CDL vehicle.")
-                state = timesheet_location_state(employee, week)
-                day_stamps = (state.get("stamps") or {}).get(day) or {}
-                corrections.append(duty_log.build_duty_record(
-                    employee, day_date, clock_on, clock_off,
-                    "Y" if drove == "Yes" else "N",
-                    st.session_state.get(prefix + day + "_new_duty_truck") or "",
-                    "",
-                    day_stamps.get("in") if isinstance(day_stamps, dict) else None,
-                    day_stamps.get("out") if isinstance(day_stamps, dict) else None,
-                    employee,
-                ))
-                continue
-            edits = []
-            for record in current:
-                eid = str(record.get("Entry ID") or "")
-                edits.append({
-                    "entry_id": eid,
-                    "on": st.session_state.get(prefix + day + "_duty_" + eid + "_on", record.get("On Duty")),
-                    "off": st.session_state.get(prefix + day + "_duty_" + eid + "_off", record.get("Off Duty")),
-                    "drove": "Y" if st.session_state.get(prefix + day + "_duty_" + eid + "_cmv") == "Yes" else "N",
-                    "truck": st.session_state.get(prefix + day + "_duty_" + eid + "_truck") or "",
-                    "notes": st.session_state.get(prefix + day + "_duty_" + eid + "_notes", record.get("Notes")),
-                })
-            sync = bool((clock_edits or {}).get(day)) and bool(st.session_state.get(prefix + day + "_sync_duty"))
-            if duty_log.clocks_out_before_in(
-                st.session_state.get(prefix + day + "_clock_in"),
-                st.session_state.get(prefix + day + "_clock_out"),
-            ):
-                sync = False
-            corrections.extend(duty_log.corrections_for_day(
-                current, edits, sync,
-                st.session_state.get(prefix + day + "_clock_in"),
-                st.session_state.get(prefix + day + "_clock_out"),
-            ))
-        if corrections:
-            duty_log.save_duty_rows(corrections, _gsheets_spreadsheet())
+def _timesheet_save_log_edits(employee, days, dates, prefix, flight_records):
     if flight_records is not None and flight_time.is_flight_pilot(employee):
         edits = []
         for day, day_date in zip(days, dates):
@@ -8202,14 +8053,9 @@ def _timesheet_save_log_edits(employee, days, dates, prefix, duty_records, fligh
 
 def _timesheet_related_logs():
     try:
-        duty_records = duty_log.load_duty_records(_gsheets_spreadsheet())
+        return flight_time.load_flight_records(_gsheets_spreadsheet())
     except Exception:
-        duty_records = None
-    try:
-        flight_records = flight_time.load_flight_records(_gsheets_spreadsheet())
-    except Exception:
-        flight_records = None
-    return duty_records, flight_records
+        return None
 
 
 def show_anthony_timesheet(employee):
@@ -8267,7 +8113,7 @@ def show_anthony_timesheet(employee):
         st.success(st.session_state.pop("anthony_ts_saved_" + employee))
     timesheet_location_state(employee, week, saved)
     settle_timesheet_location_pending(employee, week, ANTHONY_TIMESHEET_SHEET_TITLE, today=today)
-    duty_records, flight_records = _timesheet_related_logs()
+    flight_records = _timesheet_related_logs()
 
     def _saved(field, default=""):
         return (saved or {}).get(field, default) if saved else default
@@ -8301,7 +8147,7 @@ def show_anthony_timesheet(employee):
     day = timesheet_pick_day(ANTHONY_TIMESHEET_DAYS, dates, today, anthony_titles, prefix + "day_pick")
     day_index = list(ANTHONY_TIMESHEET_DAYS).index(day)
     show_timesheet_clock_in(employee, day, dates[day_index], today, week, prefix)
-    show_timesheet_day_clocks(employee, day, dates[day_index], week, prefix, duty_records, flight_records)
+    show_timesheet_day_clocks(employee, day, dates[day_index], week, prefix, flight_records)
     st.markdown("**Date:** " + dates[day_index].isoformat())
     for field, _label in ANTHONY_TIMESHEET_DAY_FIELDS:
         key = prefix + day + "_" + field.replace(" ", "_")
@@ -8364,11 +8210,10 @@ def show_anthony_timesheet(employee):
 
     if st.button("Save week", type="primary", key=prefix + "save", use_container_width=True):
         try:
-            clock_edits = _timesheet_clock_edits(employee, week, ANTHONY_TIMESHEET_DAYS, prefix)
             _timesheet_apply_clock_edits(employee, week, ANTHONY_TIMESHEET_DAYS, dates, prefix)
             record = _form_record()
             save_anthony_timesheet_record(record)
-            _timesheet_save_log_edits(employee, ANTHONY_TIMESHEET_DAYS, dates, prefix, duty_records, flight_records, clock_edits, week)
+            _timesheet_save_log_edits(employee, ANTHONY_TIMESHEET_DAYS, dates, prefix, flight_records)
         except Exception as exc:
             st.error("Could not save time sheet: " + str(exc))
         else:
@@ -8463,7 +8308,7 @@ def show_employee_timesheet(employee):
         st.success(st.session_state.pop("timesheet_saved_" + employee))
     timesheet_location_state(employee, week, saved)
     settle_timesheet_location_pending(employee, week, TIMESHEET_SHEET_TITLE, today=today)
-    duty_records, flight_records = _timesheet_related_logs()
+    flight_records = _timesheet_related_logs()
 
     def _saved(field, default=""):
         return (saved or {}).get(field, default) if saved else default
@@ -8521,7 +8366,7 @@ def show_employee_timesheet(employee):
     day = timesheet_pick_day(TIMESHEET_DAYS, dates, today, day_titles, prefix + "day_pick")
     day_index = list(TIMESHEET_DAYS).index(day)
     show_timesheet_clock_in(employee, day, dates[day_index], today, week, prefix)
-    show_timesheet_day_clocks(employee, day, dates[day_index], week, prefix, duty_records, flight_records)
+    show_timesheet_day_clocks(employee, day, dates[day_index], week, prefix, flight_records)
     timesheet_text_input(
         "Work location",
         prefix + day + "_Location",
@@ -8535,8 +8380,8 @@ def show_employee_timesheet(employee):
     with hours_col:
         timesheet_text_input("CVH # work hours", cvh_key, saved_cvh, persist_state="session")
     with duty_col:
-        duty_text = "Duty time: —" if duty_hours is None else (
-            "Duty time: " + timesheet_format_hours(duty_hours) + " hrs"
+        duty_text = "Hours: —" if duty_hours is None else (
+            "Hours: " + timesheet_format_hours(duty_hours) + " hrs"
         )
         st.markdown("**" + duty_text + "**")
 
@@ -8871,11 +8716,10 @@ def show_employee_timesheet(employee):
 
     if st.button("Save week", type="primary", key=prefix + "save", use_container_width=True):
         try:
-            clock_edits = _timesheet_clock_edits(employee, week, TIMESHEET_DAYS, prefix)
             _timesheet_apply_clock_edits(employee, week, TIMESHEET_DAYS, dates, prefix)
             record = _form_record()
             save_timesheet_record(record)
-            _timesheet_save_log_edits(employee, TIMESHEET_DAYS, dates, prefix, duty_records, flight_records, clock_edits, week)
+            _timesheet_save_log_edits(employee, TIMESHEET_DAYS, dates, prefix, flight_records)
         except Exception as exc:
             st.error("Could not save time sheet: " + str(exc))
         else:
@@ -10279,9 +10123,8 @@ def _timesheet_has_clock_time(state, day, kind, prefix):
 def _timesheet_clock_out_flow_open(employee, week):
     if st.session_state.get(flight_time.pending_key(employee, week)):
         return True
-    if st.session_state.get(duty_log.pending_key(employee, week)):
-        return True
-    return False
+    state = timesheet_location_state(employee, week)
+    return state.get("pending") == "out" or bool(state.get("prompt_out"))
 
 
 def show_timesheet_clock_in(employee, day, day_date, today, week, key_prefix):
@@ -10331,22 +10174,16 @@ def _clock_out_day(value):
 
 
 def begin_timesheet_clock_out(employee, week, today):
-    """Pilots answer flight time first. Then everyone answers the duty questions."""
+    """Pilots answer flight time first. Then the location stop-sharing prompt."""
     payload = {"date": today.isoformat() if hasattr(today, "isoformat") else str(today)}
     if flight_time.is_flight_pilot(employee):
         st.session_state[flight_time.pending_key(employee, week)] = payload
         return
-    st.session_state[duty_log.pending_key(employee, week)] = payload
     mark_timesheet_clock_out(employee, week, today)
 
 
 def _finish_flight_time(employee, week, entry_date):
     st.session_state.pop(flight_time.pending_key(employee, week), None)
-    st.session_state[duty_log.pending_key(employee, week)] = {
-        "date": entry_date if isinstance(entry_date, str) else (
-            entry_date.isoformat() if hasattr(entry_date, "isoformat") else str(entry_date)
-        ),
-    }
     mark_timesheet_clock_out(employee, week, _clock_out_day(entry_date))
 
 
@@ -10371,43 +10208,8 @@ def show_timesheet_clock_out(employee, week, key_prefix):
         _finish_flight_time(employee, week, entry_date)
         st.rerun()
         return
-    duty_pending = st.session_state.get(duty_log.pending_key(employee, week))
-    if duty_pending:
-        if st.session_state.get("flight_time_saved"):
-            st.success(st.session_state.get("flight_time_saved"))
-        entry_date = duty_pending.get("date") if isinstance(duty_pending, dict) else duty_pending
-        state = timesheet_location_state(employee, week)
-        day = state.get("pending_day") or ""
-        stamps = (state.get("stamps") or {}).get(day) or {} if day else {}
-        try:
-            duty_rows = duty_log.render_clock_out_step(
-                employee,
-                _clock_out_day(entry_date),
-                stamps.get("in"),
-                stamps.get("out"),
-                _gsheets_spreadsheet,
-                key_prefix,
-            )
-        except Exception as exc:
-            st.error("Could not save the duty log. " + str(exc)[:200])
-            return
-        if duty_rows is None:
-            return
-        try:
-            duty_log.save_duty_rows(duty_rows, _gsheets_spreadsheet())
-        except Exception as exc:
-            st.error("Could not save the duty log. " + str(exc)[:200])
-            return
-        st.session_state.pop(duty_log.pending_key(employee, week), None)
-        st.session_state.pop("flight_time_saved", None)
-        st.session_state["duty_log_saved"] = "Duty log saved."
-        mark_timesheet_clock_out(employee, week, _clock_out_day(entry_date))
-        st.rerun()
-        return
     if st.session_state.get("flight_time_saved"):
         st.success(st.session_state.pop("flight_time_saved"))
-    if st.session_state.get("duty_log_saved"):
-        st.success(st.session_state.pop("duty_log_saved"))
     state = timesheet_location_state(employee, week)
     if not state.get("prompt_out"):
         return
@@ -10566,20 +10368,9 @@ def show_employees_page():
             st.rerun()
 
     show_flights = bool(st.session_state.get("employees_show_flight_time"))
-    show_duty = bool(st.session_state.get("employees_show_duty"))
     flight_label = ("● " if show_flights else "") + "Flight Time"
     if st.button(flight_label, key="employees_flight_time", use_container_width=True, type="primary"):
         st.session_state.employees_show_flight_time = True
-        st.session_state.employees_show_duty = False
-        st.session_state.employees_show_inspections = False
-        st.session_state.employees_show_calendar = False
-        st.session_state.employees_show_receipts_summary = False
-        st.session_state.employees_selected = None
-        st.rerun()
-    duty_label = ("● " if show_duty else "") + "Duty Compliance"
-    if st.button(duty_label, key="employees_duty", use_container_width=True, type="primary"):
-        st.session_state.employees_show_duty = True
-        st.session_state.employees_show_flight_time = False
         st.session_state.employees_show_inspections = False
         st.session_state.employees_show_calendar = False
         st.session_state.employees_show_receipts_summary = False
@@ -10589,7 +10380,6 @@ def show_employees_page():
     insp_label = ("● " if show_inspections else "") + "Inspection reports"
     if st.button(insp_label, key="employees_inspections", use_container_width=True, type="primary"):
         st.session_state.employees_show_inspections = True
-        st.session_state.employees_show_duty = False
         st.session_state.employees_show_flight_time = False
         st.session_state.employees_show_calendar = False
         st.session_state.employees_show_receipts_summary = False
@@ -10607,12 +10397,6 @@ def show_employees_page():
             st.session_state.employees_show_flight_time = False
             st.rerun()
         flight_time.render_flight_totals(_gsheets_spreadsheet)
-        return
-    if show_duty:
-        if st.button("Back", key="employees_duty_back", use_container_width=True):
-            st.session_state.employees_show_duty = False
-            st.rerun()
-        duty_log.render_compliance(_gsheets_spreadsheet, list(EMPLOYEES))
         return
     if show_inspections:
         if st.button("Back", key="employees_inspections_back", use_container_width=True):
