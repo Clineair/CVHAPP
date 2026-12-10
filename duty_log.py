@@ -193,6 +193,30 @@ def clock_minutes(value):
         return None
 
 
+CLOCK_24H_CAPTION = "24-hour time (5:30 PM = 17:30)."
+CLOCK_ORDER_WARNING = "Clock out is earlier than clock in. Times are 24-hour, so 5:30 PM is 17:30."
+
+
+def clocks_out_before_in(clock_in, clock_out):
+    """True when both times are present and clock-out is earlier the same day."""
+    start = clock_minutes(clock_in)
+    end = clock_minutes(clock_out)
+    if start is None or end is None:
+        return False
+    return end < start
+
+
+def same_day_hours(clock_in, clock_out):
+    """Hours from clock-in to clock-out. None when a time is missing or clock-out is earlier."""
+    if clock_in in (None, "") or clock_out in (None, ""):
+        return None
+    if clocks_out_before_in(clock_in, clock_out):
+        return None
+    if clock_minutes(clock_in) is None or clock_minutes(clock_out) is None:
+        return None
+    return period_hours(clock_in, clock_out)
+
+
 def period_hours(on_duty, off_duty):
     """Hours from on-duty to off-duty. An earlier off time is the next morning."""
     start = clock_minutes(on_duty)
@@ -683,6 +707,145 @@ def filter_duty(records, employee="", start=None, end=None, current_only=False):
     return chosen
 
 
+def _timesheet_row_key(record):
+    """Newest time-sheet row wins. Older duplicates of a week are left on the sheet."""
+    stamp = str((record or {}).get("Timestamp") or "").strip()
+    stamp_dt = datetime.min
+    for fmt in ("%Y-%m-%d %H:%M:%S", "%Y/%m/%d %H:%M:%S", "%m/%d/%Y %H:%M:%S"):
+        try:
+            stamp_dt = datetime.strptime(stamp, fmt)
+            break
+        except ValueError:
+            continue
+    return (stamp_dt, str((record or {}).get("Entry ID") or ""))
+
+
+def latest_timesheet_rows(records):
+    """One row per employee and week. A later Timestamp replaces the earlier row."""
+    chosen = {}
+    for record in records or []:
+        employee = " ".join(str(record.get("Employee") or "").split())
+        week = _parse_date(record.get("Week Of"))
+        if not employee or week is None:
+            continue
+        key = (employee, week.isoformat())
+        current = chosen.get(key)
+        if current is None or _timesheet_row_key(record) >= _timesheet_row_key(current):
+            chosen[key] = record
+    return list(chosen.values())
+
+
+def clock_marks_from_rows(records):
+    """Days on a time sheet that have a clock-in or clock-out time."""
+    days = ("Sun", "Mon", "Tues", "Wed", "Thur", "Fri", "Sat")
+    marks = []
+    for record in latest_timesheet_rows(records):
+        employee = " ".join(str(record.get("Employee") or "").split())
+        week = _parse_date(record.get("Week Of"))
+        if not employee or week is None:
+            continue
+        for index, day in enumerate(days):
+            clock_in = str(record.get(day + " Clock In Time") or "").strip()
+            clock_out = str(record.get(day + " Clock Out Time") or "").strip()
+            if not clock_in and not clock_out:
+                continue
+            marks.append({
+                "employee": employee,
+                "date": week + timedelta(days=index),
+                "clock_in": clock_in,
+                "clock_out": clock_out,
+            })
+    return marks
+
+
+def load_timesheet_clock_marks(spreadsheet):
+    """Clock times from the weekly sheets. A missing tab is an empty list."""
+    if spreadsheet is None:
+        return []
+    marks = []
+    for title in ("Time Sheets", "Anthony Time Sheets"):
+        try:
+            ws = spreadsheet.worksheet(title)
+        except Exception as exc:
+            if exc.__class__.__name__ == "WorksheetNotFound":
+                continue
+            raise
+        values = ws.get_all_values() if hasattr(ws, "get_all_values") else []
+        if not values:
+            continue
+        header = [str(cell).strip() for cell in values[0]]
+        records = []
+        for row in values[1:]:
+            if not any(str(cell).strip() for cell in row):
+                continue
+            records.append({
+                name: (str(row[index]).strip() if index < len(row) else "")
+                for index, name in enumerate(header) if name
+            })
+        marks.extend(clock_marks_from_rows(records))
+    return marks
+
+
+def countable_duty_records(records):
+    """Latest duty rows whose clock-out is not earlier than clock-in."""
+    chosen = []
+    for record in current_records(records):
+        if clocks_out_before_in(record.get("On Duty"), record.get("Off Duty")):
+            continue
+        chosen.append(record)
+    return chosen
+
+
+FORGOTTEN_CLOCK_HOURS = 12
+
+
+def _clock_face(value):
+    text = str(value or "").strip()
+    if len(text) >= 16 and text[10] == " ":
+        return format_clock(text[11:16])
+    return format_clock(text)
+
+
+def forgotten_from_marks(marks, now=None):
+    """Open clock-ins already parsed from a time sheet."""
+    rows = []
+    for mark in marks or []:
+        day = mark.get("date")
+        if day is None or not hasattr(day, "isoformat"):
+            continue
+        rows.append({
+            "Employee": mark.get("employee"),
+            "Week Of": day.isoformat(),
+            "Sun Clock In Time": mark.get("clock_in") or "",
+            "Sun Clock Out Time": mark.get("clock_out") or "",
+        })
+    return forgotten_clock_outs(rows, now=now)
+
+
+def forgotten_clock_outs(records, now=None):
+    """Clock-in with no clock-out, open for 12 hours or more in Pacific time."""
+    now = now or datetime.now(PACIFIC)
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=PACIFIC)
+    else:
+        now = now.astimezone(PACIFIC)
+    found = []
+    for mark in clock_marks_from_rows(records):
+        if str(mark.get("clock_out") or "").strip():
+            continue
+        started = _parse_stamp(mark.get("clock_in"))
+        if started is None or now - started < timedelta(hours=FORGOTTEN_CLOCK_HOURS):
+            continue
+        face = _clock_face(mark.get("clock_in"))
+        found.append({
+            "employee": mark["employee"],
+            "date": mark["date"],
+            "clock_in": face,
+            "message": "You've been clocked in 12+ hours since " + face + ". Did you forget to clock out?",
+        })
+    return found
+
+
 def duty_csv(records, notes):
     buffer = io.StringIO()
     writer = csv.writer(buffer)
@@ -794,13 +957,16 @@ def period_from_stamps(clock_in, clock_out, now=None):
     else:
         now = now.astimezone(PACIFIC)
     on_duty = _stamp_time(clock_in)
-    off_duty = _stamp_time(clock_out) or now.time().replace(second=0, microsecond=0)
+    stamped_off = _stamp_time(clock_out)
+    off_duty = stamped_off or now.time().replace(second=0, microsecond=0)
+    out_before_in = clocks_out_before_in(on_duty, stamped_off)
     return {
         "on": on_duty,
         "off": off_duty,
         "on_text": format_clock(on_duty) if on_duty else "",
         "off_text": format_clock(off_duty) if off_duty else "",
         "missing_clock_in": on_duty is None,
+        "out_before_in": out_before_in,
     }
 
 
@@ -810,12 +976,15 @@ def render_clock_out_step(employee, entry_date, clock_in, clock_out, spreadsheet
 
     filled = period_from_stamps(clock_in, clock_out)
     st.markdown("**Duty log**")
+    if filled["out_before_in"]:
+        st.warning(CLOCK_ORDER_WARNING)
     if filled["missing_clock_in"]:
         st.warning(MISSING_CLOCK_IN_NOTE)
-    else:
+    elif not filled["out_before_in"]:
         st.markdown("On duty " + filled["on_text"])
         st.markdown("Off duty " + filled["off_text"])
         st.caption("Taken from today's clock-in and clock-out. You do not type these again.")
+    st.caption(CLOCK_24H_CAPTION)
     drove = st.segmented_control(
         CDL_QUESTION,
         ["Yes", "No"],
@@ -835,7 +1004,7 @@ def render_clock_out_step(employee, entry_date, clock_in, clock_out, spreadsheet
             wrap=True,
         )
     edit_key = key_prefix + "duty_edit"
-    use_manual = filled["missing_clock_in"] or bool(st.session_state.get(edit_key))
+    use_manual = filled["missing_clock_in"] or filled["out_before_in"] or bool(st.session_state.get(edit_key))
     with st.expander("Edit / add another shift", expanded=use_manual):
         if not use_manual and st.button("Edit these times", key=key_prefix + "duty_edit_btn", use_container_width=True):
             st.session_state[edit_key] = True
@@ -850,7 +1019,7 @@ def render_clock_out_step(employee, entry_date, clock_in, clock_out, spreadsheet
                 off_key = key_prefix + "duty_off_" + str(index)
                 if on_key not in st.session_state and filled["on"] is not None:
                     st.session_state[on_key] = filled["on"]
-                if off_key not in st.session_state and filled["off"] is not None:
+                if off_key not in st.session_state and filled["off"] is not None and not filled["out_before_in"]:
                     st.session_state[off_key] = filled["off"]
                 manual_periods.append({
                     "on": st.time_input("On duty", key=on_key),
@@ -885,6 +1054,9 @@ def render_clock_out_step(employee, entry_date, clock_in, clock_out, spreadsheet
         else:
             st.caption(message)
     if not st.button("Clock out", key=key_prefix + "duty_finish", type="primary", use_container_width=True):
+        return None
+    if filled["out_before_in"] and any(clocks_out_before_in(item.get("on"), item.get("off")) for item in periods):
+        st.error(CLOCK_ORDER_WARNING)
         return None
     if drove not in ("Yes", "No"):
         st.error("Answer whether you drove a CDL vehicle.")
@@ -952,6 +1124,15 @@ def render_compliance(spreadsheet_fn, employees):
         end = st.date_input("Through", key="duty_through")
     shown = filter_duty(duty, employee or "", start, end, current_only=False)
     current = filter_duty(duty, employee or "", start, end, current_only=True)
+    try:
+        clock_marks = load_timesheet_clock_marks(spreadsheet_fn())
+    except Exception:
+        clock_marks = []
+    open_shifts = forgotten_from_marks(clock_marks)
+    if open_shifts:
+        st.markdown("**Open clock-ins**")
+        for shift in open_shifts:
+            st.error(shift["employee"] + " — " + shift["message"] + " (" + shift["date"].isoformat() + ")")
     if not shown:
         st.info("No duty records in that range.")
     else:
@@ -961,12 +1142,15 @@ def render_compliance(spreadsheet_fn, employees):
             label = kind
             if record.get("Corrects"):
                 label += " of " + record.get("Corrects")
+            wrapped = clocks_out_before_in(record.get("On Duty"), record.get("Off Duty"))
+            hours_text = "not counted" if wrapped else str(record.get("Total On Duty Hours") or "")
             st.markdown(
                 str(record.get("Date") or "") + " " + str(record.get("Employee") or "")
                 + " " + str(record.get("On Duty") or "") + "–" + str(record.get("Off Duty") or "")
-                + " (" + str(record.get("Total On Duty Hours") or "") + " h) "
+                + " (" + hours_text + " h) "
                 + label
                 + (" · " + (format_trucks(record.get("Truck")) or "CDL vehicle") if record.get("Drove CMV") == "Y" else " · no CDL vehicle")
+                + (" · " + CLOCK_ORDER_WARNING if wrapped else "")
             )
     people = [employee] if employee and employee != "All" else [
         name for name in names if name != "All"
@@ -975,23 +1159,24 @@ def render_compliance(spreadsheet_fn, employees):
     as_of = _parse_date(end) or today
     for name in people:
         mine = [record for record in duty if str(record.get("Employee") or "").strip() == name]
-        seven = on_duty_hours_between(mine, as_of - timedelta(days=6), as_of)
-        eight = on_duty_hours_between(mine, as_of - timedelta(days=7), as_of)
+        countable = countable_duty_records(mine)
+        seven = on_duty_hours_between(countable, as_of - timedelta(days=6), as_of)
+        eight = on_duty_hours_between(countable, as_of - timedelta(days=7), as_of)
         line = name + ": " + format_hours(seven) + " h in 7 days, " + format_hours(eight) + " h in 8 days"
         summary.append(line)
         st.markdown(line)
         if employee and employee != "All":
             periods = [
                 {"on": record.get("On Duty"), "off": record.get("Off Duty")}
-                for record in current_records(mine)
+                for record in countable_duty_records(mine)
                 if _parse_date(record.get("Date")) == as_of
             ]
             drove_today = "Y" if any(record.get("Drove CMV") == "Y" and _parse_date(record.get("Date")) == as_of for record in current_records(mine)) else "N"
-            messages, _miles = fmcsa_warnings(name, as_of, periods, mine, drove_today)
+            messages, _miles = fmcsa_warnings(name, as_of, periods, countable, drove_today)
             pilot_messages = part135_warnings(
                 name,
                 datetime(as_of.year, as_of.month, as_of.day, 23, 59, tzinfo=PACIFIC),
-                duty,
+                countable,
                 _flights_for(flights, name),
             )
             for level, message in messages + pilot_messages:
@@ -1000,10 +1185,41 @@ def render_compliance(spreadsheet_fn, employees):
                 else:
                     st.caption(message)
                 summary.append(message)
+    wanted = None if not employee or employee == "All" else employee
+    covered = {
+        (str(record.get("Employee") or "").strip(), _parse_date(record.get("Date")))
+        for record in current_records(duty)
+    }
+    for mark in clock_marks:
+        if wanted and mark["employee"] != wanted:
+            continue
+        day = mark.get("date")
+        if day is None or (start and day < start) or (end and day > end):
+            continue
+        if (mark["employee"], day) in covered:
+            continue
+        if not str(mark.get("clock_in") or "").strip() and not str(mark.get("clock_out") or "").strip():
+            continue
+        note = mark["employee"] + " " + day.isoformat() + ": Missing duty log. Clock times are on the time sheet."
+        st.error(note)
+        summary.append(note)
+    for shift in open_shifts:
+        if wanted and shift["employee"] != wanted:
+            continue
+        if (start and shift["date"] < start) or (end and shift["date"] > end):
+            continue
+        summary.append(shift["employee"] + " " + shift["date"].isoformat() + ": " + shift["message"])
+    export_rows = []
+    for record in current:
+        row = dict(record)
+        if clocks_out_before_in(row.get("On Duty"), row.get("Off Duty")):
+            row["Total On Duty Hours"] = ""
+            row["Notes"] = (str(row.get("Notes") or "") + " " + CLOCK_ORDER_WARNING).strip()
+        export_rows.append(row)
     summary.append(RETENTION_NOTE)
     st.download_button(
         "Download CSV",
-        data=duty_csv(shown, summary),
+        data=duty_csv(export_rows, summary),
         file_name="duty-log.csv",
         mime="text/csv",
         key="duty_csv",

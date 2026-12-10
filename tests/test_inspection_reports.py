@@ -152,6 +152,54 @@ class DutyReportTests(unittest.TestCase):
         self.assertIn("CDL vehicle", text)
         self.assertIn("PW + Helitrailer, RAM + trailer", text)
 
+    def test_report_uses_the_correction_and_flags_missing_wrapped_and_open_clocks(self):
+        when = datetime(2026, 12, 9, 16, 0, tzinfo=PACIFIC)
+        original = _duty("Ron Cline", date(2026, 12, 9), "07:00", "16:00", "N", "", when=when)
+        edited = _duty(
+            "Ron Cline", date(2026, 12, 9), "07:00", "17:30", "Y", "Heli4",
+            corrects=original["Entry ID"], when=when + timedelta(hours=3),
+        )
+        wrapped = _duty("Ron Cline", date(2026, 12, 8), "07:00", "05:30", when=when)
+        self.assertEqual(wrapped["Total On Duty Hours"], "22.50")
+        marks = [
+            {"employee": "Ron Cline", "date": date(2026, 12, 8), "clock_in": "2026-12-08 07:00:00", "clock_out": "2026-12-08 05:30:00"},
+            {"employee": "Ron Cline", "date": date(2026, 12, 9), "clock_in": "2026-12-09 07:00:00", "clock_out": "2026-12-09 17:30:00"},
+            {"employee": "Ron Cline", "date": date(2026, 12, 7), "clock_in": "2026-12-07 08:00:00", "clock_out": "2026-12-07 12:00:00"},
+            {"employee": "Carl Mulvaney", "date": date(2020, 1, 6), "clock_in": "2020-01-06 06:15:00", "clock_out": ""},
+            {"employee": "Ron Cline", "date": date(2020, 1, 6), "clock_in": "2020-01-06 07:00:00", "clock_out": ""},
+        ]
+        report = ir.duty_report(
+            [original, edited, wrapped], [], ["Ron Cline", "Carl Mulvaney"],
+            date(2020, 1, 6), date(2026, 12, 9), marks,
+        )
+        ron = report["people"][0]
+        by_date = {day["date"]: day for day in ron["days"]}
+        self.assertEqual(by_date["2026-12-09"]["off"], "17:30")
+        self.assertEqual(by_date["2026-12-09"]["truck"], "Heli4")
+        self.assertTrue(by_date["2026-12-09"]["corrected"])
+        self.assertEqual(by_date["2026-12-09"]["hours"], "10.50")
+        self.assertTrue(by_date["2026-12-08"]["wrapped"])
+        self.assertEqual(by_date["2026-12-08"]["hours"], "")
+        self.assertTrue(by_date["2026-12-07"]["missing"])
+        self.assertEqual(ron["range_hours"], "10.50")
+        self.assertEqual(ron["open_shifts"][0]["message"], "You've been clocked in 12+ hours since 07:00. Did you forget to clock out?")
+        carl = report["people"][1]
+        self.assertEqual(carl["open_shifts"][0]["employee"], "Carl Mulvaney")
+        self.assertIn("06:15", carl["open_shifts"][0]["message"])
+
+        text, _pages, streams = _pdf_text(ir.build_duty_pdf(report))
+        self.assertIn("17:30", text)
+        self.assertIn("Heli4", text)
+        self.assertIn("Corrected. Original kept.", text)
+        self.assertIn("Missing duty log", text)
+        self.assertIn("Clock out is earlier than clock", text)
+        self.assertIn("Did you forget to clock out?", text)
+        self.assertNotIn("22.50", text)
+        self.assertNotIn("16:00", text)
+        missing_at = streams.find("Missing duty log")
+        self.assertGreater(missing_at, 0)
+        self.assertIn("1 0 0 rg", streams[max(0, missing_at - 80):missing_at])
+
 
 class AircraftInspectionTests(unittest.TestCase):
     def test_sheet_starts_empty_and_hours_come_from_flight_time(self):
@@ -231,12 +279,13 @@ class AircraftInspectionTests(unittest.TestCase):
         self.assertTrue(worn_lines["Generator"]["overdue"])
 
         report = ir.aircraft_report(loaded, flights, list(flight_time.FLIGHT_AIRCRAFT), today=TODAY)
-        empty = [section for section in report["sections"] if section["aircraft"] == "N952RB"][0]
+        empty = [section for section in report["sections"] if section["aircraft"] == "N911WF"][0]
         self.assertTrue(empty["empty"])
         pdf = ir.build_aircraft_pdf(report)
         text, _pages, streams = _pdf_text(pdf)
         self.assertIn("Central Valley Helicopters", text)
-        self.assertIn("N952RB", text)
+        self.assertIn("N911WF", text)
+        self.assertNotIn("N952RB", text)
         self.assertIn("No inspection dates entered.", text)
         self.assertIn("Overdue", text)
         overdue_at = streams.find("Overdue")

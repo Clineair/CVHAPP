@@ -33,6 +33,14 @@ class DutyMathTests(unittest.TestCase):
         self.assertFalse(filled["missing_clock_in"])
         self.assertEqual(filled["on_text"], "07:15")
         self.assertEqual(filled["off_text"], "16:05")
+        self.assertFalse(filled["out_before_in"])
+        reversed_clocks = duty.period_from_stamps(
+            {"time": "2026-12-09 07:00:00"},
+            {"time": "2026-12-09 05:30:00"},
+        )
+        self.assertTrue(reversed_clocks["out_before_in"])
+        self.assertIsNone(duty.same_day_hours(reversed_clocks["on"], reversed_clocks["off"]))
+        self.assertEqual(duty.period_hours("22:00", "06:00"), Decimal("8"))
         missing = duty.period_from_stamps(
             None,
             {"time": "2026-12-09 16:05:01"},
@@ -386,6 +394,17 @@ class DutyAutofillScreenTests(unittest.TestCase):
         self.assertFalse(list(at.exception), [str(item) for item in at.exception])
         self.assertTrue(any("No clock-in" in (item.value or "") for item in list(at.warning) + list(at.markdown)))
         self.assertTrue(any(widget.label == "On duty" for widget in at.time_input))
+
+    def test_earlier_clock_out_is_not_saved_as_an_overnight_shift(self):
+        at = AppTest.from_string(AUTOFILL_SCRIPT, default_timeout=30)
+        at.session_state["clock_in"] = {"time": "2026-12-09 07:00:00", "lat": "46.996", "lon": "-120.548"}
+        at.session_state["clock_out"] = {"time": "2026-12-09 05:30:00", "lat": "46.996", "lon": "-120.548"}
+        at.run()
+        self.assertFalse(list(at.exception), [str(item) for item in at.exception])
+        self.assertTrue(any("Clock out is earlier than clock in" in (item.value or "") for item in at.warning))
+        self.assertTrue(any("24-hour time" in (item.value or "") for item in at.caption))
+        off = next(widget for widget in at.time_input if widget.label == "Off duty")
+        self.assertNotEqual(off.value, time(5, 30))
         at.time_input(key="t_duty_on_0").set_value(time(8, 0)).run()
         at.time_input(key="t_duty_off_0").set_value(time(12, 30)).run()
         at.segmented_control(key="t_duty_cmv").set_value("No").run()
@@ -396,6 +415,49 @@ class DutyAutofillScreenTests(unittest.TestCase):
         header = sheet.rows[0]
         self.assertEqual(sheet.rows[1][header.index("On Duty")], "08:00")
         self.assertEqual(sheet.rows[1][header.index("Off Duty")], "12:30")
+
+
+class ForgottenClockOutTests(unittest.TestCase):
+    def test_open_clock_in_is_flagged_after_twelve_hours_and_cleared_by_clock_out(self):
+        now = datetime(2026, 12, 10, 8, 0, tzinfo=duty.PACIFIC)
+        old = {
+            "Employee": "Carl Mulvaney",
+            "Week Of": "2026-12-06",
+            "Timestamp": "2026-12-09 07:05:00",
+            "Wed Clock In Time": "2026-12-09 07:00:00",
+            "Wed Clock Out Time": "",
+            "Thur Clock In Time": "2026-12-10 07:30:00",
+            "Thur Clock Out Time": "",
+        }
+        fresh = {
+            "Employee": "Carl Mulvaney",
+            "Week Of": "2026-12-06",
+            "Timestamp": "2026-12-09 18:00:00",
+            "Wed Clock In Time": "2026-12-09 07:00:00",
+            "Wed Clock Out Time": "2026-12-09 17:30:00",
+            "Thur Clock In Time": "2026-12-10 07:30:00",
+        }
+        other = {
+            "Employee": "Ron Cline",
+            "Week Of": "2026-12-06",
+            "Timestamp": "2026-12-09 08:00:00",
+            "Wed Clock In Time": "2026-12-09 06:15:00",
+        }
+        open_shifts = duty.forgotten_clock_outs([old, fresh, other], now=now)
+        self.assertEqual(
+            [(item["employee"], item["date"].isoformat(), item["message"]) for item in open_shifts],
+            [(
+                "Ron Cline",
+                "2026-12-09",
+                "You've been clocked in 12+ hours since 06:15. Did you forget to clock out?",
+            )],
+        )
+        recent = duty.forgotten_clock_outs([old], now=datetime(2026, 12, 9, 18, 0, tzinfo=duty.PACIFIC))
+        self.assertEqual(recent, [])
+        self.assertEqual(
+            duty.forgotten_clock_outs([old], now=datetime(2026, 12, 9, 19, 0, tzinfo=duty.PACIFIC))[0]["clock_in"],
+            "07:00",
+        )
 
 
 if __name__ == "__main__":

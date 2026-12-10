@@ -406,7 +406,7 @@ def _flight_bits(records):
     return bits
 
 
-def duty_report(duty_records, flights, employees, start, end):
+def duty_report(duty_records, flights, employees, start, end, clock_marks=None):
     """Inspector packet. Daily rows are the latest correction. Originals stay off this list."""
     people = []
     for name in employees or []:
@@ -420,26 +420,63 @@ def duty_report(duty_records, flights, employees, start, end):
         ]
         current.sort(key=lambda record: (str(record.get("Date") or ""), str(record.get("On Duty") or "")))
         days = []
+        covered = set()
         for record in current:
             day = _parse_date(record.get("Date"))
             day_flights = flight_time.filter_flights(flights, name, day, day)
             drove = str(record.get("Drove CMV") or "").strip().upper() == "Y"
+            wrapped = duty_log.clocks_out_before_in(record.get("On Duty"), record.get("Off Duty"))
+            span = None if wrapped else duty_log.same_day_hours(record.get("On Duty"), record.get("Off Duty"))
+            hours = "" if span is None else duty_log.format_hours(span)
             days.append({
                 "date": day.isoformat(),
                 "on": duty_log.format_clock(record.get("On Duty")),
                 "off": duty_log.format_clock(record.get("Off Duty")),
-                "hours": str(record.get("Total On Duty Hours") or ""),
+                "hours": hours,
                 "drove": drove,
                 "truck": str(record.get("Truck") or "").strip() if drove else "",
                 "flights": _flight_bits(day_flights),
                 "corrected": is_corrected(record),
+                "missing": False,
+                "wrapped": wrapped,
             })
+            covered.add(day)
+        for mark in clock_marks or []:
+            if str(mark.get("employee") or "").strip() != name:
+                continue
+            day = mark.get("date")
+            if day is None or day < start or day > end or day in covered:
+                continue
+            if not str(mark.get("clock_in") or "").strip() and not str(mark.get("clock_out") or "").strip():
+                continue
+            days.append({
+                "date": day.isoformat(),
+                "on": duty_log._clock_face(mark.get("clock_in")),
+                "off": duty_log._clock_face(mark.get("clock_out")),
+                "hours": "",
+                "drove": False,
+                "truck": "",
+                "flights": _flight_bits(flight_time.filter_flights(flights, name, day, day)),
+                "corrected": False,
+                "missing": True,
+                "wrapped": False,
+            })
+        days.sort(key=lambda item: item.get("date") or "")
+        open_shifts = [
+            item for item in duty_log.forgotten_from_marks(clock_marks)
+            if item["employee"] == name and start <= item["date"] <= end
+        ]
+        counted_hours = Decimal("0")
+        for item in days:
+            if item.get("hours"):
+                counted_hours += Decimal(item["hours"])
         range_flights = flight_time.filter_flights(flights, name, start, end)
         totals = flight_time.summarize_flights(range_flights)
         as_of = end
+        counted = duty_log.countable_duty_records(mine)
         periods = [
             {"on": record.get("On Duty"), "off": record.get("Off Duty")}
-            for record in duty_log.current_records(mine)
+            for record in counted
             if _parse_date(record.get("Date")) == as_of
         ]
         drove_today = "Y" if any(
@@ -451,11 +488,11 @@ def duty_report(duty_records, flights, employees, start, end):
         if end_row is not None:
             clock_in = {"lat": end_row.get("Clock In Lat") or "", "lon": end_row.get("Clock In Lon") or ""}
             clock_out = {"lat": end_row.get("Clock Out Lat") or "", "lon": end_row.get("Clock Out Lon") or ""}
-        fmcsa, _miles = duty_log.fmcsa_warnings(name, as_of, periods, mine, drove_today, clock_in, clock_out)
+        fmcsa, _miles = duty_log.fmcsa_warnings(name, as_of, periods, counted, drove_today, clock_in, clock_out)
         pilot = duty_log.part135_warnings(
             name,
             datetime(as_of.year, as_of.month, as_of.day, 23, 59, tzinfo=PACIFIC),
-            mine,
+            counted,
             [record for record in flights or [] if str(record.get("Pilot") or "").strip() == name],
         )
         flight_lines = []
@@ -469,9 +506,10 @@ def duty_report(duty_records, flights, employees, start, end):
         people.append({
             "name": name,
             "days": days,
-            "range_hours": duty_log.format_hours(duty_log.on_duty_hours_between(mine, start, end)),
-            "seven": duty_log.format_hours(duty_log.on_duty_hours_between(mine, as_of - timedelta(days=6), as_of)),
-            "eight": duty_log.format_hours(duty_log.on_duty_hours_between(mine, as_of - timedelta(days=7), as_of)),
+            "range_hours": duty_log.format_hours(counted_hours),
+            "seven": duty_log.format_hours(duty_log.on_duty_hours_between(counted, as_of - timedelta(days=6), as_of)),
+            "eight": duty_log.format_hours(duty_log.on_duty_hours_between(counted, as_of - timedelta(days=7), as_of)),
+            "open_shifts": open_shifts,
             "flight_lines": flight_lines,
             "part_lines": part_lines,
             "part135": duty_log.is_part135_pilot(name),
@@ -566,13 +604,22 @@ def build_duty_pdf(report):
     story.append(Spacer(1, 6))
     for person in report.get("people") or []:
         story.append(Paragraph(_esc(person.get("name")), styles["heading"]))
+        for shift in person.get("open_shifts") or []:
+            story.append(Paragraph(_esc(shift.get("employee")) + " — " + _esc(shift.get("message")), styles["red"]))
         header = ["Date", "On – Off", "Hours", "CDL vehicle", "Flight time", "Note"]
         data = [[Paragraph("<b>" + _esc(label) + "</b>", styles["small"]) for label in header]]
         if not person.get("days"):
             data.append([Paragraph("No duty records in this range.", styles["small"]), "", "", "", "", ""])
         for day in person.get("days") or []:
             truck = day.get("truck") or ("no" if not day.get("drove") else "")
-            note = "Corrected. Original kept." if day.get("corrected") else ""
+            if day.get("missing"):
+                note = "Missing duty log"
+            elif day.get("wrapped"):
+                note = duty_log.CLOCK_ORDER_WARNING
+            elif day.get("corrected"):
+                note = "Corrected. Original kept."
+            else:
+                note = ""
             flights = "<br/>".join(_esc(bit) for bit in day.get("flights") or []) or "—"
             data.append([
                 Paragraph(_esc(day.get("date")), styles["small"]),
@@ -580,7 +627,7 @@ def build_duty_pdf(report):
                 Paragraph(_esc(day.get("hours")), styles["small"]),
                 Paragraph(_esc(truck), styles["small"]),
                 Paragraph(flights, styles["small"]),
-                Paragraph(_esc(note), styles["small"]),
+                Paragraph(_esc(note), styles["red"] if day.get("missing") or day.get("wrapped") else styles["small"]),
             ])
         table = Table(data, colWidths=[0.85*inch, 1.05*inch, 0.55*inch, 1.7*inch, 1.35*inch, 1.55*inch])
         table.setStyle(TableStyle([
@@ -750,13 +797,19 @@ def _render_duty(spreadsheet_fn, employees):
         return
     try:
         duty, flights = duty_log._load_history(spreadsheet_fn)
+        clock_marks = duty_log.load_timesheet_clock_marks(spreadsheet_fn())
     except Exception as exc:
         st.error("Could not open duty records: " + str(exc)[:200])
         return
-    report = duty_report(duty, flights, selected, start, end)
+    report = duty_report(duty, flights, selected, start, end, clock_marks)
     st.caption(CORRECTION_NOTE)
     for person in report["people"]:
         st.markdown("**" + person["name"] + "** — " + person["range_hours"] + " h in this range")
+        for shift in person.get("open_shifts") or []:
+            st.error(shift.get("employee") + " — " + shift.get("message"))
+        for day in person.get("days") or []:
+            if day.get("missing"):
+                st.error(day.get("date") + ": Missing duty log. Clock times are on the time sheet.")
         for warning in person["warnings"]:
             if warning["level"] == "warn":
                 st.markdown(
