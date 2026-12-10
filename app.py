@@ -485,7 +485,6 @@ with header_right:
                 st.session_state.employees_selected = None
                 st.session_state.employees_show_calendar = False
                 st.session_state.employees_show_receipts_summary = False
-                st.session_state.employees_show_inspections = False
             st.rerun()
     # Wrapping rows so the header fits a phone-width screen.
     # Order: Pilot, Driver, Emergency, Bulletins Live Two, then the section buttons,
@@ -3935,6 +3934,32 @@ def show_wsda_inspection_checklist(records, year):
         + "</span>",
         unsafe_allow_html=True,
     )
+    if saved.get("saved"):
+        sections = []
+        for heading, citation, items in WSDA_INSPECTION_SECTIONS:
+            sections.append({
+                "heading": heading,
+                "citation": citation,
+                "items": [
+                    {"text": item, "checked": bool(saved["checked"].get(item))}
+                    for item in items
+                ],
+            })
+        done = saved["date"].isoformat() if saved.get("date") else ""
+        import pdf_open
+        pdf_open.show_pdf_download(
+            inspection_reports.build_wsda_pdf({
+                "year": year,
+                "date": done,
+                "inspected_by": saved.get("inspected_by") or "",
+                "aircraft": list(saved.get("aircraft") or []),
+                "sections": sections,
+                "footer": WSDA_INSPECTION_FOOTER,
+            }),
+            "CVH_WSDA_Inspection_" + str(year) + ".pdf",
+            "Print saved checklist",
+            preview=False,
+        )
     gen = int(st.session_state.get("wsda_form_gen_" + str(year)) or 0)
     prefix = "wsda_" + str(year) + "_" + str(gen) + "_"
     today = datetime.now(ZoneInfo("America/Los_Angeles")).date()
@@ -10368,74 +10393,6 @@ def show_employee_section_switch(selected):
     return section
 
 
-def _inspection_wsda_saved():
-    """Saved WSDA checklists, newest year first. Blank when Yearly Items cannot be read."""
-    try:
-        records = load_yearly_item_records_readonly()
-    except Exception as exc:
-        return [], "Could not open Yearly Items: " + str(exc)[:200]
-    years = []
-    seen = set()
-    for record in records or []:
-        if _cell(record.get("Group")) != WSDA_INSPECTION_GROUP:
-            continue
-        year = yearly_item_year_value(record)
-        if year is None or year in seen:
-            continue
-        seen.add(year)
-        years.append(year)
-    years.sort(reverse=True)
-    saved = []
-    for year in years:
-        fields = wsda_saved_fields(records, year)
-        if not fields.get("saved"):
-            continue
-        sections = []
-        for heading, citation, items in WSDA_INSPECTION_SECTIONS:
-            sections.append({
-                "heading": heading,
-                "citation": citation,
-                "items": [
-                    {"text": item, "checked": bool(fields["checked"].get(item))}
-                    for item in items
-                ],
-            })
-        inspected = fields.get("inspected_by") or ""
-        done = fields["date"].isoformat() if fields.get("date") else ""
-        label = str(year)
-        if inspected:
-            label += " — " + inspected
-        if done:
-            label += " — " + done
-        saved.append({
-            "year": year,
-            "date": done,
-            "inspected_by": inspected,
-            "aircraft": list(fields.get("aircraft") or []),
-            "sections": sections,
-            "footer": WSDA_INSPECTION_FOOTER,
-            "label": label,
-        })
-    return saved, ""
-
-
-def _inspection_blank_wsda():
-    path = _bundled_file_path(WSDA_INSPECTION_PDF_NAME)
-    if path is None:
-        return None
-    return path.read_bytes()
-
-
-def show_inspection_reports():
-    """Duty packet, aircraft inspections, and a saved WSDA checklist."""
-    inspection_reports.render_reports(
-        _gsheets_spreadsheet,
-        list(EMPLOYEES),
-        _inspection_wsda_saved,
-        _inspection_blank_wsda(),
-    )
-
-
 def show_employees_page():
     """Employee buttons at the top, Calendar below, and per-person pages."""
     timesheet_verified_pin_employee()
@@ -10454,7 +10411,6 @@ def show_employees_page():
                     st.session_state.employees_show_receipts_summary = False
                     st.session_state.employees_show_flight_time = False
                     st.session_state.employees_show_duty = False
-                    st.session_state.employees_show_inspections = False
                     st.session_state.employees_section = "Time Sheet"
                     st.rerun()
 
@@ -10467,7 +10423,6 @@ def show_employees_page():
             st.session_state.employees_show_receipts_summary = False
             st.session_state.employees_show_flight_time = False
             st.session_state.employees_show_duty = False
-            st.session_state.employees_show_inspections = False
             st.session_state.employees_selected = None
             st.rerun()
     with sum_col:
@@ -10478,7 +10433,6 @@ def show_employees_page():
             st.session_state.employees_show_calendar = False
             st.session_state.employees_show_flight_time = False
             st.session_state.employees_show_duty = False
-            st.session_state.employees_show_inspections = False
             st.session_state.employees_selected = None
             st.rerun()
 
@@ -10486,16 +10440,6 @@ def show_employees_page():
     flight_label = ("● " if show_flights else "") + "Flight Time"
     if st.button(flight_label, key="employees_flight_time", use_container_width=True, type="primary"):
         st.session_state.employees_show_flight_time = True
-        st.session_state.employees_show_inspections = False
-        st.session_state.employees_show_calendar = False
-        st.session_state.employees_show_receipts_summary = False
-        st.session_state.employees_selected = None
-        st.rerun()
-    show_inspections = bool(st.session_state.get("employees_show_inspections"))
-    insp_label = ("● " if show_inspections else "") + "Inspection reports"
-    if st.button(insp_label, key="employees_inspections", use_container_width=True, type="primary"):
-        st.session_state.employees_show_inspections = True
-        st.session_state.employees_show_flight_time = False
         st.session_state.employees_show_calendar = False
         st.session_state.employees_show_receipts_summary = False
         st.session_state.employees_selected = None
@@ -10512,12 +10456,6 @@ def show_employees_page():
             st.session_state.employees_show_flight_time = False
             st.rerun()
         flight_time.render_flight_totals(_gsheets_spreadsheet)
-        return
-    if show_inspections:
-        if st.button("Back", key="employees_inspections_back", use_container_width=True):
-            st.session_state.employees_show_inspections = False
-            st.rerun()
-        show_inspection_reports()
         return
 
     if selected:
@@ -13248,7 +13186,6 @@ if st.session_state.current_mode == "Pilot":
             st.session_state.employees_show_calendar = False
             st.session_state.employees_show_duty = False
             st.session_state.employees_show_flight_time = False
-            st.session_state.employees_show_inspections = False
             st.session_state.employees_show_receipts_summary = False
             st.session_state.employees_section = "Time Sheet"
 

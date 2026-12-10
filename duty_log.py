@@ -15,7 +15,7 @@ import flight_time
 
 PACIFIC = ZoneInfo("America/Los_Angeles")
 
-# Part 135 duty and rest. Carl Mulvaney logs flight time and is not on this list.
+# Part 135 duty and rest. Skylar Fingerle and Carl Mulvaney log flight time and are not on this list.
 PART135_PILOTS = ["Ron Cline", "Anthony Root"]
 COMMERCIAL_PARTS = ("135", "137")
 FLIGHT_24H_LIMIT = Decimal("8")

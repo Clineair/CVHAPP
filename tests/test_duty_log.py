@@ -57,6 +57,7 @@ class PilotDutyTests(unittest.TestCase):
     def test_part135_uses_clocks_for_ron_and_anthony_only(self):
         self.assertEqual(duty.PART135_PILOTS, ["Ron Cline", "Anthony Root"])
         self.assertFalse(duty.is_part135_pilot("Carl Mulvaney"))
+        self.assertFalse(duty.is_part135_pilot("Skylar Fingerle"))
         when = datetime(2026, 12, 9, 21, 30, tzinfo=PACIFIC)
         long_day = duty.duty_rows_from_marks([
             {"employee": "Ron Cline", "date": date(2026, 12, 9), "clock_in": "2026-12-09 06:00:00", "clock_out": "2026-12-09 21:00:00"},

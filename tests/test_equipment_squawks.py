@@ -6619,9 +6619,22 @@ class HeaderAndEquipmentPageTests(unittest.TestCase):
 
             at.button(key="nav_employees").click().run()
             self.assertFalse(any(b.label == "Duty Compliance" for b in at.button))
-            at.button(key="employees_inspections").click().run()
+            visible = " ".join(
+                (getattr(item, "label", None) or getattr(item, "value", None) or "")
+                for group in (at.button, at.subheader, at.title, at.caption, at.markdown)
+                for item in group
+            )
+            self.assertNotIn("Inspection reports", visible)
+            self.assertFalse(any((b.key or "") == "employees_inspections" for b in at.button))
+            at.button(key="employees_flight_time").click().run()
             self.assertFalse(list(at.exception))
             self.assertFalse(any(message in (item.value or "") for item in at.error))
+            flight_visible = " ".join(
+                (getattr(item, "label", None) or getattr(item, "value", None) or "")
+                for group in (at.button, at.subheader, at.title, at.caption, at.markdown)
+                for item in group
+            )
+            self.assertNotIn("Inspection reports", flight_visible)
 
             next(b for b in at.button if b.label == "🚁 Pilot").click().run()
             next(t for t in at.time_input if t.label == "Clock out for " + started_day.isoformat()).set_value(time(17, 30))
