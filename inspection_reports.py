@@ -1,4 +1,4 @@
-"""Printable inspection reports: duty records, aircraft inspections, and WSDA.
+"""Printable inspection reports: aircraft inspections and WSDA.
 
 Aircraft inspections live on their own sheet and start empty. Nothing here
 invents annual dates, hobbs times, or airworthiness directives.
@@ -13,7 +13,6 @@ from decimal import Decimal
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-import duty_log
 import flight_time
 
 PACIFIC = ZoneInfo("America/Los_Angeles")
@@ -38,9 +37,6 @@ INSPECTION_COLUMNS = (
 
 HUNDRED_HOUR = Decimal("100")
 ANNUAL_MONTHS = 12
-CORRECTION_NOTE = (
-    "Corrected entries are marked. The original rows stay on the Duty Log and are not deleted."
-)
 COMPANY = "Central Valley Helicopters"
 
 
@@ -54,11 +50,26 @@ def logo_path():
 
 
 def format_timestamp(when=None):
-    return duty_log.format_timestamp(when)
+    when = when or datetime.now(PACIFIC)
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=PACIFIC)
+    else:
+        when = when.astimezone(PACIFIC)
+    return when.strftime("%Y-%m-%d %H:%M:%S")
 
 
 def _parse_date(value):
-    return duty_log._parse_date(value)
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    text = str(value or "").strip()
+    if not text:
+        return None
+    try:
+        return date.fromisoformat(text[:10])
+    except ValueError:
+        return None
 
 
 def _parse_number(value):
@@ -389,142 +400,6 @@ def due_lines(status, items, flights, aircraft, today=None):
     return lines
 
 
-def is_corrected(record):
-    return str(record.get("Record Kind") or "").strip() == "Edit" or bool(str(record.get("Corrects") or "").strip())
-
-
-def _flight_bits(records):
-    bits = []
-    for record in records or []:
-        bits.append(
-            str(record.get("Aircraft") or "").strip()
-            + " "
-            + flight_time.format_hours(record.get("Hours") or 0)
-            + " h Part "
-            + str(record.get("FAR Part") or "").strip()
-        )
-    return bits
-
-
-def duty_report(duty_records, flights, employees, start, end, clock_marks=None):
-    """Inspector packet. Daily rows are the latest correction. Originals stay off this list."""
-    people = []
-    for name in employees or []:
-        name = " ".join(str(name or "").split())
-        if not name:
-            continue
-        mine = [record for record in duty_records or [] if str(record.get("Employee") or "").strip() == name]
-        current = [
-            record for record in duty_log.current_records(mine)
-            if (_parse_date(record.get("Date")) is not None and start <= _parse_date(record.get("Date")) <= end)
-        ]
-        current.sort(key=lambda record: (str(record.get("Date") or ""), str(record.get("On Duty") or "")))
-        days = []
-        covered = set()
-        for record in current:
-            day = _parse_date(record.get("Date"))
-            day_flights = flight_time.filter_flights(flights, name, day, day)
-            drove = str(record.get("Drove CMV") or "").strip().upper() == "Y"
-            wrapped = duty_log.clocks_out_before_in(record.get("On Duty"), record.get("Off Duty"))
-            span = None if wrapped else duty_log.same_day_hours(record.get("On Duty"), record.get("Off Duty"))
-            hours = "" if span is None else duty_log.format_hours(span)
-            days.append({
-                "date": day.isoformat(),
-                "on": duty_log.format_clock(record.get("On Duty")),
-                "off": duty_log.format_clock(record.get("Off Duty")),
-                "hours": hours,
-                "drove": drove,
-                "truck": str(record.get("Truck") or "").strip() if drove else "",
-                "flights": _flight_bits(day_flights),
-                "corrected": is_corrected(record),
-                "missing": False,
-                "wrapped": wrapped,
-            })
-            covered.add(day)
-        for mark in clock_marks or []:
-            if str(mark.get("employee") or "").strip() != name:
-                continue
-            day = mark.get("date")
-            if day is None or day < start or day > end or day in covered:
-                continue
-            if not str(mark.get("clock_in") or "").strip() and not str(mark.get("clock_out") or "").strip():
-                continue
-            days.append({
-                "date": day.isoformat(),
-                "on": duty_log._clock_face(mark.get("clock_in")),
-                "off": duty_log._clock_face(mark.get("clock_out")),
-                "hours": "",
-                "drove": False,
-                "truck": "",
-                "flights": _flight_bits(flight_time.filter_flights(flights, name, day, day)),
-                "corrected": False,
-                "missing": True,
-                "wrapped": False,
-            })
-        days.sort(key=lambda item: item.get("date") or "")
-        open_shifts = [
-            item for item in duty_log.forgotten_from_marks(clock_marks)
-            if item["employee"] == name and start <= item["date"] <= end
-        ]
-        counted_hours = Decimal("0")
-        for item in days:
-            if item.get("hours"):
-                counted_hours += Decimal(item["hours"])
-        range_flights = flight_time.filter_flights(flights, name, start, end)
-        totals = flight_time.summarize_flights(range_flights)
-        as_of = end
-        counted = duty_log.countable_duty_records(mine)
-        periods = [
-            {"on": record.get("On Duty"), "off": record.get("Off Duty")}
-            for record in counted
-            if _parse_date(record.get("Date")) == as_of
-        ]
-        drove_today = "Y" if any(
-            str(record.get("Drove CMV") or "").strip().upper() == "Y" and _parse_date(record.get("Date")) == as_of
-            for record in duty_log.current_records(mine)
-        ) else "N"
-        end_row = next((record for record in duty_log.current_records(mine) if _parse_date(record.get("Date")) == as_of), None)
-        clock_in = clock_out = None
-        if end_row is not None:
-            clock_in = {"lat": end_row.get("Clock In Lat") or "", "lon": end_row.get("Clock In Lon") or ""}
-            clock_out = {"lat": end_row.get("Clock Out Lat") or "", "lon": end_row.get("Clock Out Lon") or ""}
-        fmcsa, _miles = duty_log.fmcsa_warnings(name, as_of, periods, counted, drove_today, clock_in, clock_out)
-        pilot = duty_log.part135_warnings(
-            name,
-            datetime(as_of.year, as_of.month, as_of.day, 23, 59, tzinfo=PACIFIC),
-            counted,
-            [record for record in flights or [] if str(record.get("Pilot") or "").strip() == name],
-        )
-        flight_lines = []
-        for aircraft, hours in totals["by_aircraft"].items():
-            if hours:
-                flight_lines.append(aircraft + " " + flight_time.format_hours(hours) + " h")
-        part_lines = []
-        for part, hours in totals["by_part"].items():
-            if hours:
-                part_lines.append("Part " + part + " " + flight_time.format_hours(hours) + " h")
-        people.append({
-            "name": name,
-            "days": days,
-            "range_hours": duty_log.format_hours(counted_hours),
-            "seven": duty_log.format_hours(duty_log.on_duty_hours_between(counted, as_of - timedelta(days=6), as_of)),
-            "eight": duty_log.format_hours(duty_log.on_duty_hours_between(counted, as_of - timedelta(days=7), as_of)),
-            "open_shifts": open_shifts,
-            "flight_lines": flight_lines,
-            "part_lines": part_lines,
-            "part135": duty_log.is_part135_pilot(name),
-            "warnings": [{"level": level, "message": message} for level, message in list(fmcsa) + list(pilot)],
-        })
-    return {
-        "start": start.isoformat(),
-        "end": end.isoformat(),
-        "people": people,
-        "correction_note": CORRECTION_NOTE,
-        "retention": duty_log.RETENTION_NOTE,
-        "certification": duty_log.CERTIFICATION_TEXT,
-    }
-
-
 def _esc(value):
     text = str(value if value is not None else "")
     return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\n", "<br/>")
@@ -590,85 +465,6 @@ def _build(story, title):
     buf, doc = _document(title)
     doc.build(story, onFirstPage=_draw_letterhead, onLaterPages=_draw_letterhead)
     return buf.getvalue()
-
-
-def build_duty_pdf(report):
-    """One or more letter pages. Warn lines and nothing else are printed in red."""
-    from reportlab.lib import colors
-    from reportlab.lib.units import inch
-    from reportlab.platypus import Paragraph, Spacer, Table, TableStyle
-
-    styles = _styles()
-    story = [Paragraph("Duty records", styles["title"])]
-    story.append(Paragraph(_esc(report.get("start")) + " through " + _esc(report.get("end")), styles["body"]))
-    story.append(Spacer(1, 6))
-    for person in report.get("people") or []:
-        story.append(Paragraph(_esc(person.get("name")), styles["heading"]))
-        for shift in person.get("open_shifts") or []:
-            story.append(Paragraph(_esc(shift.get("employee")) + " — " + _esc(shift.get("message")), styles["red"]))
-        header = ["Date", "On – Off", "Hours", "CDL vehicle", "Flight time", "Note"]
-        data = [[Paragraph("<b>" + _esc(label) + "</b>", styles["small"]) for label in header]]
-        if not person.get("days"):
-            data.append([Paragraph("No duty records in this range.", styles["small"]), "", "", "", "", ""])
-        for day in person.get("days") or []:
-            truck = day.get("truck") or ("no" if not day.get("drove") else "")
-            if day.get("missing"):
-                note = "Missing duty log"
-            elif day.get("wrapped"):
-                note = duty_log.CLOCK_ORDER_WARNING
-            elif day.get("corrected"):
-                note = "Corrected. Original kept."
-            else:
-                note = ""
-            flights = "<br/>".join(_esc(bit) for bit in day.get("flights") or []) or "—"
-            data.append([
-                Paragraph(_esc(day.get("date")), styles["small"]),
-                Paragraph(_esc(day.get("on")) + "–" + _esc(day.get("off")), styles["small"]),
-                Paragraph(_esc(day.get("hours")), styles["small"]),
-                Paragraph(_esc(truck), styles["small"]),
-                Paragraph(flights, styles["small"]),
-                Paragraph(_esc(note), styles["red"] if day.get("missing") or day.get("wrapped") else styles["small"]),
-            ])
-        table = Table(data, colWidths=[0.85*inch, 1.05*inch, 0.55*inch, 1.7*inch, 1.35*inch, 1.55*inch])
-        table.setStyle(TableStyle([
-            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#f3f4f6")),
-            ("GRID", (0, 0), (-1, -1), 0.25, colors.HexColor("#d1d5db")),
-            ("VALIGN", (0, 0), (-1, -1), "TOP"),
-            ("LEFTPADDING", (0, 0), (-1, -1), 3),
-            ("RIGHTPADDING", (0, 0), (-1, -1), 3),
-            ("TOPPADDING", (0, 0), (-1, -1), 2),
-            ("BOTTOMPADDING", (0, 0), (-1, -1), 2),
-        ]))
-        story.append(table)
-        story.append(Spacer(1, 6))
-        story.append(Paragraph(
-            "On duty in this range: " + _esc(person.get("range_hours")) + " h. "
-            + "As of " + _esc(report.get("end")) + ": "
-            + _esc(person.get("seven")) + " h in 7 days, "
-            + _esc(person.get("eight")) + " h in 8 days.",
-            styles["body"],
-        ))
-        flight_text = ", ".join(person.get("flight_lines") or []) or "No flight time in this range."
-        part_text = ", ".join(person.get("part_lines") or [])
-        story.append(Paragraph("Flight time by aircraft: " + _esc(flight_text), styles["body"]))
-        if part_text:
-            story.append(Paragraph("Flight time by FAR part: " + _esc(part_text), styles["body"]))
-        if person.get("part135"):
-            story.append(Paragraph("Part 135", styles["heading"]))
-        else:
-            story.append(Paragraph("Part 135 limits are not checked for this employee.", styles["body"]))
-        for warning in person.get("warnings") or []:
-            style = styles["red"] if warning.get("level") == "warn" else styles["body"]
-            story.append(Paragraph(_esc(warning.get("message")), style))
-        story.append(Spacer(1, 8))
-        story.append(Paragraph(_esc(report.get("certification")), styles["body"]))
-        story.append(Spacer(1, 14))
-        story.append(Paragraph("Signature: ______________________________ &nbsp;&nbsp; Date: ______________", styles["body"]))
-        story.append(Paragraph("Printed name: " + _esc(person.get("name")), styles["body"]))
-        story.append(Spacer(1, 8))
-    story.append(Paragraph(_esc(report.get("correction_note")), styles["small"]))
-    story.append(Paragraph(_esc(report.get("retention")), styles["small"]))
-    return _build(story, "Duty records")
 
 
 def aircraft_report(records, flights, aircraft_list, today=None):
@@ -747,78 +543,23 @@ def build_wsda_pdf(checklist):
 
 
 def render_reports(spreadsheet_fn, employees, wsda_loader, blank_checklist):
-    """The Inspection reports page. Three reports, each with a PDF download."""
+    """Aircraft inspections and a saved WSDA checklist."""
     import streamlit as st
-    import pdf_open
 
     st.subheader("Inspection reports")
-    st.caption("Print a duty packet, aircraft inspections, or a saved WSDA checklist.")
+    st.caption("Print aircraft inspections or a saved WSDA checklist.")
     which = st.segmented_control(
         "Report",
-        ["Duty records", "Aircraft inspections", "WSDA checklist"],
-        default="Duty records",
+        ["Aircraft inspections", "WSDA checklist"],
+        default="Aircraft inspections",
         key="inspection_report_kind",
         required=False,
         wrap=True,
     )
-    if which == "Aircraft inspections":
-        _render_aircraft(spreadsheet_fn)
-        return
     if which == "WSDA checklist":
         _render_wsda(wsda_loader, blank_checklist)
         return
-    _render_duty(spreadsheet_fn, employees)
-
-
-def _render_duty(spreadsheet_fn, employees):
-    import streamlit as st
-    import pdf_open
-
-    st.markdown("**Employees**")
-    selected = []
-    for name in employees or []:
-        if st.checkbox(name, key="insp_emp_" + name.replace(" ", "_")):
-            selected.append(name)
-    today = datetime.now(PACIFIC).date()
-    if "insp_duty_from" not in st.session_state:
-        st.session_state["insp_duty_from"] = today - timedelta(days=7)
-    if "insp_duty_through" not in st.session_state:
-        st.session_state["insp_duty_through"] = today
-    start_col, end_col = st.columns(2)
-    with start_col:
-        start = st.date_input("From", key="insp_duty_from")
-    with end_col:
-        end = st.date_input("Through", key="insp_duty_through")
-    if not selected:
-        st.caption("Choose at least one employee.")
-        return
-    if start is None or end is None or start > end:
-        st.caption("The From date has to be on or before Through.")
-        return
-    try:
-        duty, flights = duty_log._load_history(spreadsheet_fn)
-        clock_marks = duty_log.load_timesheet_clock_marks(spreadsheet_fn())
-    except Exception as exc:
-        st.error("Could not open duty records: " + str(exc)[:200])
-        return
-    report = duty_report(duty, flights, selected, start, end, clock_marks)
-    st.caption(CORRECTION_NOTE)
-    for person in report["people"]:
-        st.markdown("**" + person["name"] + "** — " + person["range_hours"] + " h in this range")
-        for shift in person.get("open_shifts") or []:
-            st.error(shift.get("employee") + " — " + shift.get("message"))
-        for day in person.get("days") or []:
-            if day.get("missing"):
-                st.error(day.get("date") + ": Missing duty log. Clock times are on the time sheet.")
-        for warning in person["warnings"]:
-            if warning["level"] == "warn":
-                st.markdown(
-                    "<span style='color:#b91c1c;font-weight:600'>" + _esc(warning["message"]) + "</span>",
-                    unsafe_allow_html=True,
-                )
-    pdf = build_duty_pdf(report)
-    names = "-".join(name.split()[-1] for name in selected) or "duty"
-    pdf_open.show_pdf_download(pdf, "CVH_Duty_Records_" + names + "_" + start.isoformat() + ".pdf", preview=False)
+    _render_aircraft(spreadsheet_fn)
 
 
 def _render_aircraft(spreadsheet_fn):
@@ -830,7 +571,10 @@ def _render_aircraft(spreadsheet_fn):
         if spreadsheet is not None:
             ensure_inspection_worksheet(spreadsheet)
         records = load_inspection_records(spreadsheet) if spreadsheet is not None else []
-        _duty, flights = duty_log._load_history(spreadsheet_fn)
+        try:
+            flights = flight_time.load_flight_records(spreadsheet) if spreadsheet is not None else []
+        except Exception:
+            flights = []
     except Exception as exc:
         st.error("Could not open aircraft inspections: " + str(exc)[:200])
         records = []

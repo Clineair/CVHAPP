@@ -5510,14 +5510,7 @@ class HeaderAndEquipmentPageTests(unittest.TestCase):
             self.assertTrue(any(b.label == "No flight time today" for b in at.button))
             at.button(key=[b.key for b in at.button if b.label == "No flight time today"][0]).click().run()
             self.assertFalse(list(at.exception))
-            md = " ".join(m.value or "" for m in at.markdown)
-            self.assertIn("On duty ", md)
-            self.assertIn("Off duty ", md)
-            self.assertNotIn("Stop sharing your location", md)
-            next(widget for widget in at.segmented_control if widget.label == "Drove a CDL vehicle today?").set_value("No").run()
-            next(widget for widget in at.checkbox if "I confirm" in (widget.label or "")).set_value(True).run()
-            next(b for b in at.button if b.label == "Clock out").click().run()
-            self.assertFalse(list(at.exception))
+            self.assertFalse(any(widget.label == "Drove a CDL vehicle today?" for widget in at.segmented_control))
             md = " ".join(m.value or "" for m in at.markdown)
             self.assertIn("Stop sharing your location", md)
             self.assertIn("Clock-in location", md)
@@ -5541,15 +5534,8 @@ class HeaderAndEquipmentPageTests(unittest.TestCase):
             self.assertEqual(row[header.index(day + " Clock Out Lat")], "47.600000")
             self.assertEqual(row[header.index(day + " Clock Out Accuracy")], "8")
             self.assertNotIn("query=", stop.proto.url)
-            self.assertEqual(set(book.sheets) - {"Sheet1", "Time Sheets", "Duty Log"}, set())
-            duty_sheet = book.sheets["Duty Log"]
-            duty_header = duty_sheet.rows[0]
-            duty_row = duty_sheet.rows[1]
-            self.assertEqual(duty_row[duty_header.index("Employee")], "Carl Mulvaney")
-            self.assertEqual(duty_row[duty_header.index("On Duty")], row[header.index(day + " Clock In Time")][11:16])
-            self.assertEqual(duty_row[duty_header.index("Off Duty")], row[header.index(day + " Clock Out Time")][11:16])
-            self.assertEqual(duty_row[duty_header.index("Drove CMV")], "N")
-            self.assertEqual(duty_row[duty_header.index("Clock In Lat")], "47.600000")
+            self.assertNotIn("Duty Log", book.sheets)
+            self.assertEqual(set(book.sheets) - {"Sheet1", "Time Sheets", "Flight Time"}, set())
 
             at.session_state["_timesheet_location_mock"] = {"error": {"code": 1, "message": "denied"}}
             at.button(key="employee_btn_Ron_Cline").click().run()
@@ -5567,10 +5553,7 @@ class HeaderAndEquipmentPageTests(unittest.TestCase):
             next(b for b in at.button if (b.key or "").endswith("clock_out_start")).click().run()
             next(b for b in at.button if b.label == "No flight time today").click().run()
             self.assertFalse(list(at.exception))
-            next(widget for widget in at.segmented_control if widget.label == "Drove a CDL vehicle today?").set_value("No").run()
-            next(widget for widget in at.checkbox if "I confirm" in (widget.label or "")).set_value(True).run()
-            next(b for b in at.button if b.label == "Clock out").click().run()
-            self.assertFalse(list(at.exception))
+            self.assertFalse(any(widget.label == "Drove a CDL vehicle today?" for widget in at.segmented_control))
             ron_sheet = at.session_state["_workbook"].sheets["Time Sheets"]
             ron_header = ron_sheet.rows[0]
             ron_row = ron_sheet.rows[-1]
@@ -6213,9 +6196,9 @@ class HeaderAndEquipmentPageTests(unittest.TestCase):
             self.assertIn(">Mon 12/07</td><td class='num' style=''>8</td>", md)
             self.assertIn(">Tues 12/08</td><td class='num' style=''>7</td>", md)
             self.assertIn(">Wed 12/09</td><td class='num' style=''>8</td>", md)
-            self.assertNotIn("Duty time: hrs", md)
-            self.assertNotIn("Duty time:  hrs", md)
-            self.assertIn("Duty time: —", md)
+            self.assertNotIn("Hours: hrs", md)
+            self.assertNotIn("Hours:  hrs", md)
+            self.assertIn("Hours: —", md)
             cvh = next(t for t in at.text_input if t.label == "CVH # work hours")
             self.assertEqual(cvh.value, "0.23")
 
@@ -6227,7 +6210,7 @@ class HeaderAndEquipmentPageTests(unittest.TestCase):
             self.assertEqual(clock_out.value, time(16, 0))
             self.assertEqual(next(t for t in at.text_input if t.label == "CVH # work hours").value, "8")
             md = " ".join(m.value or "" for m in at.markdown)
-            self.assertIn("Duty time: 9 hrs", md)
+            self.assertIn("Hours: 9 hrs", md)
             self.assertIn(">Mon 12/07</td><td class='num' style=''>8</td>", md)
 
             next(t for t in at.text_input if t.label == "Initials (required before email)").set_value("RC")
@@ -6269,7 +6252,8 @@ class HeaderAndEquipmentPageTests(unittest.TestCase):
             next(d for d in at.date_input if d.label == "Week of (Sunday's Date)").set_value(date(2026, 11, 8)).run()
             self.assertFalse(list(at.exception))
             captions = " ".join(c.value or "" for c in at.caption)
-            self.assertIn("No duty log for this day yet.", captions)
+            self.assertIn("24-hour time (5:30 PM = 17:30).", captions)
+            self.assertNotIn("No duty log", captions)
 
             def clock(day, kind):
                 suffix = day + "_clock_" + kind
@@ -6372,7 +6356,7 @@ class HeaderAndEquipmentPageTests(unittest.TestCase):
             self.assertFalse(list(at.exception))
             cvh = next(t for t in at.text_input if (t.key or "").endswith("Sun_CVH") and "2026-11-08" in (t.key or ""))
             self.assertEqual(cvh.value, "8.5")
-            self.assertIn("Duty time: 8.5 hrs", " ".join(m.value or "" for m in at.markdown))
+            self.assertIn("Hours: 8.5 hrs", " ".join(m.value or "" for m in at.markdown))
             clock("out").set_value(time(17, 0)).run()
             cvh = next(t for t in at.text_input if (t.key or "").endswith("Sun_CVH") and "2026-11-08" in (t.key or ""))
             self.assertEqual(cvh.value, "9")
@@ -6382,9 +6366,9 @@ class HeaderAndEquipmentPageTests(unittest.TestCase):
             clock("out").set_value(time(18, 0)).run()
             cvh = next(t for t in at.text_input if (t.key or "").endswith("Sun_CVH") and "2026-11-08" in (t.key or ""))
             self.assertEqual(cvh.value, "10")
-            self.assertIn("Duty time: 10 hrs", " ".join(m.value or "" for m in at.markdown))
-            next(c for c in at.checkbox if c.label == "Add duty log").set_value(True).run()
-            next(s for s in at.segmented_control if s.label == "Drove a CDL vehicle today?").set_value("No").run()
+            self.assertIn("Hours: 10 hrs", " ".join(m.value or "" for m in at.markdown))
+            self.assertFalse(any(c.label == "Add duty log" for c in at.checkbox))
+            self.assertFalse(any(s.label == "Drove a CDL vehicle today?" for s in at.segmented_control))
             next(t for t in at.text_input if t.label == "Work location" and (t.key or "").endswith("Sun_Location")).set_value("Shop")
             next(t for t in at.text_input if t.label == "Forestry #  work hours" and (t.key or "").endswith("Sun_Forestry")).set_value("1")
             next(n for n in at.number_input if n.label == "Vacation Hours" and (n.key or "").endswith("Sun_Vacation")).set_value(2)
@@ -6399,38 +6383,7 @@ class HeaderAndEquipmentPageTests(unittest.TestCase):
             self.assertEqual(row[header.index("Sun Forestry Hours")], "1")
             self.assertEqual(row[header.index("Sun Vacation Hours")], "2")
             self.assertEqual(row[header.index("Mon Forestry Hours")], "")
-            duty_header = book.sheets["Duty Log"].rows[0]
-            duty_row = book.sheets["Duty Log"].rows[1]
-            self.assertEqual(duty_row[duty_header.index("On Duty")], "08:00")
-            self.assertEqual(duty_row[duty_header.index("Off Duty")], "18:00")
-            self.assertEqual(duty_row[duty_header.index("Drove CMV")], "N")
-            self.assertEqual(duty_row[duty_header.index("Record Kind")], "Original")
-            next(t for t in at.time_input if t.label == "Duty off").set_value(time(17, 30))
-            next(s for s in at.segmented_control if s.label == "Drove a CDL vehicle today?").set_value("Yes").run()
-            next(s for s in at.segmented_control if s.label == "Vehicle").set_value(["Heli4"]).run()
-            next(b for b in at.button if b.label == "Save week").click().run()
-            self.assertFalse(list(at.exception))
-            next(s for s in at.segmented_control if s.label == "Day").set_value("Mon").run()
-            mon_in = next(t for t in at.time_input if (t.key or "").endswith("Mon_clock_in"))
-            mon_out = next(t for t in at.time_input if (t.key or "").endswith("Mon_clock_out"))
-            mon_in.set_value(time(9, 0))
-            mon_out.set_value(time(15, 0)).run()
-            self.assertTrue(any(c.label == "Add duty log" for c in at.checkbox))
-            next(b for b in at.button if b.label == "Save week").click().run()
-            self.assertFalse(list(at.exception))
-            import duty_log
-            import inspection_reports
-            marks = duty_log.load_timesheet_clock_marks(book)
-            duty_rows = duty_log.load_duty_records(book)
-            report = inspection_reports.duty_report(
-                duty_rows, [], ["Ron Cline"], date(2026, 11, 8), date(2026, 11, 14), marks,
-            )
-            days = {item["date"]: item for item in report["people"][0]["days"]}
-            self.assertEqual(days["2026-11-08"]["off"], "17:30")
-            self.assertEqual(days["2026-11-08"]["truck"], "Heli4")
-            self.assertTrue(days["2026-11-08"]["corrected"])
-            self.assertTrue(days["2026-11-09"]["missing"])
-            self.assertNotEqual(days["2026-11-08"]["hours"], "22.50")
+            self.assertNotIn("Duty Log", book.sheets)
         finally:
             secrets_singleton._programmatic_secrets = previous
             secrets_singleton._secrets = None
@@ -6604,18 +6557,13 @@ class HeaderAndEquipmentPageTests(unittest.TestCase):
             at.run()
             message = "You've been clocked in 12+ hours since 07:00. Did you forget to clock out?"
             self.assertTrue(any(message in (item.value or "") for item in at.error))
+            self.assertFalse(any(b.label == "Duty Compliance" for b in at.button))
 
             at.button(key="nav_employees").click().run()
-            at.button(key="employees_duty").click().run()
-            self.assertFalse(list(at.exception))
-            self.assertTrue(any("Carl Mulvaney — " + message in (item.value or "") for item in at.error))
-
-            at.button(key="employees_duty_back").click().run()
+            self.assertFalse(any(b.label == "Duty Compliance" for b in at.button))
             at.button(key="employees_inspections").click().run()
-            next(c for c in at.checkbox if c.label == "Carl Mulvaney").set_value(True).run()
             self.assertFalse(list(at.exception))
-            self.assertTrue(any(message in (item.value or "") for item in at.error))
-            self.assertTrue(any("Missing duty log" in (item.value or "") for item in at.error))
+            self.assertFalse(any(message in (item.value or "") for item in at.error))
 
             next(b for b in at.button if b.label == "🚁 Pilot").click().run()
             next(t for t in at.time_input if t.label == "Clock out for " + started_day.isoformat()).set_value(time(17, 30))
@@ -6633,9 +6581,6 @@ class HeaderAndEquipmentPageTests(unittest.TestCase):
             self.assertFalse(any(message in (item.value or "") for item in at.error))
 
             next(b for b in at.button if b.label == "🚁 Pilot").click().run()
-            self.assertFalse(any(message in (item.value or "") for item in at.error))
-            at.button(key="nav_employees").click().run()
-            at.button(key="employees_duty").click().run()
             self.assertFalse(any(message in (item.value or "") for item in at.error))
         finally:
             secrets_singleton._programmatic_secrets = previous
