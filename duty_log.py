@@ -136,6 +136,20 @@ def _parse_stamp(value):
     return parsed
 
 
+def clock_to_time(value):
+    """A time-of-day from HH:MM or a datetime.time. None when blank."""
+    if isinstance(value, time):
+        return value.replace(second=0, microsecond=0)
+    text = format_clock(value)
+    if not text or ":" not in text:
+        return None
+    hour, minute = text.split(":", 1)
+    try:
+        return time(int(hour), int(minute[:2]))
+    except ValueError:
+        return None
+
+
 def clock_minutes(value):
     text = format_clock(value)
     if not text or ":" not in text:
@@ -334,7 +348,7 @@ def rest_periods_24h(records, start_day, end_day):
 def commercial_flight_hours(flights, start, end):
     """Part 135 and Part 137 hours with a clock-out inside the window."""
     total = Decimal(0)
-    for record in flights or []:
+    for record in flight_time.current_flights(flights or []):
         part = str(record.get("FAR Part") or "").strip()
         if part not in COMMERCIAL_PARTS:
             continue
@@ -651,6 +665,81 @@ def duty_csv(records, notes):
 
 
 MISSING_CLOCK_IN_NOTE = "No clock-in was found for today. Enter the on-duty and off-duty times."
+
+
+def clocks_differ_from_stamps(clock_on, clock_off, stamp_on, stamp_off):
+    """True when a clock field was set to a time that is not already on that stamp."""
+    def changed(clock, stamp):
+        if clock in (None, ""):
+            return False
+        stamp_time = _stamp_time(stamp) if isinstance(stamp, dict) else None
+        return format_clock(clock) != format_clock(stamp_time)
+    return changed(clock_on, stamp_on) or changed(clock_off, stamp_off)
+
+
+def updated_clock_stamp(existing, day_date, clock_value):
+    """New stamp time on that date. GPS stays. A missing stamp is marked not available."""
+    if clock_value in (None, ""):
+        return existing if isinstance(existing, dict) else None
+    if hasattr(clock_value, "strftime"):
+        clock_text = clock_value.strftime("%H:%M:%S")
+    else:
+        clock_text = str(clock_value).strip()
+        if len(clock_text) == 5:
+            clock_text += ":00"
+    when = day_date.isoformat() + " " + clock_text
+    if isinstance(existing, dict):
+        updated = dict(existing)
+        updated["time"] = when
+        return updated
+    return {"lat": "not available", "lon": "", "accuracy": "", "time": when}
+
+
+def duty_edit_if_changed(current, on_duty, off_duty, drove_cmv, truck, notes, when=None):
+    """Correction row when a saved duty period was edited. None when nothing changed."""
+    drove = "Y" if str(drove_cmv or "").strip().upper() in ("Y", "YES") else "N"
+    truck_name = str(truck or "").strip() if drove == "Y" else ""
+    same = (
+        format_clock(current.get("On Duty")) == format_clock(on_duty)
+        and format_clock(current.get("Off Duty")) == format_clock(off_duty)
+        and str(current.get("Drove CMV") or "") == drove
+        and str(current.get("Truck") or "") == truck_name
+        and str(current.get("Notes") or "").strip() == str(notes or "").strip()
+    )
+    if same:
+        return None
+    clock_in = {"lat": current.get("Clock In Lat") or "", "lon": current.get("Clock In Lon") or ""}
+    clock_out = {"lat": current.get("Clock Out Lat") or "", "lon": current.get("Clock Out Lon") or ""}
+    return build_duty_record(
+        current.get("Employee"), current.get("Date"), on_duty, off_duty, drove, truck_name,
+        notes, clock_in, clock_out, current.get("Certified Name") or current.get("Employee"),
+        corrects=current.get("Entry ID"), when=when,
+    )
+
+
+def corrections_for_day(current_rows, edits, sync_clocks, clock_on, clock_off, when=None):
+    """Correction rows for one day. Clock times replace the first on-duty and last off-duty when asked."""
+    ordered = sorted(current_rows or [], key=lambda record: str(record.get("On Duty") or ""))
+    by_id = {str(item.get("entry_id") or ""): item for item in edits or []}
+    rows = []
+    for index, record in enumerate(ordered):
+        edit = by_id.get(str(record.get("Entry ID") or ""), {})
+        on_duty = edit.get("on", record.get("On Duty"))
+        off_duty = edit.get("off", record.get("Off Duty"))
+        if sync_clocks and clock_on not in (None, "") and index == 0:
+            on_duty = clock_on
+        if sync_clocks and clock_off not in (None, "") and index == len(ordered) - 1:
+            off_duty = clock_off
+        changed = duty_edit_if_changed(
+            record, on_duty, off_duty,
+            edit.get("drove", record.get("Drove CMV")),
+            edit.get("truck", record.get("Truck")),
+            edit.get("notes", record.get("Notes")),
+            when=when,
+        )
+        if changed is not None:
+            rows.append(changed)
+    return rows
 
 
 def pending_key(employee, week):

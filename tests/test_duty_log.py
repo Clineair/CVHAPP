@@ -161,6 +161,59 @@ class DutyMathTests(unittest.TestCase):
         self.assertTrue(any("Fewer than 13" in text for level, text in messages if level == "warn"))
 
 
+class TimesheetEditTests(unittest.TestCase):
+    def test_edited_clock_time_keeps_gps_and_can_fill_a_blank(self):
+        existing = {"lat": "47.600000", "lon": "-120.500000", "accuracy": "8", "time": "2026-12-09 07:15:00"}
+        updated = duty.updated_clock_stamp(existing, date(2026, 12, 9), time(8, 5))
+        self.assertEqual(updated["lat"], "47.600000")
+        self.assertEqual(updated["lon"], "-120.500000")
+        self.assertEqual(updated["time"], "2026-12-09 08:05:00")
+        created = duty.updated_clock_stamp(None, date(2026, 12, 9), time(9, 0))
+        self.assertEqual(created["lat"], "not available")
+        self.assertEqual(created["time"], "2026-12-09 09:00:00")
+        self.assertEqual(duty.updated_clock_stamp(existing, date(2026, 12, 9), None), existing)
+        stamp = {"time": "2026-12-09 07:15:00"}
+        self.assertFalse(duty.clocks_differ_from_stamps(time(7, 15), time(16, 5), stamp, {"time": "2026-12-09 16:05:00"}))
+        self.assertTrue(duty.clocks_differ_from_stamps(time(8, 0), None, stamp, None))
+        self.assertTrue(duty.clocks_differ_from_stamps(time(9, 0), None, None, None))
+        self.assertFalse(duty.clocks_differ_from_stamps(None, None, None, None))
+
+    def test_clock_change_writes_a_duty_correction(self):
+        import flight_time as ft
+        original = duty.build_duty_record(
+            "Ron Cline", date(2026, 12, 9), "07:15", "16:05", "N", "", "",
+            {"lat": "47.6", "lon": "-120.5"}, {"lat": "47.6", "lon": "-120.5"},
+            "Ron Cline", when=datetime(2026, 12, 9, 16, 5, tzinfo=ZoneInfo("America/Los_Angeles")),
+        )
+        rows = duty.corrections_for_day(
+            [original],
+            [{"entry_id": original["Entry ID"], "on": time(7, 15), "off": time(16, 5), "drove": "N", "truck": "", "notes": ""}],
+            True, time(8, 0), time(17, 0),
+            when=datetime(2026, 12, 9, 18, 0, tzinfo=ZoneInfo("America/Los_Angeles")),
+        )
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["Corrects"], original["Entry ID"])
+        self.assertEqual(rows[0]["Record Kind"], "Edit")
+        self.assertEqual(rows[0]["On Duty"], "08:00")
+        self.assertEqual(rows[0]["Off Duty"], "17:00")
+        self.assertEqual(duty.on_duty_hours_between([original, rows[0]], date(2026, 12, 9), date(2026, 12, 9)), Decimal("9"))
+        flight = ft.build_flight_record("Anthony Root", "N480ML", "137", 1.0, date(2026, 12, 9), "2026-12-09 16:05:00")
+        edited = ft.flight_edit_if_changed(flight, "N893PC", 1.3, "135")
+        self.assertEqual(edited["Corrects"], flight["Entry ID"])
+        self.assertEqual(edited["Record Kind"], "Edit")
+        self.assertIsNone(ft.flight_edit_if_changed(flight, "N480ML", 1.0, "137"))
+        totals = ft.summarize_flights(ft.filter_flights([flight, edited], "Anthony Root"))
+        self.assertEqual(totals["by_aircraft"]["N893PC"], Decimal("1.3"))
+        self.assertEqual(totals["by_aircraft"]["N480ML"], Decimal("0.0"))
+        self.assertEqual(totals["by_part"]["135"], Decimal("1.3"))
+        unchanged = duty.corrections_for_day(
+            [original],
+            [{"entry_id": original["Entry ID"], "on": time(7, 15), "off": time(16, 5), "drove": "N", "truck": "", "notes": ""}],
+            False, time(8, 0), time(17, 0),
+        )
+        self.assertEqual(unchanged, [])
+
+
 class DutySheetTests(unittest.TestCase):
     def test_saves_append_and_a_correction_is_a_new_row(self):
         class WorksheetNotFound(Exception):

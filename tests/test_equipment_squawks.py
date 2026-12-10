@@ -6057,6 +6057,61 @@ class HeaderAndEquipmentPageTests(unittest.TestCase):
             secrets_singleton._programmatic_secrets = previous
             secrets_singleton._secrets = None
 
+    def test_timesheet_clock_times_save_on_the_week_and_blank_days_stay_blank(self):
+        from datetime import date, time
+        from streamlit.testing.v1 import AppTest
+        import timesheet_pin
+        from streamlit.runtime.secrets import secrets_singleton
+
+        pin_map = {
+            "timesheet_pin": {"cookie_secret": "test-cookie-secret-0123456789"},
+            "timesheet_pins": {
+                name: timesheet_pin.make_pin_hash("2468" + name[-1])
+                for name in timesheet_pin.PIN_EMPLOYEES
+            },
+        }
+        previous = secrets_singleton._programmatic_secrets
+        secrets_singleton.merge_programmatic_secrets(pin_map)
+        try:
+            at = AppTest.from_string(equipment_offline_app(), default_timeout=30).run()
+            at.session_state["timesheet_pin_employee"] = "Carl Mulvaney"
+            at.button(key="nav_employees").click().run()
+            at.button(key="employee_btn_Carl_Mulvaney").click().run()
+            self.assertFalse(list(at.exception))
+            next(d for d in at.date_input if d.label == "Week of (Sunday's Date)").set_value(date(2026, 11, 8)).run()
+            self.assertFalse(list(at.exception))
+            captions = " ".join(c.value or "" for c in at.caption)
+            self.assertIn("No duty log for this day yet.", captions)
+
+            def clock(day, kind):
+                suffix = day + "_clock_" + kind
+                matches = [t for t in at.time_input if (t.key or "").endswith(suffix) and "2026-11-08" in (t.key or "")]
+                self.assertEqual(len(matches), 1, suffix)
+                return matches[0]
+
+            self.assertIsNone(clock("Sun", "in").value)
+            self.assertIsNone(clock("Mon", "out").value)
+            clock("Sun", "in").set_value(time(7, 15))
+            clock("Sun", "out").set_value(time(16, 5))
+            next(t for t in at.text_input if t.label == "Location").set_value("Shop")
+            next(t for t in at.text_input if t.label == "CVH # work hours").set_value("8")
+            next(t for t in at.text_input if t.label == "Initials (required before email)").set_value("CM")
+            next(b for b in at.button if b.label == "Save week").click().run()
+            self.assertFalse(list(at.exception))
+            book = at.session_state.get("_workbook")
+            header = book.sheets["Time Sheets"].rows[0]
+            row = book.sheets["Time Sheets"].rows[1]
+            self.assertEqual(row[header.index("Sun Clock In Time")], "2026-11-08 07:15:00")
+            self.assertEqual(row[header.index("Sun Clock Out Time")], "2026-11-08 16:05:00")
+            self.assertEqual(row[header.index("Sun Clock In Lat")], "not available")
+            self.assertEqual(row[header.index("Mon Clock In Time")], "")
+            self.assertEqual(row[header.index("Mon Clock Out Time")], "")
+            self.assertNotIn("Duty Log", book.sheets)
+            self.assertNotIn("Flight Time", book.sheets)
+        finally:
+            secrets_singleton._programmatic_secrets = previous
+            secrets_singleton._secrets = None
+
     def test_ron_cline_standard_timesheet_includes_vacation_and_sick(self):
         from datetime import date
         from streamlit.testing.v1 import AppTest
