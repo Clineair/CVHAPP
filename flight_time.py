@@ -41,6 +41,8 @@ FLIGHT_COLUMNS = (
     "FAR Part",
     "Hours",
     "Clock Out",
+    "Corrects",
+    "Record Kind",
 )
 
 
@@ -111,6 +113,8 @@ def build_flight_record(pilot, aircraft, far_part, hours, entry_date, clock_out,
         "FAR Part": part,
         "Hours": hours_text,
         "Clock Out": clock_out_text,
+        "Corrects": "",
+        "Record Kind": "Original",
     }
 
 
@@ -132,8 +136,46 @@ def flight_rows_from_entries(pilot, entry_date, clock_out, entries, when=None):
     return records
 
 
+def current_flights(records):
+    """Latest row in each correction chain. Older flight rows stay on the sheet."""
+    by_id = {str(record.get("Entry ID") or ""): record for record in records or [] if record.get("Entry ID")}
+    groups = {}
+    for record in records or []:
+        root = record
+        seen = set()
+        while str(root.get("Corrects") or "").strip():
+            entry_id = str(root.get("Entry ID") or "")
+            if entry_id in seen:
+                break
+            seen.add(entry_id)
+            parent = by_id.get(str(root.get("Corrects") or "").strip())
+            if parent is None:
+                break
+            root = parent
+        groups.setdefault(str(root.get("Entry ID") or id(record)), []).append(record)
+    chosen = []
+    for group in groups.values():
+        group.sort(key=lambda record: str(record.get("Timestamp") or ""))
+        chosen.append(group[-1])
+    return chosen
+
+
+def flight_edit_if_changed(original, aircraft, hours, part, when=None):
+    """A correction row when aircraft, hours, or FAR part differ. None when unchanged."""
+    if str(original.get("Aircraft") or "").strip() == str(aircraft or "").strip() and str(original.get("FAR Part") or "").strip() == str(part or "").strip() and format_hours(original.get("Hours") or 0) == format_hours(hours):
+        return None
+    edited = build_flight_record(
+        original.get("Pilot"), aircraft, part, hours, original.get("Date"),
+        original.get("Clock Out") or "", when=when,
+    )
+    edited["Corrects"] = str(original.get("Entry ID") or "")
+    edited["Record Kind"] = "Edit"
+    return edited
+
+
 def filter_flights(records, pilot="", start=None, end=None):
-    """Keep rows for one pilot and an inclusive date range. Blank pilot means everyone."""
+    """Keep the latest rows for one pilot and an inclusive date range. Blank pilot means everyone."""
+    records = current_flights(records)
     wanted = " ".join(str(pilot or "").split())
     start_day = start.date() if isinstance(start, datetime) else start
     end_day = end.date() if isinstance(end, datetime) else end
@@ -204,6 +246,15 @@ def ensure_flight_worksheet(spreadsheet):
     header = _header_cells(ws)
     if not any(header):
         ws.append_row(list(FLIGHT_COLUMNS), value_input_option="RAW")
+        return ws
+    missing = [name for name in FLIGHT_COLUMNS if name not in header]
+    if missing:
+        updated = list(header) + missing
+        rows = getattr(ws, "rows", None)
+        if isinstance(rows, list) and not hasattr(ws, "update"):
+            rows[0] = updated
+        elif hasattr(ws, "update"):
+            ws.update("A1", [updated], value_input_option="RAW")
     return ws
 
 
