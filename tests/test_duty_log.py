@@ -212,6 +212,24 @@ class TimesheetEditTests(unittest.TestCase):
             False, time(8, 0), time(17, 0),
         )
         self.assertEqual(unchanged, [])
+        joined = duty.build_duty_record(
+            "Ron Cline", date(2026, 12, 9), "08:00", "17:00", "Y",
+            ["PW + Helitrailer", "F350 + trailer"], "",
+            certified_name="Ron Cline",
+            when=datetime(2026, 12, 9, 18, 0, tzinfo=ZoneInfo("America/Los_Angeles")),
+        )
+        self.assertEqual(joined["Drove CMV"], "Y")
+        self.assertEqual(joined["Truck"], "PW + Helitrailer, F350 + trailer")
+        self.assertEqual(duty.truck_selection("Heli2"), ["Heli2"])
+        self.assertIsNone(duty.duty_edit_if_changed(
+            joined, "08:00", "17:00", "Y", ["PW + Helitrailer", "F350 + trailer"], "",
+            when=datetime(2026, 12, 9, 19, 0, tzinfo=ZoneInfo("America/Los_Angeles")),
+        ))
+        with self.assertRaisesRegex(ValueError, "CDL vehicle"):
+            duty.build_duty_record(
+                "Ron Cline", date(2026, 12, 9), "08:00", "17:00", "Y", "", "",
+                certified_name="Ron Cline",
+            )
 
 
 class DutySheetTests(unittest.TestCase):
@@ -343,7 +361,8 @@ class DutyAutofillScreenTests(unittest.TestCase):
         self.assertFalse(any(widget.label == "On duty" for widget in at.time_input))
         self.assertFalse(any(widget.label == "Save duty log" for widget in at.button))
         at.segmented_control(key="t_duty_cmv").set_value("Yes").run()
-        at.segmented_control(key="t_duty_truck").set_value("Heli4").run()
+        self.assertIn(duty.CDL_CAPTION, " ".join(item.value or "" for item in at.caption))
+        at.segmented_control(key="t_duty_truck").set_value(["Heli4", "RAM + trailer"]).run()
         at.checkbox(key="t_duty_confirm").set_value(True).run()
         at.button(key="t_duty_finish").click().run()
         self.assertFalse(list(at.exception), [str(item) for item in at.exception])
@@ -354,7 +373,7 @@ class DutyAutofillScreenTests(unittest.TestCase):
         self.assertEqual(saved[header.index("On Duty")], "07:15")
         self.assertEqual(saved[header.index("Off Duty")], "16:05")
         self.assertEqual(saved[header.index("Drove CMV")], "Y")
-        self.assertEqual(saved[header.index("Truck")], "Heli4")
+        self.assertEqual(saved[header.index("Truck")], "Heli4, RAM + trailer")
         self.assertEqual(saved[header.index("Clock In Lat")], "46.996000")
         self.assertEqual(saved[header.index("Certified Name")], "Ron Cline")
         self.assertEqual(saved[header.index("Record Kind")], "Original")

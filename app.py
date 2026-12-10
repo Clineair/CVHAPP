@@ -7882,12 +7882,20 @@ def show_timesheet_day_clocks(employee, day, day_date, week, prefix, duty_record
                 cmv_key = prefix + day + "_duty_" + eid + "_cmv"
                 if cmv_key not in st.session_state:
                     st.session_state[cmv_key] = "Yes" if record.get("Drove CMV") == "Y" else "No"
-                st.segmented_control("Drove a batch truck", ["Yes", "No"], key=cmv_key, required=False, wrap=True)
+                st.segmented_control(duty_log.CDL_QUESTION, ["Yes", "No"], key=cmv_key, required=False, wrap=True)
+                st.caption(duty_log.CDL_CAPTION)
                 if st.session_state.get(cmv_key) == "Yes":
                     truck_key = prefix + day + "_duty_" + eid + "_truck"
-                    if truck_key not in st.session_state and record.get("Truck") in duty_log.DUTY_TRUCKS:
-                        st.session_state[truck_key] = record.get("Truck")
-                    st.segmented_control("Truck", list(duty_log.DUTY_TRUCKS), key=truck_key, required=False, wrap=True)
+                    if truck_key not in st.session_state:
+                        st.session_state[truck_key] = duty_log.truck_selection(record.get("Truck"))
+                    st.segmented_control(
+                        "Vehicle",
+                        list(duty_log.DUTY_TRUCKS),
+                        key=truck_key,
+                        selection_mode="multi",
+                        required=False,
+                        wrap=True,
+                    )
                 notes_key = prefix + day + "_duty_" + eid + "_notes"
                 if notes_key not in st.session_state:
                     st.session_state[notes_key] = record.get("Notes") or ""

@@ -33,7 +33,19 @@ BASE_LON = -120.548
 BASE_LABEL = "891 Prater Rd, Ellensburg, WA"
 SHORT_HAUL_MILES = 150
 
-DUTY_TRUCKS = ("Heli2", "Heli3", "Heli4", "Other")
+DUTY_TRUCKS = (
+    "Heli2",
+    "Heli3",
+    "Heli4",
+    "PW + Helitrailer",
+    "PW + HH",
+    "PW + R44 trailer",
+    "RAM + trailer",
+    "F350 + trailer",
+    "Other",
+)
+CDL_QUESTION = "Drove a CDL vehicle today?"
+CDL_CAPTION = "Batch truck or truck + trailer combination needing a CDL. Pick No if you didn't."
 CERTIFICATION_TEXT = "I certify these entries are true and correct"
 COMMERCIAL_PARTS = ("135", "137")
 FLIGHT_24H_LIMIT = Decimal("8")
@@ -76,6 +88,26 @@ RETENTION_NOTE = (
 
 def is_part135_pilot(name):
     return " ".join(str(name or "").split()) in PART135_PILOTS
+
+
+def format_trucks(trucks):
+    """One Truck cell. Several vehicles are joined with a comma and a space."""
+    if trucks is None:
+        return ""
+    if isinstance(trucks, str):
+        parts = [part.strip() for part in trucks.split(",")]
+    else:
+        parts = [str(part).strip() for part in trucks]
+    chosen = []
+    for part in parts:
+        if part and part not in chosen:
+            chosen.append(part)
+    return ", ".join(chosen)
+
+
+def truck_selection(value):
+    """Vehicles already stored on a row, in list order, skipping unknown names."""
+    return [part for part in format_trucks(value).split(", ") if part in DUTY_TRUCKS]
 
 
 def format_timestamp(when=None):
@@ -512,11 +544,11 @@ def build_duty_record(
         raise ValueError("Duty date is missing.")
     hours = period_hours(on_duty, off_duty)
     drove = "Y" if str(drove_cmv or "").strip().upper() in ("Y", "YES") else "N"
-    truck_name = str(truck or "").strip()
-    if drove == "Y" and truck_name not in DUTY_TRUCKS:
-        raise ValueError("Pick the truck: Heli2, Heli3, Heli4, or Other.")
-    if drove != "Y":
-        truck_name = ""
+    truck_name = format_trucks(truck) if drove == "Y" else ""
+    if drove == "Y":
+        chosen = [part for part in truck_name.split(", ") if part]
+        if not chosen or any(part not in DUTY_TRUCKS for part in chosen):
+            raise ValueError("Pick at least one CDL vehicle.")
     name = " ".join(str(certified_name or "").split())
     if not name:
         raise ValueError("Type your name to certify the entries.")
@@ -698,7 +730,7 @@ def updated_clock_stamp(existing, day_date, clock_value):
 def duty_edit_if_changed(current, on_duty, off_duty, drove_cmv, truck, notes, when=None):
     """Correction row when a saved duty period was edited. None when nothing changed."""
     drove = "Y" if str(drove_cmv or "").strip().upper() in ("Y", "YES") else "N"
-    truck_name = str(truck or "").strip() if drove == "Y" else ""
+    truck_name = format_trucks(truck) if drove == "Y" else ""
     same = (
         format_clock(current.get("On Duty")) == format_clock(on_duty)
         and format_clock(current.get("Off Duty")) == format_clock(off_duty)
@@ -785,18 +817,20 @@ def render_clock_out_step(employee, entry_date, clock_in, clock_out, spreadsheet
         st.markdown("Off duty " + filled["off_text"])
         st.caption("Taken from today's clock-in and clock-out. You do not type these again.")
     drove = st.segmented_control(
-        "Did you drive a batch truck today?",
+        CDL_QUESTION,
         ["Yes", "No"],
         key=key_prefix + "duty_cmv",
         required=False,
         wrap=True,
     )
+    st.caption(CDL_CAPTION)
     truck = ""
     if drove == "Yes":
         truck = st.segmented_control(
-            "Truck",
+            "Vehicle",
             list(DUTY_TRUCKS),
             key=key_prefix + "duty_truck",
+            selection_mode="multi",
             required=False,
             wrap=True,
         )
@@ -853,7 +887,7 @@ def render_clock_out_step(employee, entry_date, clock_in, clock_out, spreadsheet
     if not st.button("Clock out", key=key_prefix + "duty_finish", type="primary", use_container_width=True):
         return None
     if drove not in ("Yes", "No"):
-        st.error("Answer whether you drove a batch truck.")
+        st.error("Answer whether you drove a CDL vehicle.")
         return None
     if not confirmed:
         st.error("Confirm the entries are true and correct.")
@@ -932,7 +966,7 @@ def render_compliance(spreadsheet_fn, employees):
                 + " " + str(record.get("On Duty") or "") + "–" + str(record.get("Off Duty") or "")
                 + " (" + str(record.get("Total On Duty Hours") or "") + " h) "
                 + label
-                + (" · CMV " + str(record.get("Truck") or "") if record.get("Drove CMV") == "Y" else " · no CMV")
+                + (" · " + (format_trucks(record.get("Truck")) or "CDL vehicle") if record.get("Drove CMV") == "Y" else " · no CDL vehicle")
             )
     people = [employee] if employee and employee != "All" else [
         name for name in names if name != "All"
@@ -982,13 +1016,23 @@ def render_compliance(spreadsheet_fn, employees):
         on_value = st.time_input("Corrected on duty", key="duty_correct_on")
         off_value = st.time_input("Corrected off duty", key="duty_correct_off")
         drove = st.segmented_control(
-            "Drove a CMV",
+            CDL_QUESTION,
             ["Yes", "No"],
             key="duty_correct_cmv",
             required=False,
             wrap=True,
         )
-        truck = st.segmented_control("Truck", list(DUTY_TRUCKS), key="duty_correct_truck", required=False, wrap=True)
+        st.caption(CDL_CAPTION)
+        truck = ""
+        if drove == "Yes":
+            truck = st.segmented_control(
+                "Vehicle",
+                list(DUTY_TRUCKS),
+                key="duty_correct_truck",
+                selection_mode="multi",
+                required=False,
+                wrap=True,
+            )
         notes = st.text_area("Correction notes", key="duty_correct_notes")
         name = st.text_input("Certified name", key="duty_correct_name")
         if st.button("Save correction", key="duty_correct_save", use_container_width=True):
