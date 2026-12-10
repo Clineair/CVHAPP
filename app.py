@@ -642,7 +642,7 @@ PART_STOPS = {
         ("stop_pilot_fit", "Pilot fit to fly (IMSAFE)"),
     ],
     "Part 135": [
-        ("stop_duty", "Within duty and rest limits per today's duty log (§135.267)"),
+        ("stop_duty", "Within duty and rest limits from today's clock times (§135.267)"),
         ("stop_wx", "Weather at or above company minimums for the route (§135.203/§135.205)"),
         ("stop_airworthy", "Aircraft airworthy with no open grounding squawks"),
         ("stop_wb_perf", "Weight & balance and performance within limits for the landing zones"),
@@ -5360,6 +5360,56 @@ def timesheet_kept_day_value(prefix, day, field, widget_key, saved_default=""):
     return saved_default
 
 
+def show_part135_clock_duty(employee, timesheet_records, flights, when=None, live_marks=None):
+    """Part 135 notes for Ron and Anthony. Other people see nothing. Does not write a sheet."""
+    if not duty_log.is_part135_pilot(employee):
+        return
+    when = when or datetime.now(ZoneInfo("America/Los_Angeles"))
+    marks = list(live_marks) if live_marks is not None else duty_log.clock_marks_from_rows(timesheet_records)
+    marks = [mark for mark in marks if str(mark.get("employee") or "").strip() == employee]
+    rows = duty_log.duty_rows_from_marks(marks, now=when)
+    notes = duty_log.part135_warnings(employee, when, rows, flights or [])
+    st.markdown("**Part 135 duty and rest**")
+    st.caption("Clock in and clock out are the duty day. Commercial flight time is Part 135 and Part 137.")
+    if not notes:
+        return
+    for level, message in notes:
+        if level == "warn":
+            st.warning(message)
+        else:
+            st.caption(message)
+
+
+def timesheet_live_clock_marks(employee, dates, days, prefix, saved_records):
+    """Saved clock times, with any clock widgets already on screen laid over them."""
+    marks = {
+        mark["date"]: dict(mark)
+        for mark in duty_log.clock_marks_from_rows(saved_records)
+        if str(mark.get("employee") or "").strip() == employee
+    }
+    for day_name, day_date in zip(days, dates):
+        in_key = prefix + day_name + "_clock_in"
+        out_key = prefix + day_name + "_clock_out"
+        if in_key not in st.session_state and out_key not in st.session_state:
+            continue
+        current = dict(marks.get(day_date) or {"employee": employee, "date": day_date, "clock_in": "", "clock_out": ""})
+
+        def _stamp(value, day_date=day_date):
+            text = duty_log.format_clock(value)
+            if not text:
+                return ""
+            return day_date.isoformat() + " " + text + ":00"
+
+        if in_key in st.session_state:
+            current["clock_in"] = _stamp(st.session_state.get(in_key))
+        if out_key in st.session_state:
+            current["clock_out"] = _stamp(st.session_state.get(out_key))
+        current["employee"] = employee
+        current["date"] = day_date
+        marks[day_date] = current
+    return list(marks.values())
+
+
 def timesheet_prepare_kept_widget(prefix, day, field, widget_key, saved_default=""):
     """Put the kept value into the widget key before the widget is created."""
     value = timesheet_kept_day_value(prefix, day, field, widget_key, saved_default)
@@ -8214,6 +8264,10 @@ def show_anthony_timesheet(employee):
             persist_state="session",
         )
         _anthony_kept(day, field)
+    show_part135_clock_duty(
+        employee, records, flight_records, when=datetime.now(ZoneInfo("America/Los_Angeles")),
+        live_marks=timesheet_live_clock_marks(employee, dates, ANTHONY_TIMESHEET_DAYS, prefix, records),
+    )
 
     try:
         live_days = {}
@@ -8441,6 +8495,10 @@ def show_employee_timesheet(employee):
             duty_text = "Hours: —"
         st.markdown("**" + duty_text + "**")
     timesheet_kept_day_value(prefix, day, "CVH Hours", cvh_key, saved_cvh)
+    show_part135_clock_duty(
+        employee, records, flight_records, when=datetime.now(ZoneInfo("America/Los_Angeles")),
+        live_marks=timesheet_live_clock_marks(employee, dates, TIMESHEET_DAYS, prefix, records),
+    )
 
     with st.expander("Time sheet extras (payroll)"):
         st.caption(
@@ -12932,6 +12990,19 @@ def show_risk_assessment(part, config, da_hint=None, default_aircraft_idx=0):
         if key == "stop_pax_brief" and pax == 0:
             stops[key] = "N/A"
             continue
+        if key == "stop_duty":
+            sheet_name = {"Ronald A Cline": "Ron Cline"}.get(pilot or "", pilot or "")
+            if duty_log.is_part135_pilot(sheet_name):
+                try:
+                    if sheet_name == ANTHONY_TIMESHEET_EMPLOYEE:
+                        duty_sheets = load_anthony_timesheet_records_readonly(employee=sheet_name)
+                    else:
+                        duty_sheets = load_timesheet_records_readonly(employee=sheet_name)
+                    duty_flights = flight_time.load_flight_records(_gsheets_spreadsheet())
+                except Exception:
+                    duty_sheets, duty_flights = [], []
+                st.caption("This stop uses today's clock in and clock out, not a separate duty log.")
+                show_part135_clock_duty(sheet_name, duty_sheets, duty_flights)
         ans = st.radio(label, ["Yes", "No"], index=None, horizontal=True, key=assessment_key(f"frat_{part}_{key}"))
         stops[key] = ans if ans else ""
     stop_failed = any(v == "No" for v in stops.values())
@@ -13183,6 +13254,16 @@ if st.session_state.current_mode == "Pilot":
 
         if _home_sheets:
             show_forgotten_clock_warnings(_home_sheets, _home_employee, "home_forgot_", _home_clock_out)
+        if duty_log.is_part135_pilot(_home_employee):
+            try:
+                if _home_employee == ANTHONY_TIMESHEET_EMPLOYEE:
+                    _pilot_sheets = load_anthony_timesheet_records_readonly(employee=_home_employee)
+                else:
+                    _pilot_sheets = _home_sheets
+                _home_flights = flight_time.load_flight_records(_gsheets_spreadsheet())
+            except Exception:
+                _pilot_sheets, _home_flights = [], []
+            show_part135_clock_duty(_home_employee, _pilot_sheets, _home_flights)
     if HELICOPTER_ICON_PATH is not None:
         title_icon, title_text = st.columns([1, 6], vertical_alignment="center")
         with title_icon:

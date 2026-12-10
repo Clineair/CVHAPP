@@ -13,6 +13,7 @@ from decimal import Decimal
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+import duty_log
 import flight_time
 
 PACIFIC = ZoneInfo("America/Los_Angeles")
@@ -542,15 +543,74 @@ def build_wsda_pdf(checklist):
     return _build(story, "WSDA self-inspection " + year)
 
 
+def pilot_duty_report(marks, flights, start, end, now=None):
+    """Part 135 duty from clock times plus commercial flight time. No Duty Log sheet."""
+    now = now or datetime.now(PACIFIC)
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=PACIFIC)
+    else:
+        now = now.astimezone(PACIFIC)
+    as_of = datetime(end.year, end.month, end.day, 23, 59, tzinfo=PACIFIC)
+    people = []
+    for name in duty_log.PART135_PILOTS:
+        mine = []
+        for mark in marks or []:
+            if str(mark.get("employee") or "").strip() != name:
+                continue
+            day = mark.get("date")
+            if day is None or day < start or day > end:
+                continue
+            mine.append(mark)
+        rows = duty_log.duty_rows_from_marks(mine, now=now)
+        people.append({
+            "name": name,
+            "days": rows,
+            "warnings": [
+                {"level": level, "message": message}
+                for level, message in duty_log.part135_warnings(name, as_of, rows, flights)
+            ],
+        })
+    return {"start": start.isoformat(), "end": end.isoformat(), "people": people}
+
+
+def build_pilot_duty_pdf(report):
+    from reportlab.platypus import Paragraph, Spacer
+
+    styles = _styles()
+    story = [Paragraph("Pilot duty and Part 135", styles["title"])]
+    story.append(Paragraph(
+        _esc(report.get("start")) + " through " + _esc(report.get("end"))
+        + ". Duty is the time-sheet clock in and clock out. Flight time is Part 135 and Part 137.",
+        styles["body"],
+    ))
+    story.append(Spacer(1, 6))
+    for person in report.get("people") or []:
+        story.append(Paragraph(_esc(person.get("name")), styles["heading"]))
+        if not person.get("days"):
+            story.append(Paragraph("No clock times in this range.", styles["small"]))
+        for day in person.get("days") or []:
+            off = "still clocked in" if day.get("Still In") else _esc(day.get("Off Duty"))
+            hours = _esc(day.get("Total On Duty Hours")) or "—"
+            story.append(Paragraph(
+                _esc(day.get("Date")) + "  " + _esc(day.get("On Duty")) + "–" + off + "  " + hours + " h",
+                styles["body"],
+            ))
+        for warning in person.get("warnings") or []:
+            style = styles["red"] if warning.get("level") == "warn" else styles["small"]
+            story.append(Paragraph(_esc(warning.get("message")), style))
+        story.append(Spacer(1, 8))
+    return _build(story, "Pilot duty and Part 135")
+
+
 def render_reports(spreadsheet_fn, employees, wsda_loader, blank_checklist):
-    """Aircraft inspections and a saved WSDA checklist."""
+    """Aircraft inspections, a saved WSDA checklist, and pilot duty from clock times."""
     import streamlit as st
 
     st.subheader("Inspection reports")
-    st.caption("Print aircraft inspections or a saved WSDA checklist.")
+    st.caption("Print aircraft inspections, a saved WSDA checklist, or pilot duty from clock times.")
     which = st.segmented_control(
         "Report",
-        ["Aircraft inspections", "WSDA checklist"],
+        ["Aircraft inspections", "WSDA checklist", "Pilot duty"],
         default="Aircraft inspections",
         key="inspection_report_kind",
         required=False,
@@ -559,7 +619,55 @@ def render_reports(spreadsheet_fn, employees, wsda_loader, blank_checklist):
     if which == "WSDA checklist":
         _render_wsda(wsda_loader, blank_checklist)
         return
+    if which == "Pilot duty":
+        _render_pilot_duty(spreadsheet_fn)
+        return
     _render_aircraft(spreadsheet_fn)
+
+
+def _render_pilot_duty(spreadsheet_fn):
+    import streamlit as st
+    import pdf_open
+
+    today = datetime.now(PACIFIC).date()
+    if "insp_pilot_from" not in st.session_state:
+        st.session_state["insp_pilot_from"] = today - timedelta(days=7)
+    if "insp_pilot_through" not in st.session_state:
+        st.session_state["insp_pilot_through"] = today
+    start_col, end_col = st.columns(2)
+    with start_col:
+        start = st.date_input("From", key="insp_pilot_from")
+    with end_col:
+        end = st.date_input("Through", key="insp_pilot_through")
+    if start is None or end is None or start > end:
+        st.caption("The From date has to be on or before Through.")
+        return
+    try:
+        spreadsheet = spreadsheet_fn()
+        marks = duty_log.read_clock_marks(spreadsheet)
+        flights = flight_time.load_flight_records(spreadsheet) if spreadsheet is not None else []
+    except Exception as exc:
+        st.error("Could not open clock times or flight time: " + str(exc)[:200])
+        return
+    report = pilot_duty_report(marks, flights, start, end)
+    st.caption("Only Ron Cline and Anthony Root. Duty is clock in and clock out. The Duty Log sheet is not used.")
+    for person in report["people"]:
+        st.markdown("**" + person["name"] + "**")
+        if not person["days"]:
+            st.caption("No clock times in this range.")
+        for day in person["days"]:
+            off = "still clocked in" if day.get("Still In") else day.get("Off Duty")
+            hours = day.get("Total On Duty Hours") or "—"
+            st.markdown(day.get("Date") + "  " + day.get("On Duty") + "–" + off + "  " + hours + " h")
+        for warning in person["warnings"]:
+            if warning["level"] == "warn":
+                st.warning(warning["message"])
+            else:
+                st.caption(warning["message"])
+    pdf = build_pilot_duty_pdf(report)
+    pdf_open.show_pdf_download(
+        pdf, "CVH_Pilot_Duty_" + start.isoformat() + ".pdf", preview=False,
+    )
 
 
 def _render_aircraft(spreadsheet_fn):

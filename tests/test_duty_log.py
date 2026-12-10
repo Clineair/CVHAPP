@@ -1,6 +1,6 @@
-"""Clock-span math and the forgotten clock-out flag. No Duty Log sheet."""
+"""Clock-span math, the forgotten clock-out flag, and Part 135 from clock times."""
 import unittest
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from zoneinfo import ZoneInfo
 
@@ -51,6 +51,68 @@ class ClockMathTests(unittest.TestCase):
             )],
         )
         self.assertEqual(duty.forgotten_clock_outs([old], now=datetime(2026, 12, 9, 18, 0, tzinfo=PACIFIC)), [])
+
+
+class PilotDutyTests(unittest.TestCase):
+    def test_part135_uses_clocks_for_ron_and_anthony_only(self):
+        self.assertEqual(duty.PART135_PILOTS, ["Ron Cline", "Anthony Root"])
+        self.assertFalse(duty.is_part135_pilot("Carl Mulvaney"))
+        when = datetime(2026, 12, 9, 21, 30, tzinfo=PACIFIC)
+        long_day = duty.duty_rows_from_marks([
+            {"employee": "Ron Cline", "date": date(2026, 12, 9), "clock_in": "2026-12-09 06:00:00", "clock_out": "2026-12-09 21:00:00"},
+        ], now=when)
+        self.assertEqual(long_day[0]["Total On Duty Hours"], "15.00")
+        warnings = duty.part135_warnings("Ron Cline", when, long_day, [])
+        self.assertTrue(any("14 hours" in text for level, text in warnings if level == "warn"))
+        wrapped = duty.duty_rows_from_marks([
+            {"employee": "Ron Cline", "date": date(2026, 12, 9), "clock_in": "2026-12-09 07:00:00", "clock_out": "2026-12-09 05:30:00"},
+        ], now=when)
+        self.assertEqual(wrapped[0]["Total On Duty Hours"], "")
+        self.assertFalse(any(
+            "14 hours" in text
+            for level, text in duty.part135_warnings("Ron Cline", when, wrapped, [])
+            if level == "warn"
+        ))
+        short_rest = duty.duty_rows_from_marks([
+            {"employee": "Ron Cline", "date": date(2026, 12, 8), "clock_in": "2026-12-08 08:00:00", "clock_out": "2026-12-08 20:00:00"},
+            {"employee": "Ron Cline", "date": date(2026, 12, 9), "clock_in": "2026-12-09 04:00:00", "clock_out": "2026-12-09 12:00:00"},
+        ], now=when)
+        rest_notes = duty.part135_warnings("Ron Cline", when, short_rest, [])
+        self.assertTrue(any("10 consecutive" in text for level, text in rest_notes if level == "warn"))
+        flights = [
+            {"Pilot": "Ron Cline", "FAR Part": "137", "Hours": "8.1", "Clock Out": "2026-12-09 17:00:00", "Date": "2026-12-09"},
+            {"Pilot": "Ron Cline", "FAR Part": "91", "Hours": "5.0", "Clock Out": "2026-12-09 12:00:00", "Date": "2026-12-09"},
+            {"Pilot": "Carl Mulvaney", "FAR Part": "137", "Hours": "9.0", "Clock Out": "2026-12-09 17:00:00", "Date": "2026-12-09"},
+        ]
+        ron = duty.part135_warnings("Ron Cline", when, [], flights)
+        self.assertTrue(any("Over 8 commercial" in text for level, text in ron if level == "warn"))
+        self.assertEqual(duty.part135_warnings("Carl Mulvaney", when, [], flights), [])
+        only_91 = duty.part135_warnings("Anthony Root", when, [], [
+            {"Pilot": "Anthony Root", "FAR Part": "91", "Hours": "9.0", "Clock Out": "2026-12-09 17:00:00", "Date": "2026-12-09"},
+        ])
+        self.assertFalse(any("Over 8 commercial" in text for level, text in only_91 if level == "warn"))
+
+    def test_quarter_limit_and_rest_periods_come_from_clocks(self):
+        when = datetime(2026, 6, 15, 18, 0, tzinfo=PACIFIC)
+        flights = [{
+            "Pilot": "Anthony Root", "FAR Part": "135", "Hours": "500.1",
+            "Clock Out": "2026-05-02 12:00:00", "Date": "2026-05-02",
+        }]
+        marks = []
+        for offset in (0, 3):
+            day = date(2026, 4, 1) + timedelta(days=offset)
+            marks.append({
+                "employee": "Anthony Root",
+                "date": day,
+                "clock_in": day.isoformat() + " 08:00:00",
+                "clock_out": day.isoformat() + " 16:00:00",
+            })
+        rows = duty.duty_rows_from_marks(marks, now=when)
+        self.assertEqual(duty.rest_periods_24h(rows, date(2026, 4, 1), date(2026, 6, 30)), 1)
+        messages = duty.part135_warnings("Anthony Root", when, rows, flights)
+        self.assertTrue(any("500 commercial" in text for level, text in messages if level == "warn"))
+        self.assertTrue(any("1400" in text for _level, text in messages))
+        self.assertTrue(any("Fewer than 13" in text for level, text in messages if level == "warn"))
 
 
 if __name__ == "__main__":

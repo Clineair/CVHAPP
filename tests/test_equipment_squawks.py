@@ -6153,6 +6153,64 @@ class HeaderAndEquipmentPageTests(unittest.TestCase):
             secrets_singleton._programmatic_secrets = previous
             secrets_singleton._secrets = None
 
+    def test_part135_warning_shows_for_ron_from_clocks_and_not_for_carl(self):
+        from streamlit.testing.v1 import AppTest
+        import timesheet_pin
+        from streamlit.runtime.secrets import secrets_singleton
+
+        pin_map = {
+            "timesheet_pin": {"cookie_secret": "test-cookie-secret-0123456789"},
+            "timesheet_pins": {
+                name: timesheet_pin.make_pin_hash("2468" + name[-1])
+                for name in timesheet_pin.PIN_EMPLOYEES
+            },
+        }
+        previous = secrets_singleton._programmatic_secrets
+        secrets_singleton.merge_programmatic_secrets(pin_map)
+        try:
+            at = AppTest.from_string(equipment_offline_app(), default_timeout=30).run()
+            helpers = _exec_equipment_helpers()
+            book = at.session_state["_workbook"]
+            cols = helpers["timesheet_columns"]()
+            sheet = book.add_worksheet("Time Sheets", 80, len(cols))
+            sheet.append_row(cols)
+
+            def _row(name):
+                row = [""] * len(cols)
+                index = {column: pos for pos, column in enumerate(cols)}
+                row[index["Employee"]] = name
+                row[index["Week Of"]] = "2026-12-06"
+                row[index["Timestamp"]] = "2026-12-10 08:00:00"
+                row[index["Thur Clock In Time"]] = "2026-12-10 06:00:00"
+                row[index["Thur Clock Out Time"]] = "2026-12-10 21:00:00"
+                row[index["Thur CVH Hours"]] = "8"
+                return row
+
+            sheet.append_row(_row("Ron Cline"))
+            sheet.append_row(_row("Carl Mulvaney"))
+            at.session_state["timesheet_pin_employee"] = "Ron Cline"
+            at.button(key="nav_employees").click().run()
+            at.button(key="employee_btn_Ron_Cline").click().run()
+            self.assertFalse(list(at.exception))
+            md = " ".join(m.value or "" for m in at.markdown)
+            warnings = " ".join(w.value or "" for w in at.warning)
+            self.assertIn("Part 135 duty and rest", md)
+            self.assertIn("14 hours", warnings)
+            self.assertIn("Hours: 15 hrs", md)
+            at.session_state["timesheet_pin_employee"] = "Carl Mulvaney"
+            at.button(key="employee_btn_Carl_Mulvaney").click().run()
+            self.assertFalse(list(at.exception))
+            carl = " ".join(m.value or "" for m in at.markdown)
+            self.assertNotIn("Part 135 duty and rest", carl)
+            next(b for b in at.button if b.label == "🚁 Pilot").click().run()
+            self.assertFalse(list(at.exception))
+            radio_labels = " ".join(r.label or "" for r in at.radio)
+            self.assertIn("from today's clock times (§135.267)", radio_labels)
+            self.assertNotIn("duty log", radio_labels.lower())
+        finally:
+            secrets_singleton._programmatic_secrets = previous
+            secrets_singleton._secrets = None
+
     def test_hidden_day_keeps_saved_cvh_hours_on_a_fresh_session(self):
         from datetime import time
         from streamlit.testing.v1 import AppTest

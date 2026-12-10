@@ -79,11 +79,12 @@ class AircraftInspectionTests(unittest.TestCase):
         )
         more = flight_time.build_flight_record(
             "Anthony Root", "N893PC", "137", 1, date(2026, 12, 3), "2026-12-03 16:00:00",
+            when=when,
         )
         other_ship = flight_time.build_flight_record(
             "Carl Mulvaney", "N480ML", "91", 8, date(2026, 12, 3), "2026-12-03 16:00:00",
         )
-        kept = flight_time.flight_edit_if_changed(more, "N893PC", 1.5, "137", when=when)
+        kept = flight_time.flight_edit_if_changed(more, "N893PC", 1.5, "137", when=when + timedelta(hours=1))
         ad = ir.build_item_record("N893PC", "Tail rotor AD", 50, 12, date(2026, 6, 1), 1000, "see log", when=when)
         gone = ir.build_item_record("N893PC", "Old chip detector", 10, None, date(2026, 1, 1), 900, removed=True, when=when)
         worn = ir.build_item_record("N893PC", "Generator", 10, None, None, 990, when=when)
@@ -222,7 +223,31 @@ class ScreenTests(unittest.TestCase):
         self.assertFalse(list(at.exception), [str(item.value) for item in at.exception])
         self.assertTrue(any(item.value == "Inspection reports" for item in at.subheader))
         kind = next(item for item in at.segmented_control if item.label == "Report")
-        self.assertEqual(list(kind.options), ["Aircraft inspections", "WSDA checklist"])
+        self.assertEqual(list(kind.options), ["Aircraft inspections", "WSDA checklist", "Pilot duty"])
+        long_day = [{
+            "employee": "Ron Cline",
+            "date": date(2026, 12, 9),
+            "clock_in": "2026-12-09 06:00:00",
+            "clock_out": "2026-12-09 21:00:00",
+        }]
+        packet = ir.pilot_duty_report(long_day, [], date(2026, 12, 9), date(2026, 12, 9))
+        self.assertEqual(packet["people"][0]["days"][0]["Total On Duty Hours"], "15.00")
+        text, _pages, _streams = _pdf_text(ir.build_pilot_duty_pdf(packet))
+        self.assertIn("Pilot duty and Part 135", text)
+        self.assertIn("14 hours", text)
+        self.assertNotIn("CDL", text)
+        self.assertNotIn("Duty Log", text)
+        self.assertEqual([person["name"] for person in packet["people"]], ["Ron Cline", "Anthony Root"])
+        with_carl = long_day + [{
+            "employee": "Carl Mulvaney",
+            "date": date(2026, 12, 9),
+            "clock_in": "2026-12-09 06:00:00",
+            "clock_out": "2026-12-09 22:00:00",
+        }]
+        only_two = ir.pilot_duty_report(with_carl, [], date(2026, 12, 9), date(2026, 12, 9))
+        self.assertEqual([person["name"] for person in only_two["people"]], ["Ron Cline", "Anthony Root"])
+        joined_days = " ".join(day.get("Employee", "") for person in only_two["people"] for day in person["days"])
+        self.assertNotIn("Carl", joined_days)
         self.assertFalse(any(item.label == "Duty records" for item in at.button))
         kind.set_value("Aircraft inspections").run()
         self.assertFalse(list(at.exception), [str(item.value) for item in at.exception])
