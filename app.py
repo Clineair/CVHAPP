@@ -4924,8 +4924,11 @@ def timesheet_location_stamps_from_record(record):
     for day in TIMESHEET_DAYS:
         for kind, _prefix, _label in TIMESHEET_LOCATION_KINDS:
             lat = _cell((record or {}).get(timesheet_location_column(day, kind, "Lat")))
-            if not lat:
+            clock_time = _cell((record or {}).get(timesheet_location_column(day, kind, "Time")))
+            if not lat and not clock_time:
                 continue
+            if not lat:
+                lat = TIMESHEET_LOCATION_UNAVAILABLE
             stamps.setdefault(day, {})[kind] = {
                 "lat": lat,
                 "lon": _cell((record or {}).get(timesheet_location_column(day, kind, "Lon"))),
@@ -5308,7 +5311,11 @@ def show_forgotten_clock_warnings(records, employee="", prefix="", on_time=None)
 
 
 def timesheet_sync_cvh_to_clocks(prefix, day, saved_cvh):
-    """CVH hours follow the clocks. A typed number stays only until a clock time changes."""
+    """CVH hours follow the clocks. A typed number stays only until a clock time changes.
+
+    Missing clock times never wipe a saved CVH value. Recompute only when both
+    times are present and one of them changed after the field was first shown.
+    """
     clock_in = st.session_state.get(prefix + day + "_clock_in")
     clock_out = st.session_state.get(prefix + day + "_clock_out")
     duty_hours = timesheet_hours_from_clocks(clock_in, clock_out)
@@ -5316,15 +5323,49 @@ def timesheet_sync_cvh_to_clocks(prefix, day, saved_cvh):
     seen_key = prefix + day + "_cvh_clocks"
     cvh_key = prefix + day + "_CVH"
     seen = st.session_state.get(seen_key)
+    current = st.session_state.get(cvh_key, saved_cvh)
+    if seen != sig and duty_hours is not None and seen is not None:
+        st.session_state[cvh_key] = timesheet_format_hours(duty_hours)
+    elif seen is None and duty_hours is not None and not str(current or "").strip():
+        st.session_state[cvh_key] = timesheet_format_hours(duty_hours)
     if seen != sig:
-        if seen is not None and duty_hours is not None:
-            st.session_state[cvh_key] = timesheet_format_hours(duty_hours)
-        elif seen is None and duty_hours is not None and not str(st.session_state.get(cvh_key, saved_cvh) or "").strip():
-            st.session_state[cvh_key] = timesheet_format_hours(duty_hours)
-        elif seen is not None and duty_hours is None:
-            st.session_state[cvh_key] = ""
         st.session_state[seen_key] = sig
     return duty_hours
+
+
+def timesheet_seed_kept_days(prefix, saved, days, fields):
+    """Copy saved day fields into session once. This is not a widget, so it survives a hidden day."""
+    store = st.session_state.setdefault(prefix + "kept_days", {})
+    if store.get("_seeded"):
+        return store
+    saved = saved or {}
+    for day in days:
+        bucket = store.setdefault(day, {})
+        for field, _label in fields:
+            bucket[field] = saved.get(timesheet_day_column(day, field), "")
+    store["_seeded"] = True
+    return store
+
+
+def timesheet_kept_day_value(prefix, day, field, widget_key, saved_default=""):
+    """Widget value when that day is on screen, otherwise the saved or last edited value."""
+    store = st.session_state.setdefault(prefix + "kept_days", {})
+    bucket = store.setdefault(day, {})
+    if widget_key in st.session_state:
+        bucket[field] = st.session_state.get(widget_key)
+        return bucket[field]
+    if field in bucket:
+        return bucket[field]
+    bucket[field] = saved_default
+    return saved_default
+
+
+def timesheet_prepare_kept_widget(prefix, day, field, widget_key, saved_default=""):
+    """Put the kept value into the widget key before the widget is created."""
+    value = timesheet_kept_day_value(prefix, day, field, widget_key, saved_default)
+    if widget_key not in st.session_state:
+        st.session_state[widget_key] = "" if value is None else value
+    return timesheet_kept_day_value(prefix, day, field, widget_key, saved_default)
 
 
 def timesheet_text_input(label, key, value="", persist_state=None):
@@ -5360,8 +5401,11 @@ def timesheet_parse_number(value):
     """Parse a timesheet number. Numeric zero stays zero; blank stays missing."""
     if isinstance(value, bool):
         return None
-    if isinstance(value, (int, float)):
-        return float(value)
+    if isinstance(value, (int, float)) or type(value).__name__ == "Decimal":
+        try:
+            return float(value)
+        except (TypeError, ValueError, ArithmeticError):
+            return None
     text = _cell(value).replace(",", "").replace("$", "").strip()
     if not text:
         return None
@@ -8272,6 +8316,15 @@ def show_anthony_timesheet(employee):
     def _saved(field, default=""):
         return (saved or {}).get(field, default) if saved else default
 
+    timesheet_seed_kept_days(prefix, saved, ANTHONY_TIMESHEET_DAYS, ANTHONY_TIMESHEET_DAY_FIELDS)
+
+    def _anthony_kept(day_name, field):
+        widget_key = prefix + day_name + "_" + field.replace(" ", "_")
+        return timesheet_kept_day_value(
+            prefix, day_name, field, widget_key,
+            _saved(timesheet_day_column(day_name, field)),
+        )
+
     st.markdown("**Employee:** " + ANTHONY_TIMESHEET_EMPLOYEE)
     st.markdown(
         "<style>div[data-testid='stTextInput'] label p {font-size: "
@@ -8305,20 +8358,23 @@ def show_anthony_timesheet(employee):
     st.markdown("**Date:** " + dates[day_index].isoformat())
     for field, _label in ANTHONY_TIMESHEET_DAY_FIELDS:
         key = prefix + day + "_" + field.replace(" ", "_")
+        timesheet_prepare_kept_widget(
+            prefix, day, field, key, _saved(timesheet_day_column(day, field)),
+        )
         timesheet_text_input(
             anthony_timesheet_display_label(field),
             key,
             _saved(timesheet_day_column(day, field)),
             persist_state="session",
         )
+        _anthony_kept(day, field)
 
     try:
         live_days = {}
         for day in ANTHONY_TIMESHEET_DAYS:
             live_days[day] = {}
             for field, _label in ANTHONY_TIMESHEET_DAY_FIELDS:
-                key = prefix + day + "_" + field.replace(" ", "_")
-                live_days[day][field] = st.session_state.get(key, _saved(timesheet_day_column(day, field)))
+                live_days[day][field] = _anthony_kept(day, field)
         live_grid = build_anthony_timesheet_record(
             employee, week, day_values=live_days, initials="", today=today,
         )
@@ -8334,8 +8390,7 @@ def show_anthony_timesheet(employee):
         for day in ANTHONY_TIMESHEET_DAYS:
             day_values[day] = {}
             for field, _label in ANTHONY_TIMESHEET_DAY_FIELDS:
-                key = prefix + day + "_" + field.replace(" ", "_")
-                day_values[day][field] = st.session_state.get(key, "")
+                day_values[day][field] = _anthony_kept(day, field)
         return build_anthony_timesheet_record(
             employee,
             week,
@@ -8468,6 +8523,7 @@ def show_employee_timesheet(employee):
     def _saved(field, default=""):
         return (saved or {}).get(field, default) if saved else default
 
+    timesheet_seed_kept_days(prefix, saved, TIMESHEET_DAYS, TIMESHEET_DAY_FIELDS)
     st.markdown("**Name:** " + employee)
     dates = timesheet_day_dates(week, today=today)
     apply_pending_clock_out(employee, dates, prefix)
@@ -8484,30 +8540,21 @@ def show_employee_timesheet(employee):
     show_forgotten_clock_warnings(records, employee, prefix + "forgot_", _standard_clock_out)
     st.caption("Perdiem Rates — $60.00 per day with company paid hotel; $100.00 per day without company paid hotel.")
 
+    def _kept(day_name, field, widget_suffix):
+        return timesheet_kept_day_value(
+            prefix, day_name, field, prefix + day_name + "_" + widget_suffix,
+            _saved(timesheet_day_column(day_name, field)),
+        )
+
     def _live_hour_record():
         live = {}
         for day_name in TIMESHEET_DAYS:
-            live[timesheet_day_column(day_name, "CVH Hours")] = st.session_state.get(
-                prefix + day_name + "_CVH", _saved(timesheet_day_column(day_name, "CVH Hours")),
-            )
-            live[timesheet_day_column(day_name, "Forestry Hours")] = st.session_state.get(
-                prefix + day_name + "_Forestry", _saved(timesheet_day_column(day_name, "Forestry Hours")),
-            )
-            live[timesheet_day_column(day_name, "BNSF Hours")] = st.session_state.get(
-                prefix + day_name + "_BNSF", _saved(timesheet_day_column(day_name, "BNSF Hours")),
-            )
-            live[timesheet_day_column(day_name, "Vacation Hours")] = st.session_state.get(
-                prefix + day_name + "_Vacation",
-                timesheet_leave_hours(_saved(timesheet_day_column(day_name, "Vacation Hours"))),
-            )
-            live[timesheet_day_column(day_name, "Sick Hours")] = st.session_state.get(
-                prefix + day_name + "_Sick",
-                timesheet_leave_hours(_saved(timesheet_day_column(day_name, "Sick Hours"))),
-            )
-            live[timesheet_day_column(day_name, "CVH Paid Holiday")] = st.session_state.get(
-                prefix + day_name + "_Holiday",
-                timesheet_leave_hours(_saved(timesheet_day_column(day_name, "CVH Paid Holiday"))),
-            )
+            live[timesheet_day_column(day_name, "CVH Hours")] = _kept(day_name, "CVH Hours", "CVH")
+            live[timesheet_day_column(day_name, "Forestry Hours")] = _kept(day_name, "Forestry Hours", "Forestry")
+            live[timesheet_day_column(day_name, "BNSF Hours")] = _kept(day_name, "BNSF Hours", "BNSF")
+            live[timesheet_day_column(day_name, "Vacation Hours")] = _kept(day_name, "Vacation Hours", "Vacation")
+            live[timesheet_day_column(day_name, "Sick Hours")] = _kept(day_name, "Sick Hours", "Sick")
+            live[timesheet_day_column(day_name, "CVH Paid Holiday")] = _kept(day_name, "CVH Paid Holiday", "Holiday")
         return live
 
     timesheet_show_today_banner(today, dates)
@@ -8522,23 +8569,33 @@ def show_employee_timesheet(employee):
     day_index = list(TIMESHEET_DAYS).index(day)
     show_timesheet_clock_in(employee, day, dates[day_index], today, week, prefix)
     show_timesheet_day_clocks(employee, day, dates[day_index], week, prefix, duty_records, flight_records)
+    location_key = prefix + day + "_Location"
+    timesheet_prepare_kept_widget(
+        prefix, day, "Location", location_key,
+        _saved(timesheet_day_column(day, "Location")),
+    )
     timesheet_text_input(
         "Work location",
-        prefix + day + "_Location",
+        location_key,
         _saved(timesheet_day_column(day, "Location")),
         persist_state="session",
     )
+    timesheet_kept_day_value(prefix, day, "Location", location_key, _saved(timesheet_day_column(day, "Location")))
     saved_cvh = _saved(timesheet_day_column(day, "CVH Hours"))
     duty_hours = timesheet_sync_cvh_to_clocks(prefix, day, saved_cvh)
     cvh_key = prefix + day + "_CVH"
+    timesheet_prepare_kept_widget(prefix, day, "CVH Hours", cvh_key, saved_cvh)
     hours_col, duty_col = st.columns([2, 1])
     with hours_col:
         timesheet_text_input("CVH # work hours", cvh_key, saved_cvh, persist_state="session")
     with duty_col:
-        duty_text = "Duty time: —" if duty_hours is None else (
-            "Duty time: " + timesheet_format_hours(duty_hours) + " hrs"
-        )
+        shown_hours = timesheet_format_hours(duty_hours)
+        if shown_hours:
+            duty_text = "Duty time: " + shown_hours + " hrs"
+        else:
+            duty_text = "Duty time: —"
         st.markdown("**" + duty_text + "**")
+    timesheet_kept_day_value(prefix, day, "CVH Hours", cvh_key, saved_cvh)
 
     with st.expander("Time sheet extras (payroll)"):
         st.caption(
@@ -8785,15 +8842,15 @@ def show_employee_timesheet(employee):
         day_values = {}
         for day in TIMESHEET_DAYS:
             day_values[day] = {
-                "Location": st.session_state.get(prefix + day + "_Location", ""),
-                "CVH Hours": st.session_state.get(prefix + day + "_CVH", ""),
-                "Forestry Hours": st.session_state.get(prefix + day + "_Forestry", ""),
-                "BNSF Hours": st.session_state.get(prefix + day + "_BNSF", ""),
-                "Vacation Hours": st.session_state.get(prefix + day + "_Vacation", 0),
-                "Sick Hours": st.session_state.get(prefix + day + "_Sick", 0),
-                "CVH Paid Holiday": st.session_state.get(prefix + day + "_Holiday", 0),
-                "Perdiem Rate": st.session_state.get(prefix + day + "_Perdiem", ""),
-                "Other": st.session_state.get(prefix + day + "_Other", ""),
+                "Location": _kept(day, "Location", "Location"),
+                "CVH Hours": _kept(day, "CVH Hours", "CVH"),
+                "Forestry Hours": _kept(day, "Forestry Hours", "Forestry"),
+                "BNSF Hours": _kept(day, "BNSF Hours", "BNSF"),
+                "Vacation Hours": _kept(day, "Vacation Hours", "Vacation"),
+                "Sick Hours": _kept(day, "Sick Hours", "Sick"),
+                "CVH Paid Holiday": _kept(day, "CVH Paid Holiday", "Holiday"),
+                "Perdiem Rate": _kept(day, "Perdiem Rate", "Perdiem"),
+                "Other": _kept(day, "Other", "Other"),
             }
         trips = []
         for i in range(int(st.session_state.get(count_key) or 1)):
