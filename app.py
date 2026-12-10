@@ -3947,19 +3947,25 @@ def show_wsda_inspection_checklist(records, year):
             })
         done = saved["date"].isoformat() if saved.get("date") else ""
         import pdf_open
-        pdf_open.show_pdf_download(
-            inspection_reports.build_wsda_pdf({
-                "year": year,
-                "date": done,
-                "inspected_by": saved.get("inspected_by") or "",
-                "aircraft": list(saved.get("aircraft") or []),
-                "sections": sections,
-                "footer": WSDA_INSPECTION_FOOTER,
-            }),
-            "CVH_WSDA_Inspection_" + str(year) + ".pdf",
-            "Print saved checklist",
-            preview=False,
-        )
+        try:
+            with st.spinner("Preparing the saved checklist..."):
+                wsda_pdf = inspection_reports.build_wsda_pdf({
+                    "year": year,
+                    "date": done,
+                    "inspected_by": saved.get("inspected_by") or "",
+                    "aircraft": list(saved.get("aircraft") or []),
+                    "sections": sections,
+                    "footer": WSDA_INSPECTION_FOOTER,
+                })
+        except Exception as exc:
+            st.error("Could not build the saved checklist: " + str(exc)[:300])
+        else:
+            pdf_open.show_pdf_file_button(
+                wsda_pdf,
+                "CVH_WSDA_Inspection_" + str(year) + ".pdf",
+                "Print saved checklist",
+                key="wsda_saved_pdf_" + str(year),
+            )
     gen = int(st.session_state.get("wsda_form_gen_" + str(year)) or 0)
     prefix = "wsda_" + str(year) + "_" + str(gen) + "_"
     today = datetime.now(ZoneInfo("America/Los_Angeles")).date()
