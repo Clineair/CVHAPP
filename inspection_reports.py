@@ -566,7 +566,7 @@ def build_duty_pdf(report):
     story.append(Spacer(1, 6))
     for person in report.get("people") or []:
         story.append(Paragraph(_esc(person.get("name")), styles["heading"]))
-        header = ["Date", "On – Off", "Hours", "Truck", "Flight time", "Note"]
+        header = ["Date", "On – Off", "Hours", "CDL vehicle", "Flight time", "Note"]
         data = [[Paragraph("<b>" + _esc(label) + "</b>", styles["small"]) for label in header]]
         if not person.get("days"):
             data.append([Paragraph("No duty records in this range.", styles["small"]), "", "", "", "", ""])
@@ -582,7 +582,7 @@ def build_duty_pdf(report):
                 Paragraph(flights, styles["small"]),
                 Paragraph(_esc(note), styles["small"]),
             ])
-        table = Table(data, colWidths=[0.85*inch, 1.05*inch, 0.55*inch, 0.7*inch, 2.35*inch, 1.55*inch])
+        table = Table(data, colWidths=[0.85*inch, 1.05*inch, 0.55*inch, 1.7*inch, 1.35*inch, 1.55*inch])
         table.setStyle(TableStyle([
             ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#f3f4f6")),
             ("GRID", (0, 0), (-1, -1), 0.25, colors.HexColor("#d1d5db")),

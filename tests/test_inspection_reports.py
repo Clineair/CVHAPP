@@ -139,6 +139,19 @@ class DutyReportTests(unittest.TestCase):
         self.assertGreaterEqual(pages, 2)
         self.assertGreaterEqual(text.count("Central Valley Helicopters"), 2)
 
+    def test_duty_pdf_prints_the_cdl_vehicles(self):
+        row = duty_log.build_duty_record(
+            "Ron Cline", date(2026, 12, 9), "07:00", "15:00", "Y",
+            ["PW + Helitrailer", "RAM + trailer"], "",
+            certified_name="Ron Cline",
+            when=datetime(2026, 12, 9, 16, 0, tzinfo=PACIFIC),
+        )
+        report = ir.duty_report([row], [], ["Ron Cline"], date(2026, 12, 9), date(2026, 12, 9))
+        self.assertEqual(report["people"][0]["days"][0]["truck"], "PW + Helitrailer, RAM + trailer")
+        text, _pages, _streams = _pdf_text(ir.build_duty_pdf(report))
+        self.assertIn("CDL vehicle", text)
+        self.assertIn("PW + Helitrailer, RAM + trailer", text)
+
 
 class AircraftInspectionTests(unittest.TestCase):
     def test_sheet_starts_empty_and_hours_come_from_flight_time(self):
