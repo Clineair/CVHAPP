@@ -5226,7 +5226,7 @@ def timesheet_hour_summary_html(rows):
     return "".join(parts)
 
 
-def timesheet_day_expander_title(day, day_date=None, total_hours=None):
+def timesheet_day_expander_title(day, day_date=None, total_hours=None, is_today=False):
     """Entry-screen expander label. Widget keys stay unchanged."""
     label = _cell(day)
     if day_date is not None and _cell(day_date):
@@ -5237,7 +5237,46 @@ def timesheet_day_expander_title(day, day_date=None, total_hours=None):
         formatted = timesheet_format_hours(hours)
         if formatted:
             label += " — " + formatted + " hrs"
+    if is_today:
+        label = "📍 " + label + " — TODAY"
     return label
+
+
+def timesheet_today_banner(today):
+    """Heading above the day list. Empty when today is missing."""
+    if today is None:
+        return ""
+    return "Today: " + today.strftime("%A, %B ") + str(today.day) + today.strftime(", %Y")
+
+
+def timesheet_show_today_banner(today, dates):
+    """Colored banner only when the week on screen includes the Pacific today."""
+    if today is None or today not in (dates or []):
+        return
+    st.markdown(
+        "<div style='background:#fef3c7;color:#78350f;border:1px solid #d97706;"
+        "border-radius:8px;padding:0.45rem 0.7rem;font-weight:700;margin:0.2rem 0 0.5rem'>"
+        + timesheet_today_banner(today)
+        + "</div>",
+        unsafe_allow_html=True,
+    )
+
+
+def timesheet_hours_from_clocks(clock_in, clock_out):
+    """Hours from clock-in to clock-out. None when either time is missing."""
+    if clock_in in (None, "") or clock_out in (None, ""):
+        return None
+    try:
+        return duty_log.period_hours(clock_in, clock_out)
+    except (TypeError, ValueError):
+        return None
+
+
+def timesheet_text_input(label, key, value=""):
+    """Time-sheet text field. autocomplete is off so the browser does not fill an email."""
+    if key not in st.session_state:
+        return st.text_input(label, value=value, key=key, autocomplete="off")
+    return st.text_input(label, key=key, autocomplete="off")
 
 
 def timesheet_parse_number(value):
@@ -7852,7 +7891,7 @@ def show_timesheet_day_clocks(employee, day, day_date, week, prefix, duty_record
                 notes_key = prefix + day + "_duty_" + eid + "_notes"
                 if notes_key not in st.session_state:
                     st.session_state[notes_key] = record.get("Notes") or ""
-                st.text_input("Duty notes", key=notes_key)
+                timesheet_text_input("Duty notes", notes_key)
             clock_on = st.session_state.get(prefix + day + "_clock_in")
             clock_off = st.session_state.get(prefix + day + "_clock_out")
             stamp_on = day_stamps.get("in") if isinstance(day_stamps, dict) else None
@@ -8051,18 +8090,19 @@ def show_anthony_timesheet(employee):
     )
     st.caption(anthony_timesheet_legend_text())
     dates = timesheet_day_dates(week, today=today)
+    timesheet_show_today_banner(today, dates)
     for i, day in enumerate(ANTHONY_TIMESHEET_DAYS):
-        title = day + "  " + dates[i].isoformat()
+        title = timesheet_day_expander_title(day, dates[i], is_today=(dates[i] == today))
         with st.expander(title, expanded=(dates[i] == today)):
             show_timesheet_clock_in(employee, day, dates[i], today, week, prefix)
             show_timesheet_day_clocks(employee, day, dates[i], week, prefix, duty_records, flight_records)
             st.markdown("**Date:** " + dates[i].isoformat())
             for field, _label in ANTHONY_TIMESHEET_DAY_FIELDS:
                 key = prefix + day + "_" + field.replace(" ", "_")
-                st.text_input(
+                timesheet_text_input(
                     anthony_timesheet_display_label(field),
-                    value=_saved(timesheet_day_column(day, field)),
-                    key=key,
+                    key,
+                    _saved(timesheet_day_column(day, field)),
                 )
 
     try:
@@ -8080,7 +8120,7 @@ def show_anthony_timesheet(employee):
     if live_grid:
         st.markdown(anthony_timesheet_grid_markup(live_grid), unsafe_allow_html=True)
 
-    st.text_input("Initials (required before email)", value=_saved("Initials"), key=prefix + "initials")
+    timesheet_text_input("Initials (required before email)", prefix + "initials", _saved("Initials"))
 
     def _form_record(initials=None):
         day_values = {}
@@ -8252,17 +8292,54 @@ def show_employee_timesheet(employee):
             )
         return live
 
+    timesheet_show_today_banner(today, dates)
     for i, day in enumerate(TIMESHEET_DAYS):
         title = timesheet_day_expander_title(
             day, dates[i], timesheet_day_hour_breakdown(_live_hour_record(), day)["Total"],
+            is_today=(dates[i] == today),
         )
         with st.expander(title, expanded=(dates[i] == today)):
             show_timesheet_clock_in(employee, day, dates[i], today, week, prefix)
             show_timesheet_day_clocks(employee, day, dates[i], week, prefix, duty_records, flight_records)
-            st.text_input("Location", value=_saved(timesheet_day_column(day, "Location")), key=prefix + day + "_Location")
-            st.text_input("CVH # work hours", value=_saved(timesheet_day_column(day, "CVH Hours")), key=prefix + day + "_CVH")
-            st.text_input("Forestry #  work hours", value=_saved(timesheet_day_column(day, "Forestry Hours")), key=prefix + day + "_Forestry")
-            st.text_input("BNSF # work hours", value=_saved(timesheet_day_column(day, "BNSF Hours")), key=prefix + day + "_BNSF")
+            timesheet_text_input(
+                "Work location",
+                prefix + day + "_Location",
+                _saved(timesheet_day_column(day, "Location")),
+            )
+            duty_hours = timesheet_hours_from_clocks(
+                st.session_state.get(prefix + day + "_clock_in"),
+                st.session_state.get(prefix + day + "_clock_out"),
+            )
+            cvh_key = prefix + day + "_CVH"
+            saved_cvh = _saved(timesheet_day_column(day, "CVH Hours"))
+            if duty_hours is not None and not str(st.session_state.get(cvh_key, saved_cvh) or "").strip():
+                st.session_state[cvh_key] = timesheet_format_hours(duty_hours)
+            hours_col, duty_col = st.columns([2, 1])
+            with hours_col:
+                timesheet_text_input("CVH # work hours", cvh_key, saved_cvh)
+            with duty_col:
+                duty_text = "Duty time: —" if duty_hours is None else (
+                    "Duty time: " + timesheet_format_hours(duty_hours) + " hrs"
+                )
+                st.markdown("**" + duty_text + "**")
+
+    with st.expander("Time sheet extras (payroll)"):
+        st.caption(
+            "Forestry, BNSF, vacation, sick, holiday, per diem, and other. "
+            "These still print on the time sheet emailed to Patti."
+        )
+        for i, day in enumerate(TIMESHEET_DAYS):
+            st.markdown("**" + day + "  " + dates[i].isoformat() + "**")
+            timesheet_text_input(
+                "Forestry #  work hours",
+                prefix + day + "_Forestry",
+                _saved(timesheet_day_column(day, "Forestry Hours")),
+            )
+            timesheet_text_input(
+                "BNSF # work hours",
+                prefix + day + "_BNSF",
+                _saved(timesheet_day_column(day, "BNSF Hours")),
+            )
             leave_vacation, leave_sick, leave_holiday = st.columns(3)
             with leave_vacation:
                 saved_vacation = timesheet_leave_hours(_saved(timesheet_day_column(day, "Vacation Hours")))
@@ -8312,8 +8389,16 @@ def show_employee_timesheet(employee):
                     key=prefix + day + "_Holiday",
                     help="Company-paid holiday hours for this day. 0 to 24.",
                 )
-            st.text_input("Perdiem Rate", value=_saved(timesheet_day_column(day, "Perdiem Rate")), key=prefix + day + "_Perdiem")
-            st.text_input("Other", value=_saved(timesheet_day_column(day, "Other")), key=prefix + day + "_Other")
+            timesheet_text_input(
+                "Perdiem Rate",
+                prefix + day + "_Perdiem",
+                _saved(timesheet_day_column(day, "Perdiem Rate")),
+            )
+            timesheet_text_input(
+                "Other",
+                prefix + day + "_Other",
+                _saved(timesheet_day_column(day, "Other")),
+            )
 
     live_hours = _live_hour_record()
     week_totals = timesheet_weekly_hour_totals(live_hours)
@@ -8394,28 +8479,28 @@ def show_employee_timesheet(employee):
                     + "/mile. Enter a travel date to apply the IRS rate for that date, "
                     "or a company mileage rate override."
                 )
-            st.text_input(
+            timesheet_text_input(
                 "Start Location",
-                value=_cell(trip_saved.get("Start Location")),
-                key=prefix + "trip" + str(i) + "_start",
+                prefix + "trip" + str(i) + "_start",
+                _cell(trip_saved.get("Start Location")),
             )
-            st.text_input(
+            timesheet_text_input(
                 "End Location",
-                value=_cell(trip_saved.get("End Location")),
-                key=prefix + "trip" + str(i) + "_end",
+                prefix + "trip" + str(i) + "_end",
+                _cell(trip_saved.get("End Location")),
             )
             override_default = ""
             if _cell(trip_saved.get("Rate Source")) == TIMESHEET_MILEAGE_SOURCE_COMPANY:
                 override_default = _cell(trip_saved.get("Company Override") or trip_saved.get("Rate"))
-            miles_now = st.text_input(
+            miles_now = timesheet_text_input(
                 "# of miles",
-                value=_cell(trip_saved.get("Miles")),
-                key=prefix + "trip" + str(i) + "_miles",
+                prefix + "trip" + str(i) + "_miles",
+                _cell(trip_saved.get("Miles")),
             )
-            override_now = st.text_input(
+            override_now = timesheet_text_input(
                 "Company mileage rate override (optional, not the IRS rate)",
-                value=override_default,
-                key=prefix + "trip" + str(i) + "_override",
+                prefix + "trip" + str(i) + "_override",
+                override_default,
             )
             live_rate = timesheet_parse_number(override_now)
             live_source = TIMESHEET_MILEAGE_SOURCE_COMPANY if live_rate is not None else ""
@@ -8432,6 +8517,7 @@ def show_employee_timesheet(employee):
                 value=timesheet_format_money(live_amount) if live_amount is not None else "",
                 disabled=True,
                 key=prefix + "trip" + str(i) + "_amount_show",
+                autocomplete="off",
             )
             if live_source and live_rate is not None:
                 st.caption("Using " + live_source + " rate $" + timesheet_format_mileage_rate(live_rate) + "/mile.")
@@ -8449,11 +8535,11 @@ def show_employee_timesheet(employee):
     st.caption("Receipts must be attached for reimbursement with description on receipt")
     r1, r2, r3, r4 = st.columns(4)
     with r1:
-        st.text_input("Parts $", value=_saved("Parts"), key=prefix + "parts")
+        timesheet_text_input("Parts $", prefix + "parts", _saved("Parts"))
     with r2:
-        st.text_input("Fuel $", value=_saved("Fuel"), key=prefix + "fuel")
+        timesheet_text_input("Fuel $", prefix + "fuel", _saved("Fuel"))
     with r3:
-        st.text_input("Other $", value=_saved("Other Reimb"), key=prefix + "other_reimb")
+        timesheet_text_input("Other $", prefix + "other_reimb", _saved("Other Reimb"))
     live_reimb = timesheet_reimb_total(
         st.session_state.get(prefix + "parts"),
         st.session_state.get(prefix + "fuel"),
@@ -8465,17 +8551,18 @@ def show_employee_timesheet(employee):
             value=timesheet_format_money(live_reimb) if prefix + "parts" in st.session_state else _saved("Reimb Total"),
             disabled=True,
             key=prefix + "reimb_total_show",
+            autocomplete="off",
         )
 
     st.text_area("Comments", value=_saved("Comments"), key=prefix + "comments")
     s1, s2, s3 = st.columns(3)
     with s1:
-        st.text_input("Employee Signature", value=_saved("Signature"), key=prefix + "signature")
+        timesheet_text_input("Employee Signature", prefix + "signature", _saved("Signature"))
     with s2:
         sig_date = parse_equipment_date(_saved("Signature Date")) or today
         st.date_input("Date", value=sig_date, format="YYYY-MM-DD", key=prefix + "sig_date")
     with s3:
-        st.text_input("Initials (required before email)", value=_saved("Initials"), key=prefix + "initials")
+        timesheet_text_input("Initials (required before email)", prefix + "initials", _saved("Initials"))
 
     def _form_record(initials=None):
         day_values = {}
