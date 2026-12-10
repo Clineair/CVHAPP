@@ -6153,6 +6153,81 @@ class HeaderAndEquipmentPageTests(unittest.TestCase):
             secrets_singleton._programmatic_secrets = previous
             secrets_singleton._secrets = None
 
+    def test_hidden_day_keeps_saved_cvh_hours_on_a_fresh_session(self):
+        from datetime import time
+        from streamlit.testing.v1 import AppTest
+        import timesheet_pin
+        from streamlit.runtime.secrets import secrets_singleton
+
+        pin_map = {
+            "timesheet_pin": {"cookie_secret": "test-cookie-secret-0123456789"},
+            "timesheet_pins": {
+                name: timesheet_pin.make_pin_hash("2468" + name[-1])
+                for name in timesheet_pin.PIN_EMPLOYEES
+            },
+        }
+        previous = secrets_singleton._programmatic_secrets
+        secrets_singleton.merge_programmatic_secrets(pin_map)
+        try:
+            at = AppTest.from_string(equipment_offline_app(), default_timeout=30).run()
+            helpers = _exec_equipment_helpers()
+            book = at.session_state["_workbook"]
+            cols = helpers["timesheet_columns"]()
+            sheet = book.add_worksheet("Time Sheets", 80, len(cols))
+            sheet.append_row(cols)
+            row = [""] * len(cols)
+            index = {name: pos for pos, name in enumerate(cols)}
+            row[index["Employee"]] = "Ron Cline"
+            row[index["Week Of"]] = "2026-12-06"
+            row[index["Timestamp"]] = "2026-12-10 08:00:00"
+            row[index["Mon CVH Hours"]] = "8"
+            row[index["Tues CVH Hours"]] = "7"
+            row[index["Wed CVH Hours"]] = "8"
+            row[index["Thur CVH Hours"]] = "0.23"
+            row[index["Mon Clock In Time"]] = "2026-12-07 07:00:00"
+            row[index["Mon Clock Out Time"]] = "2026-12-07 16:00:00"
+            sheet.append_row(row)
+            at.session_state["timesheet_pin_employee"] = "Ron Cline"
+            at.button(key="nav_employees").click().run()
+            at.button(key="employee_btn_Ron_Cline").click().run()
+            self.assertFalse(list(at.exception))
+            md = " ".join(m.value or "" for m in at.markdown)
+            self.assertIn("Mon 12/07", md)
+            self.assertIn(">Mon 12/07</td><td class='num' style=''>8</td>", md)
+            self.assertIn(">Tues 12/08</td><td class='num' style=''>7</td>", md)
+            self.assertIn(">Wed 12/09</td><td class='num' style=''>8</td>", md)
+            self.assertNotIn("Hours: hrs", md)
+            self.assertNotIn("Hours:  hrs", md)
+            self.assertIn("Hours: —", md)
+            cvh = next(t for t in at.text_input if t.label == "CVH # work hours")
+            self.assertEqual(cvh.value, "0.23")
+
+            next(s for s in at.segmented_control if s.label == "Day").set_value("Mon").run()
+            self.assertFalse(list(at.exception))
+            clock_in = next(t for t in at.time_input if t.label == "Clock in")
+            clock_out = next(t for t in at.time_input if t.label == "Clock out")
+            self.assertEqual(clock_in.value, time(7, 0))
+            self.assertEqual(clock_out.value, time(16, 0))
+            self.assertEqual(next(t for t in at.text_input if t.label == "CVH # work hours").value, "8")
+            md = " ".join(m.value or "" for m in at.markdown)
+            self.assertIn("Hours: 9 hrs", md)
+            self.assertIn(">Mon 12/07</td><td class='num' style=''>8</td>", md)
+
+            next(t for t in at.text_input if t.label == "Initials (required before email)").set_value("RC")
+            next(b for b in at.button if b.label == "Save week").click().run()
+            self.assertFalse(list(at.exception))
+            header = book.sheets["Time Sheets"].rows[0]
+            saved = book.sheets["Time Sheets"].rows[1]
+            self.assertEqual(saved[header.index("Mon CVH Hours")], "8")
+            self.assertEqual(saved[header.index("Tues CVH Hours")], "7")
+            self.assertEqual(saved[header.index("Wed CVH Hours")], "8")
+            self.assertEqual(saved[header.index("Thur CVH Hours")], "0.23")
+            self.assertEqual(saved[header.index("Mon Clock In Time")], "2026-12-07 07:00:00")
+            self.assertEqual(saved[header.index("Mon Clock Out Time")], "2026-12-07 16:00:00")
+        finally:
+            secrets_singleton._programmatic_secrets = previous
+            secrets_singleton._secrets = None
+
     def test_timesheet_clock_times_save_on_the_week_and_blank_days_stay_blank(self):
         from datetime import date, time
         from streamlit.testing.v1 import AppTest
