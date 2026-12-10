@@ -96,7 +96,7 @@ def _exec_equipment_helpers():
         "load_anthony_timesheet_records_readonly", "save_anthony_timesheet_record",
         "anthony_timesheet_pdf_filename", "anthony_timesheet_xlsx_filename",
         "build_anthony_timesheet_xlsx", "build_anthony_timesheet_pdf",
-        "timesheet_day_column", "timesheet_location_columns", "timesheet_location_column", "_timesheet_pacific", "timesheet_location_stamp", "timesheet_stamp_from_geolocation", "timesheet_apply_location_stamps", "timesheet_location_stamps_from_record", "timesheet_day_label_for_date", "timesheet_columns", "timesheet_leave_columns", "ensure_timesheet_location_columns", "timesheet_leave_hours", "timesheet_weekly_hour_totals", "timesheet_hour_total_lines", "timesheet_day_hour_breakdown", "timesheet_hour_summary_rows", "timesheet_hour_summary_display_rows", "timesheet_hour_summary_short_date", "timesheet_hour_summary_html", "timesheet_day_expander_title", "ensure_timesheet_leave_columns", "timesheet_parse_number",
+        "timesheet_day_column", "timesheet_location_columns", "timesheet_location_column", "_timesheet_pacific", "timesheet_location_stamp", "timesheet_stamp_from_geolocation", "timesheet_apply_location_stamps", "timesheet_location_stamps_from_record", "timesheet_day_label_for_date", "timesheet_columns", "timesheet_leave_columns", "ensure_timesheet_location_columns", "timesheet_leave_hours", "timesheet_weekly_hour_totals", "timesheet_hour_total_lines", "timesheet_day_hour_breakdown", "timesheet_hour_summary_rows", "timesheet_hour_summary_display_rows", "timesheet_hour_summary_short_date", "timesheet_hour_summary_html", "timesheet_day_expander_title", "timesheet_today_banner", "ensure_timesheet_leave_columns", "timesheet_parse_number",
         "timesheet_format_hours", "timesheet_format_money", "timesheet_format_rate", "timesheet_format_mileage_rate", "timesheet_mileage_amount",
         "timesheet_irs_business_mileage_period", "timesheet_irs_business_mileage_rate",
         "timesheet_irs_mileage_supported_range_text", "timesheet_irs_mileage_unsupported_reason",
@@ -3006,6 +3006,19 @@ class PlaceholderAndLogicTests(unittest.TestCase):
             s["timesheet_day_expander_title"]("Wed", dates[3], 0),
             "Wed  2026-11-11",
         )
+        self.assertEqual(
+            s["timesheet_day_expander_title"]("Thur", date(2026, 12, 10), None, True),
+            "📍 Thur  2026-12-10 — TODAY",
+        )
+        self.assertEqual(
+            s["timesheet_day_expander_title"]("Thur", date(2026, 12, 10), 9, True),
+            "📍 Thur  2026-12-10 — 9 hrs — TODAY",
+        )
+        self.assertEqual(
+            s["timesheet_today_banner"](date(2026, 12, 10)),
+            "Today: Thursday, December 10, 2026",
+        )
+        self.assertEqual(s["timesheet_today_banner"](None), "")
 
 
 
@@ -6003,7 +6016,7 @@ class HeaderAndEquipmentPageTests(unittest.TestCase):
             week_input = next(d for d in at.date_input if d.label == "Week of (Sunday's Date)")
             week_input.set_value(date(2026, 11, 8)).run()
             self.assertFalse(list(at.exception))
-            loc = next(t for t in at.text_input if t.label == "Location")
+            loc = next(t for t in at.text_input if t.label == "Work location")
             loc.set_value("Shop").run()
             cvh = next(t for t in at.text_input if t.label == "CVH # work hours")
             cvh.set_value("8")
@@ -6093,7 +6106,7 @@ class HeaderAndEquipmentPageTests(unittest.TestCase):
             self.assertIsNone(clock("Mon", "out").value)
             clock("Sun", "in").set_value(time(7, 15))
             clock("Sun", "out").set_value(time(16, 5))
-            next(t for t in at.text_input if t.label == "Location").set_value("Shop")
+            next(t for t in at.text_input if t.label == "Work location").set_value("Shop")
             next(t for t in at.text_input if t.label == "CVH # work hours").set_value("8")
             next(t for t in at.text_input if t.label == "Initials (required before email)").set_value("CM")
             next(b for b in at.button if b.label == "Save week").click().run()
@@ -6108,6 +6121,82 @@ class HeaderAndEquipmentPageTests(unittest.TestCase):
             self.assertEqual(row[header.index("Mon Clock Out Time")], "")
             self.assertNotIn("Duty Log", book.sheets)
             self.assertNotIn("Flight Time", book.sheets)
+        finally:
+            secrets_singleton._programmatic_secrets = previous
+            secrets_singleton._secrets = None
+
+    def test_day_rows_show_duty_time_and_today_and_payroll_stays_on_the_sheet(self):
+        from datetime import date, datetime, time
+        from zoneinfo import ZoneInfo
+        from streamlit.testing.v1 import AppTest
+        import timesheet_pin
+        from streamlit.runtime.secrets import secrets_singleton
+
+        pin_map = {
+            "timesheet_pin": {"cookie_secret": "test-cookie-secret-0123456789"},
+            "timesheet_pins": {
+                name: timesheet_pin.make_pin_hash("2468" + name[-1])
+                for name in timesheet_pin.PIN_EMPLOYEES
+            },
+        }
+        previous = secrets_singleton._programmatic_secrets
+        secrets_singleton.merge_programmatic_secrets(pin_map)
+        try:
+            at = AppTest.from_string(equipment_offline_app(), default_timeout=30).run()
+            at.session_state["timesheet_pin_employee"] = "Ron Cline"
+            at.button(key="nav_employees").click().run()
+            at.button(key="employee_btn_Ron_Cline").click().run()
+            self.assertFalse(list(at.exception))
+            today = datetime.now(ZoneInfo("America/Los_Angeles")).date()
+            banner = "Today: " + today.strftime("%A, %B ") + str(today.day) + today.strftime(", %Y")
+            md = " ".join(m.value or "" for m in at.markdown)
+            self.assertIn(banner, md)
+            self.assertIn("#fef3c7", md)
+            today_rows = [e for e in at.expander if e.label and "— TODAY" in (e.label or "")]
+            self.assertEqual(len(today_rows), 1)
+            self.assertTrue(today_rows[0].label.startswith("📍 "))
+            self.assertIn(today.isoformat(), today_rows[0].label)
+            self.assertTrue(today_rows[0].proto.expanded)
+            self.assertTrue(any(e.label == "Time sheet extras (payroll)" for e in at.expander))
+            work = next(t for t in at.text_input if t.label == "Work location")
+            self.assertEqual(work.autocomplete, "off")
+            self.assertFalse(any(t.label == "Location" for t in at.text_input))
+            self.assertTrue(any(t.label == "Forestry #  work hours" for t in at.text_input))
+            self.assertTrue(any(n.label == "Vacation Hours" for n in at.number_input))
+
+            next(d for d in at.date_input if d.label == "Week of (Sunday's Date)").set_value(date(2026, 11, 8)).run()
+            self.assertFalse(list(at.exception))
+            labels = [e.label or "" for e in at.expander]
+            self.assertFalse(any("TODAY" in label for label in labels))
+            md = " ".join(m.value or "" for m in at.markdown)
+            self.assertNotIn("Today:", md)
+
+            def clock(kind):
+                return next(
+                    t for t in at.time_input
+                    if (t.key or "").endswith("Sun_clock_" + kind) and "2026-11-08" in (t.key or "")
+                )
+
+            clock("in").set_value(time(8, 0))
+            clock("out").set_value(time(16, 30)).run()
+            self.assertFalse(list(at.exception))
+            cvh = next(t for t in at.text_input if (t.key or "").endswith("Sun_CVH") and "2026-11-08" in (t.key or ""))
+            self.assertEqual(cvh.value, "8.5")
+            self.assertIn("Duty time: 8.5 hrs", " ".join(m.value or "" for m in at.markdown))
+            next(t for t in at.text_input if t.label == "Work location" and (t.key or "").endswith("Sun_Location")).set_value("Shop")
+            next(t for t in at.text_input if t.label == "Forestry #  work hours" and (t.key or "").endswith("Sun_Forestry")).set_value("1")
+            next(n for n in at.number_input if n.label == "Vacation Hours" and (n.key or "").endswith("Sun_Vacation")).set_value(2)
+            next(t for t in at.text_input if t.label == "Initials (required before email)").set_value("RC")
+            next(b for b in at.button if b.label == "Save week").click().run()
+            self.assertFalse(list(at.exception))
+            book = at.session_state.get("_workbook")
+            header = book.sheets["Time Sheets"].rows[0]
+            row = book.sheets["Time Sheets"].rows[1]
+            self.assertEqual(row[header.index("Sun Location")], "Shop")
+            self.assertEqual(row[header.index("Sun CVH Hours")], "8.5")
+            self.assertEqual(row[header.index("Sun Forestry Hours")], "1")
+            self.assertEqual(row[header.index("Sun Vacation Hours")], "2")
+            self.assertEqual(row[header.index("Mon Forestry Hours")], "")
         finally:
             secrets_singleton._programmatic_secrets = previous
             secrets_singleton._secrets = None
@@ -6149,7 +6238,7 @@ class HeaderAndEquipmentPageTests(unittest.TestCase):
 
             next(d for d in at.date_input if d.label == "Week of (Sunday's Date)").set_value(date(2026, 11, 8)).run()
             self.assertFalse(list(at.exception))
-            next(t for t in at.text_input if t.label == "Location").set_value("Office").run()
+            next(t for t in at.text_input if t.label == "Work location").set_value("Office").run()
             next(t for t in at.text_input if t.label == "CVH # work hours").set_value("8")
             next(n for n in at.number_input if n.label == "Vacation Hours").set_value(4)
             next(n for n in at.number_input if n.label == "Sick Hours").set_value(2)
