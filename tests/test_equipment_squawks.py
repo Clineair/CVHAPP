@@ -864,7 +864,7 @@ class PlaceholderAndLogicTests(unittest.TestCase):
         self.assertEqual(self.s["employee_button_key"]("Skylar Fingerle"), "employee_btn_Skylar_Fingerle")
         self.assertEqual(
             self.s["HEADER_PAGES"],
-            ["Monthly Safety Meeting", "Yearly Items", "Equipment", "DOM", "EMPLOYEES"],
+            ["Monthly Safety Meeting", "Yearly Items", "Equipment", "Aircraft", "EMPLOYEES"],
         )
         self.assertEqual(self.s["BLT_LABEL"], "Bulletins Live Two")
         self.assertEqual(
@@ -4990,7 +4990,7 @@ class HeaderAndEquipmentPageTests(unittest.TestCase):
             self.assertNotIn("Yearly Items", book.sheets)
         at.button(key="nav_dom").click().run()
         self.assertFalse(list(at.exception))
-        self.assertTrue(any(t.value == "DOM" for t in at.title))
+        self.assertTrue(any(t.value == "Aircraft" for t in at.title))
         self.assertEqual(
             [m.value for m in at.markdown if m.value in ("**N893PC**", "**N480ML**")],
             ["**N893PC**", "**N480ML**"],
@@ -5049,8 +5049,8 @@ class HeaderAndEquipmentPageTests(unittest.TestCase):
         # between Emergency and EMPLOYEES.
         nav_labels = [label for label in labels if label in {
             "🚁 Pilot", "🚚 Driver", "🚨 Emergency", "Bulletins Live Two",
-            "Monthly Safety Meeting", "Yearly Items", "Equipment", "DOM", "EMPLOYEES",
-        } or (label or "").endswith("EMPLOYEES") or (label or "").endswith("Monthly Safety Meeting") or (label or "").endswith("Yearly Items") or (label or "").endswith("Equipment") or (label or "").endswith("DOM")]
+            "Monthly Safety Meeting", "Yearly Items", "Equipment", "Aircraft", "EMPLOYEES",
+        } or (label or "").endswith("EMPLOYEES") or (label or "").endswith("Monthly Safety Meeting") or (label or "").endswith("Yearly Items") or (label or "").endswith("Equipment") or (label or "").endswith("Aircraft")]
         # Strip the active-page "● " prefix used by section header buttons.
         normalized = [label[2:] if label.startswith("● ") else label for label in nav_labels]
         self.assertEqual(normalized, [
@@ -5061,7 +5061,7 @@ class HeaderAndEquipmentPageTests(unittest.TestCase):
             "Monthly Safety Meeting",
             "Yearly Items",
             "Equipment",
-            "DOM",
+            "Aircraft",
             "EMPLOYEES",
         ])
         self.assertIn("🚨 Emergency", labels)
@@ -7332,7 +7332,7 @@ class HeaderAndEquipmentPageTests(unittest.TestCase):
         self.assertTrue(all((b.label or "").endswith("No data") for b in annual))
         at.button(key="dom_annual_N893PC").click().run()
         self.assertFalse(list(at.exception))
-        self.assertTrue(any(t.value == "DOM" for t in at.title))
+        self.assertTrue(any(t.value == "Aircraft" for t in at.title))
         self.assertTrue(any(t.value == "Annual/100 Hr — N893PC" for t in at.subheader))
         self.assertFalse(any("Coming soon - Ron to define contents" in (i.value or "") for i in at.info))
         labels = [t.label for t in at.text_input]
@@ -7524,7 +7524,7 @@ class HeaderAndEquipmentPageTests(unittest.TestCase):
         ])
         at.button(key="dom_sysmaint_N893PC").click().run()
         self.assertFalse(list(at.exception))
-        self.assertTrue(any(t.value == "DOM" for t in at.title))
+        self.assertTrue(any(t.value == "Aircraft" for t in at.title))
         self.assertTrue(any(t.value == "System Maintenance — N893PC" for t in at.subheader))
         self.assertTrue(any(b.label == "Back" for b in at.button))
         self.assertTrue(any(d.label == "Date" for d in at.date_input))
@@ -7591,7 +7591,7 @@ class HeaderAndEquipmentPageTests(unittest.TestCase):
 
         next(b for b in at.button if b.label == "Back").click().run()
         self.assertFalse(list(at.exception))
-        self.assertTrue(any(t.value == "DOM" for t in at.title))
+        self.assertTrue(any(t.value == "Aircraft" for t in at.title))
         self.assertEqual(at.button(key="dom_sysmaint_N893PC").label, "System Maintenance")
         at.button(key="dom_sysmaint_N480ML").click().run()
         self.assertFalse(list(at.exception))

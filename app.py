@@ -258,7 +258,7 @@ st.markdown(f"""
 
 # CVH Logo and header navigation (logo left, all main buttons right)
 LOGO_URL = "flaglogo.png"
-HEADER_PAGES = ["Monthly Safety Meeting", "Yearly Items", "Equipment", "DOM", "EMPLOYEES"]
+HEADER_PAGES = ["Monthly Safety Meeting", "Yearly Items", "Equipment", "Aircraft", "EMPLOYEES"]
 BLT_LABEL = "Bulletins Live Two"
 BLT_URL = "https://www.epa.gov/endangered-species/bulletins-live-two-view-bulletins"
 BLT_HELP = "EPA Bulletins Live! Two – check pesticide use limitations"
@@ -519,7 +519,7 @@ with header_right:
     with r3c1:
         _header_btn("Equipment", "Equipment", "nav_equipment")
     with r3c2:
-        _header_btn("DOM", "DOM", "nav_dom")
+        _header_btn("Aircraft", "DOM", "nav_dom")
     with r3c3:
         _header_btn("EMPLOYEES", "EMPLOYEES", "nav_employees")
     r4c1, r4c2, r4c3 = st.columns(3)
@@ -10857,7 +10857,7 @@ def clear_aircraft_maint_widgets(aircraft_id):
 def show_aircraft_annual_page(aircraft_id, profile, spreadsheet=None):
     """Phone-friendly Annual/100 Hr form for one aircraft, with latest values and history."""
     aid = _cell(aircraft_id)
-    st.title("DOM")
+    st.title("Aircraft")
     st.subheader(DOM_ACTION_ANNUAL + " — " + aid)
     if st.button("Back", key="dom_annual_back", use_container_width=True):
         clear_aircraft_maint_widgets(aid)
@@ -11195,7 +11195,7 @@ def show_n480ml_annual_page(profile, spreadsheet=None):
     amber_hours = profile.get("amber_hours", 10)
     offsets = grease_offsets_for(profile)
     today = datetime.now(ZoneInfo("America/Los_Angeles")).date()
-    st.title("DOM")
+    st.title("Aircraft")
     st.subheader(DOM_ACTION_ANNUAL + " — " + aid)
     if st.button("Back", key="dom_annual_back", use_container_width=True):
         clear_n480ml_maint_widgets()
@@ -11620,7 +11620,7 @@ def clear_system_maint_widgets(aircraft_id):
 def show_system_maint_page(aircraft_id, spreadsheet=None):
     """Phone-friendly System Maintenance log for one aircraft, with past entries."""
     aid = _cell(aircraft_id)
-    st.title("DOM")
+    st.title("Aircraft")
     st.subheader(DOM_ACTION_SYSTEM_MAINT + " — " + aid)
     if st.button("Back", key="dom_sysmaint_back", use_container_width=True):
         clear_system_maint_widgets(aid)
@@ -11720,7 +11720,7 @@ def show_dom_annual_panel(aircraft_id):
     if profile:
         show_aircraft_annual_page(aircraft_id, profile)
         return
-    st.title("DOM")
+    st.title("Aircraft")
     st.subheader(DOM_ACTION_ANNUAL + " — " + _cell(aircraft_id))
     st.info("Coming soon - Ron to define contents")
     if st.button("Back", key="dom_annual_back", use_container_width=True):
@@ -11738,7 +11738,7 @@ def show_dom_page():
     if selected_sys:
         show_system_maint_page(selected_sys)
         return
-    st.title("DOM")
+    st.title("Aircraft")
     try:
         statuses = dom_annual_statuses()
     except Exception:
