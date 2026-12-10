@@ -7923,16 +7923,49 @@ def build_anthony_timesheet_pdf(record, logo_path=None):
     return buf.getvalue()
 
 
+def _timesheet_note_manual_clocks(state, day, prefix):
+    """Remember a typed clock time. A location reading must not replace it."""
+    manual_day = state.setdefault("manual_time", {}).setdefault(day, {})
+    seen_day = state.setdefault("seen_clock", {}).setdefault(day, {})
+    day_stamps = (state.get("stamps") or {}).get(day) or {}
+    for kind, _label in (("in", "Clock in"), ("out", "Clock out")):
+        key = prefix + day + "_clock_" + kind
+        stamp = day_stamps.get(kind) if isinstance(day_stamps, dict) else None
+        stamped = duty_log._stamp_time(stamp) if isinstance(stamp, dict) else None
+        if key not in st.session_state:
+            if kind in manual_day:
+                st.session_state[key] = duty_log.clock_to_time(manual_day[kind]) if manual_day[kind] else None
+            else:
+                st.session_state[key] = stamped
+        current = st.session_state.get(key)
+        current_text = duty_log.format_clock(current) if current else ""
+        if kind in seen_day and current_text != seen_day[kind]:
+            manual_day[kind] = current_text
+        elif kind not in manual_day and stamped is not None and current is None:
+            st.session_state[key] = stamped
+            current_text = duty_log.format_clock(stamped)
+        seen_day[kind] = current_text
+    return manual_day
+
+
 def show_timesheet_day_clocks(employee, day, day_date, week, prefix, duty_records, flight_records):
     """Editable clock times, and that day's duty and flight rows, inside one day."""
     state = timesheet_location_state(employee, week)
     day_stamps = (state.get("stamps") or {}).get(day) or {}
+    _timesheet_note_manual_clocks(state, day, prefix)
     for kind, label in (("in", "Clock in"), ("out", "Clock out")):
         key = prefix + day + "_clock_" + kind
-        stamp = day_stamps.get(kind) if isinstance(day_stamps, dict) else None
-        if key not in st.session_state:
-            st.session_state[key] = duty_log._stamp_time(stamp) if isinstance(stamp, dict) else None
         st.time_input(label, key=key, step=timedelta(minutes=1), persist_state="session")
+    out_key = prefix + day + "_clock_out"
+    today = datetime.now(ZoneInfo("America/Los_Angeles")).date()
+    if day_date == today and st.session_state.get(out_key):
+        st.button(
+            "Clear clock out",
+            key=prefix + "clear_clock_out",
+            use_container_width=True,
+            on_click=clear_timesheet_clock_out,
+            args=(employee, week, day, prefix),
+        )
     st.caption(duty_log.CLOCK_24H_CAPTION)
     if duty_log.clocks_out_before_in(
         st.session_state.get(prefix + day + "_clock_in"),
@@ -8068,9 +8101,17 @@ def _timesheet_clock_edits(employee, week, days, prefix):
 def _timesheet_apply_clock_edits(employee, week, days, dates, prefix):
     state = timesheet_location_state(employee, week)
     stamps = dict(state.get("stamps") or {})
+    manual = state.get("manual_time") or {}
     for day, day_date in zip(days, dates):
         day_stamps = dict(stamps.get(day) or {})
+        day_manual = manual.get(day) or {}
         for kind in ("in", "out"):
+            if day_manual.get(kind) == "":
+                if isinstance(day_stamps.get(kind), dict):
+                    cleared = dict(day_stamps[kind])
+                    cleared["time"] = ""
+                    day_stamps[kind] = cleared
+                continue
             key = prefix + day + "_clock_" + kind
             if key not in st.session_state or st.session_state.get(key) is None:
                 continue
@@ -8333,7 +8374,6 @@ def show_anthony_timesheet(employee):
         else:
             st.session_state["anthony_ts_gen_" + employee] = gen + 1
             st.session_state["anthony_ts_saved_" + employee] = "Saved time sheet for week of " + week.isoformat() + "."
-            begin_timesheet_clock_out(employee, week, today)
             st.rerun()
 
     show_timesheet_clock_out(employee, week, prefix)
@@ -8841,7 +8881,6 @@ def show_employee_timesheet(employee):
         else:
             st.session_state["timesheet_gen_" + employee] = gen + 1
             st.session_state["timesheet_saved_" + employee] = "Saved time sheet for week of " + week.isoformat() + "."
-            begin_timesheet_clock_out(employee, week, today)
             st.rerun()
 
     show_timesheet_clock_out(employee, week, prefix)
@@ -10135,6 +10174,56 @@ def timesheet_location_reading(component_key, when=None):
     return stamp
 
 
+def clock_stamp_keeping_time(stamp, existing, manual_value, day_date):
+    """Location from the new reading. A typed time, including a cleared one, stays."""
+    stamp = dict(stamp or {})
+    if manual_value is not None:
+        if not str(manual_value).strip():
+            stamp["time"] = ""
+            return stamp
+        clock_text = str(manual_value).strip()
+        if len(clock_text) == 5:
+            clock_text += ":00"
+        date_part = ""
+        if isinstance(existing, dict) and len(str(existing.get("time") or "")) >= 10:
+            date_part = str(existing.get("time"))[:10]
+        if not date_part and hasattr(day_date, "isoformat"):
+            date_part = day_date.isoformat()
+        stamp["time"] = (date_part + " " + clock_text).strip()
+        return stamp
+    if isinstance(existing, dict) and _cell(existing.get("time")):
+        stamp["time"] = existing.get("time")
+    return stamp
+
+
+def clear_timesheet_clock_out(employee, week, day, prefix, sheet_title=None):
+    """Blank today's clock-out time. Location can stay. The person is still clocked in."""
+    state = timesheet_location_state(employee, week)
+    state.setdefault("manual_time", {}).setdefault(day, {})["out"] = ""
+    state.setdefault("seen_clock", {}).setdefault(day, {})["out"] = ""
+    if state.get("pending") == "out":
+        state["pending"] = ""
+    day_stamps = state.setdefault("stamps", {}).setdefault(day, {})
+    existing = day_stamps.get("out") if isinstance(day_stamps.get("out"), dict) else None
+    if existing is not None:
+        existing = dict(existing)
+        existing["time"] = ""
+        day_stamps["out"] = existing
+    st.session_state[prefix + day + "_clock_out"] = None
+    st.session_state[_timesheet_location_state_key(employee, week)] = state
+    if existing is None:
+        return
+    if sheet_title is None:
+        sheet_title = ANTHONY_TIMESHEET_SHEET_TITLE if employee_has_anthony_timesheet(employee) else TIMESHEET_SHEET_TITLE
+    try:
+        save_timesheet_location_stamp(
+            employee, week, day, "out", existing,
+            sheet_title=sheet_title,
+        )
+    except Exception:
+        pass
+
+
 def settle_timesheet_location_pending(employee, week, sheet_title, today=None):
     """Store a pending one-time reading when the phone has answered."""
     state = timesheet_location_state(employee, week)
@@ -10148,6 +10237,11 @@ def settle_timesheet_location_pending(employee, week, sheet_title, today=None):
     if stamp is None:
         st.caption("Getting your location… Allow location access if the phone asks. You can keep filling in the time sheet.")
         return
+    existing = (state.get("stamps") or {}).get(day, {}).get(pending)
+    manual_day = (state.get("manual_time") or {}).get(day) or {}
+    manual_value = manual_day[pending] if pending in manual_day else None
+    day_date = timesheet_day_dates(week, today=today)[list(TIMESHEET_DAYS).index(day)]
+    stamp = clock_stamp_keeping_time(stamp, existing, manual_value, day_date)
     state["stamps"].setdefault(day, {})[pending] = stamp
     state["pending"] = ""
     st.session_state[_timesheet_location_state_key(employee, week)] = state
@@ -10161,7 +10255,7 @@ def settle_timesheet_location_pending(employee, week, sheet_title, today=None):
 
 
 def mark_timesheet_clock_out(employee, week, today):
-    """Clock-out is saving the week that contains today. Does not block the save."""
+    """Ask for the clock-out location. Does not run on Save week."""
     day = timesheet_day_label_for_date(today, week, today=today)
     if not day:
         return
@@ -10172,19 +10266,54 @@ def mark_timesheet_clock_out(employee, week, today):
     st.session_state[_timesheet_location_state_key(employee, week)] = state
 
 
+def _timesheet_has_clock_time(state, day, kind, prefix):
+    manual_day = (state.get("manual_time") or {}).get(day) or {}
+    if kind in manual_day:
+        return bool(str(manual_day[kind] or "").strip()) or bool(st.session_state.get(prefix + day + "_clock_" + kind))
+    if st.session_state.get(prefix + day + "_clock_" + kind):
+        return True
+    stamp = ((state.get("stamps") or {}).get(day) or {}).get(kind)
+    return isinstance(stamp, dict) and bool(_cell(stamp.get("time")))
+
+
+def _timesheet_clock_out_flow_open(employee, week):
+    if st.session_state.get(flight_time.pending_key(employee, week)):
+        return True
+    if st.session_state.get(duty_log.pending_key(employee, week)):
+        return True
+    return False
+
+
 def show_timesheet_clock_in(employee, day, day_date, today, week, key_prefix):
-    """Clock-in control for today, with the Maps share steps."""
+    """Clock in, and Clock out once today is started and not yet finished."""
     if day_date != today:
         return
     state = timesheet_location_state(employee, week)
-    already = isinstance((state.get("stamps") or {}).get(day), dict) and (state["stamps"][day].get("in"))
-    if not already:
-        if st.button("Clock in", key=key_prefix + "clock_in", use_container_width=True):
-            state["pending"] = "in"
-            state["pending_day"] = day
-            state["prompt_in"] = True
-            st.session_state[_timesheet_location_state_key(employee, week)] = state
-            st.rerun()
+    already = _timesheet_has_clock_time(state, day, "in", key_prefix)
+    show_out = (
+        already
+        and not _timesheet_has_clock_time(state, day, "out", key_prefix)
+        and not _timesheet_clock_out_flow_open(employee, week)
+    )
+    if not already or show_out:
+        columns = st.columns(2 if (not already and show_out) else 1)
+        if not already:
+            with columns[0]:
+                if st.button("Clock in", key=key_prefix + "clock_in", use_container_width=True):
+                    state["pending"] = "in"
+                    state["pending_day"] = day
+                    state["prompt_in"] = True
+                    st.session_state[_timesheet_location_state_key(employee, week)] = state
+                    st.rerun()
+        if show_out:
+            with columns[-1]:
+                if st.button("Clock out", key=key_prefix + "clock_out_start", use_container_width=True):
+                    manual_day = state.setdefault("manual_time", {}).setdefault(day, {})
+                    if manual_day.get("out") == "":
+                        manual_day.pop("out", None)
+                    st.session_state[_timesheet_location_state_key(employee, week)] = state
+                    begin_timesheet_clock_out(employee, week, today)
+                    st.rerun()
     if state.get("prompt_in"):
         st.markdown("**" + MAPS_START_SHARING_PROMPT + "**")
         show_maps_location_link(

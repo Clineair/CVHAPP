@@ -5504,6 +5504,9 @@ class HeaderAndEquipmentPageTests(unittest.TestCase):
             at.button(key=[b.key for b in at.button if b.label == "Save week"][0]).click().run()
             self.assertFalse(list(at.exception))
             self.assertTrue(any("Saved time sheet for week of " in (s.value or "") for s in at.success))
+            self.assertFalse(any(b.label == "No flight time today" for b in at.button))
+            next(b for b in at.button if (b.key or "").endswith("clock_out_start")).click().run()
+            self.assertFalse(list(at.exception))
             self.assertTrue(any(b.label == "No flight time today" for b in at.button))
             at.button(key=[b.key for b in at.button if b.label == "No flight time today"][0]).click().run()
             self.assertFalse(list(at.exception))
@@ -5560,6 +5563,8 @@ class HeaderAndEquipmentPageTests(unittest.TestCase):
             next(b for b in at.button if b.label == "Save week").click().run()
             self.assertFalse(list(at.exception))
             self.assertTrue(any("Saved time sheet for week of " in (s.value or "") for s in at.success))
+            self.assertFalse(any(b.label == "No flight time today" for b in at.button))
+            next(b for b in at.button if (b.key or "").endswith("clock_out_start")).click().run()
             next(b for b in at.button if b.label == "No flight time today").click().run()
             self.assertFalse(list(at.exception))
             next(widget for widget in at.segmented_control if widget.label == "Drove a CDL vehicle today?").set_value("No").run()
@@ -5577,6 +5582,100 @@ class HeaderAndEquipmentPageTests(unittest.TestCase):
             self.assertIn(stop_caption, [c.value or "" for c in at.caption])
         finally:
             secrets_singleton._programmatic_secrets = previous
+
+    def test_save_week_does_not_clock_out_and_typed_times_survive_location(self):
+        from datetime import datetime, time, timedelta
+        from zoneinfo import ZoneInfo
+        from streamlit.testing.v1 import AppTest
+        import timesheet_pin
+        from streamlit.runtime.secrets import secrets_singleton
+
+        pin_map = {
+            "timesheet_pin": {"cookie_secret": "test-cookie-secret-0123456789"},
+            "timesheet_pins": {
+                name: timesheet_pin.make_pin_hash("2468" + name[-1])
+                for name in timesheet_pin.PIN_EMPLOYEES
+            },
+        }
+        previous = secrets_singleton._programmatic_secrets
+        secrets_singleton.merge_programmatic_secrets(pin_map)
+        try:
+            at = AppTest.from_string(equipment_offline_app(), default_timeout=30).run()
+            at.session_state["timesheet_pin_employee"] = "Robert Rackley"
+            at.session_state["_timesheet_location_mock"] = {
+                "coords": {"latitude": 47.6, "longitude": -120.5, "accuracy": 8},
+            }
+            at.button(key="nav_employees").click().run()
+            at.button(key="employee_btn_Robert_Rackley").click().run()
+            self.assertFalse(list(at.exception))
+            next(b for b in at.button if b.label == "Clock in").click().run()
+            self.assertFalse(list(at.exception))
+            self.assertTrue(any((b.key or "").endswith("clock_out_start") for b in at.button))
+            next(b for b in at.button if b.label == "Save week").click().run()
+            self.assertFalse(list(at.exception))
+            self.assertFalse(any(b.label == "No flight time today" for b in at.button))
+            self.assertFalse(any("Stop sharing your location" in (m.value or "") for m in at.markdown))
+            today = datetime.now(ZoneInfo("America/Los_Angeles")).date()
+            week = today - timedelta(days=(today.weekday() + 1) % 7)
+            day = ("Sun", "Mon", "Tues", "Wed", "Thur", "Fri", "Sat")[(today - week).days]
+            book = at.session_state["_workbook"]
+            header = book.sheets["Time Sheets"].rows[0]
+            row = book.sheets["Time Sheets"].rows[1]
+            self.assertEqual(row[header.index("Employee")], "Robert Rackley")
+            self.assertTrue(row[header.index(day + " Clock In Time")])
+            self.assertEqual(row[header.index(day + " Clock Out Time")], "")
+
+            next(t for t in at.time_input if t.label == "Clock out").set_value(time(15, 45)).run()
+            self.assertFalse(list(at.exception))
+            loc_key = "ts_loc_Robert Rackley_" + week.isoformat()
+            state = at.session_state[loc_key]
+            state["pending"] = "out"
+            state["pending_day"] = day
+            at.session_state[loc_key] = state
+            at.run()
+            self.assertFalse(list(at.exception))
+            row = book.sheets["Time Sheets"].rows[1]
+            self.assertEqual(row[header.index(day + " Clock Out Time")], today.isoformat() + " 15:45:00")
+            self.assertEqual(row[header.index(day + " Clock Out Lat")], "47.600000")
+            clock_out = next(t for t in at.time_input if t.label == "Clock out")
+            self.assertEqual(clock_out.value, time(15, 45))
+            at.run()
+            row = book.sheets["Time Sheets"].rows[1]
+            self.assertEqual(row[header.index(day + " Clock Out Time")], today.isoformat() + " 15:45:00")
+
+            next(b for b in at.button if b.label == "Clear clock out").click().run()
+            self.assertFalse(list(at.exception))
+            row = book.sheets["Time Sheets"].rows[1]
+            self.assertEqual(row[header.index(day + " Clock Out Time")], "")
+            self.assertFalse(any(t.label == "Clock out" and t.value for t in at.time_input))
+            self.assertTrue(any((b.key or "").endswith("clock_out_start") for b in at.button))
+            state = at.session_state[loc_key]
+            state["pending"] = "out"
+            state["pending_day"] = day
+            at.session_state[loc_key] = state
+            at.run()
+            self.assertFalse(list(at.exception))
+            row = book.sheets["Time Sheets"].rows[1]
+            self.assertEqual(row[header.index(day + " Clock Out Time")], "")
+            self.assertTrue(row[header.index(day + " Clock In Time")])
+
+            at.session_state["timesheet_pin_employee"] = "Anthony Root"
+            at.button(key="employee_btn_Anthony_Root").click().run()
+            self.assertFalse(list(at.exception))
+            self.assertTrue(any(t.value == "Time Sheet" for t in at.subheader))
+            next(b for b in at.button if b.label == "Clock in").click().run()
+            next(b for b in at.button if b.label == "Save week").click().run()
+            self.assertFalse(list(at.exception))
+            self.assertFalse(any(b.label == "No flight time today" for b in at.button))
+            anthony = book.sheets["Anthony Time Sheets"]
+            a_header = anthony.rows[0]
+            a_row = anthony.rows[1]
+            self.assertEqual(a_row[a_header.index("Employee")], "Anthony Root")
+            self.assertEqual(a_row[a_header.index(day + " Clock Out Time")], "")
+            self.assertTrue(a_row[a_header.index(day + " Clock In Time")])
+        finally:
+            secrets_singleton._programmatic_secrets = previous
+            secrets_singleton._secrets = None
 
     def test_employees_calendar_saves_filters_and_cancels_on_fake_sheet(self):
         import re
