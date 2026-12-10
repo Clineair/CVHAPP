@@ -6,6 +6,7 @@ invents annual dates, hobbs times, or airworthiness directives.
 
 from __future__ import annotations
 
+import calendar
 import io
 import uuid
 from datetime import date, datetime, timedelta
@@ -543,63 +544,419 @@ def build_wsda_pdf(checklist):
     return _build(story, "WSDA self-inspection " + year)
 
 
-def pilot_duty_report(marks, flights, start, end, now=None):
-    """Part 135 duty from clock times plus commercial flight time. No Duty Log sheet."""
-    now = now or datetime.now(PACIFIC)
-    if now.tzinfo is None:
-        now = now.replace(tzinfo=PACIFIC)
+FLIGHT_DUTY_AIRCRAFT = (
+    ("PC", "N893PC"),
+    ("MT", "N480MT"),
+    ("ML", "N480ML"),
+    ("WF", "N911WF"),
+)
+FLIGHT_DUTY_PARTS = ("91", "133", "135", "137")
+_HOUR_LABELS = tuple(str(hour) for hour in range(1, 25))
+
+
+def _pacific(when):
+    when = when or datetime.now(PACIFIC)
+    if when.tzinfo is None:
+        return when.replace(tzinfo=PACIFIC)
+    return when.astimezone(PACIFIC)
+
+
+def _sheet_hours(value):
+    """Blank when there is nothing to print. Whole hours drop the decimal."""
+    if value is None:
+        return ""
+    number = Decimal(str(value))
+    if number == 0:
+        return ""
+    text = f"{number.quantize(Decimal('0.01')):.2f}".rstrip("0").rstrip(".")
+    return text
+
+
+def _pilot_intervals(marks, name, now):
+    """Clock in/out as timed periods. A clock-out earlier than clock-in ends the next day."""
+    periods = []
+    for mark in marks or []:
+        if " ".join(str(mark.get("employee") or "").split()) != name:
+            continue
+        day = mark.get("date")
+        if isinstance(day, datetime):
+            day = day.date()
+        elif not hasattr(day, "isoformat"):
+            day = duty_log._parse_date(day)
+        if day is None:
+            continue
+        on = duty_log._clock_face(mark.get("clock_in"))
+        off = duty_log._clock_face(mark.get("clock_out")) if str(mark.get("clock_out") or "").strip() else ""
+        if not on:
+            continue
+        start = duty_log._as_datetime(day, on)
+        if start is None:
+            continue
+        if not off:
+            if now is not None and day == now.date():
+                end = now
+            else:
+                continue
+        else:
+            end = duty_log._as_datetime(day, off)
+            if end is None:
+                continue
+            if end <= start:
+                end += timedelta(days=1)
+        if end > start:
+            periods.append((start, end))
+    periods.sort(key=lambda item: item[0])
+    return periods
+
+
+def _hour_shades(periods, day):
+    """For each clock hour 0–23, the shaded fraction of that hour that is on duty."""
+    day_start = datetime(day.year, day.month, day.day, tzinfo=PACIFIC)
+    shades = []
+    for hour in range(24):
+        h0 = day_start + timedelta(hours=hour)
+        h1 = h0 + timedelta(hours=1)
+        pieces = []
+        for start, end in periods:
+            lo = max(start, h0)
+            hi = min(end, h1)
+            if hi > lo:
+                pieces.append((
+                    round((lo - h0).total_seconds() / 3600, 4),
+                    round((hi - h0).total_seconds() / 3600, 4),
+                ))
+        if not pieces:
+            shades.append(None)
+            continue
+        pieces.sort()
+        merged = [list(pieces[0])]
+        for left, right in pieces[1:]:
+            if left <= merged[-1][1]:
+                merged[-1][1] = max(merged[-1][1], right)
+            else:
+                merged.append([left, right])
+        shades.append(tuple((left, right) for left, right in merged))
+    return shades
+
+
+def _overlap_hours(periods, day):
+    start = datetime(day.year, day.month, day.day, tzinfo=PACIFIC)
+    end = start + timedelta(days=1)
+    total = Decimal(0)
+    for begin, finish in periods:
+        lo = max(begin, start)
+        hi = min(finish, end)
+        if hi > lo:
+            total += Decimal(str(round((hi - lo).total_seconds()))) / Decimal(3600)
+    return total
+
+
+def _blank_month_row(day_number):
+    return {
+        "day": day_number,
+        "in_month": False,
+        "shades": [None] * 24,
+        "prior_rest": None,
+        "duty_hours": None,
+        "parts": {part: Decimal(0) for part in FLIGHT_DUTY_PARTS},
+        "aircraft": {code: Decimal(0) for code, _tail in FLIGHT_DUTY_AIRCRAFT},
+        "flight_total": None,
+    }
+
+
+def _month_rows(name, year, month, marks, flights, now):
+    days_in_month = calendar.monthrange(year, month)[1]
+    periods = _pilot_intervals(marks, name, now)
+    by_day = {}
+    for record in flight_time.current_flights(flights or []):
+        if " ".join(str(record.get("Pilot") or "").split()) != name:
+            continue
+        day = flight_time._parse_date(record.get("Date"))
+        if day is None or day.year != year or day.month != month:
+            continue
+        by_day.setdefault(day, []).append(record)
+    rows = []
+    for day_number in range(1, 32):
+        if day_number > days_in_month:
+            rows.append(_blank_month_row(day_number))
+            continue
+        day = date(year, month, day_number)
+        shades = _hour_shades(periods, day)
+        duty_hours = _overlap_hours(periods, day)
+        starts_today = [start for start, _end in periods if start.date() == day]
+        prior = None
+        if starts_today:
+            first = min(starts_today)
+            previous = None
+            for _start, end in periods:
+                if end <= first and (previous is None or end > previous):
+                    previous = end
+            if previous is not None:
+                prior = Decimal(str(round((first - previous).total_seconds()))) / Decimal(3600)
+        parts = {part: Decimal(0) for part in FLIGHT_DUTY_PARTS}
+        aircraft = {code: Decimal(0) for code, _tail in FLIGHT_DUTY_AIRCRAFT}
+        flight_total = Decimal(0)
+        tails = {tail: code for code, tail in FLIGHT_DUTY_AIRCRAFT}
+        for record in by_day.get(day, []):
+            try:
+                hours = Decimal(str(record.get("Hours") or "0"))
+            except Exception:
+                continue
+            part = str(record.get("FAR Part") or "").strip()
+            if part in parts:
+                parts[part] += hours
+            flight_total += hours
+            code = tails.get(str(record.get("Aircraft") or "").strip())
+            if code:
+                aircraft[code] += hours
+        rows.append({
+            "day": day_number,
+            "in_month": True,
+            "shades": shades,
+            "prior_rest": prior,
+            "duty_hours": duty_hours if duty_hours else None,
+            "parts": parts,
+            "aircraft": aircraft,
+            "flight_total": flight_total if flight_total else None,
+        })
+    return rows
+
+
+def _sum_rows(rows):
+    totals = {
+        "prior_rest": Decimal(0),
+        "duty_hours": Decimal(0),
+        "parts": {part: Decimal(0) for part in FLIGHT_DUTY_PARTS},
+        "aircraft": {code: Decimal(0) for code, _tail in FLIGHT_DUTY_AIRCRAFT},
+        "flight_total": Decimal(0),
+    }
+    for row in rows:
+        if not row.get("in_month"):
+            continue
+        if row.get("prior_rest") is not None:
+            totals["prior_rest"] += row["prior_rest"]
+        if row.get("duty_hours") is not None:
+            totals["duty_hours"] += row["duty_hours"]
+        for part in FLIGHT_DUTY_PARTS:
+            totals["parts"][part] += row["parts"][part]
+        for code, _tail in FLIGHT_DUTY_AIRCRAFT:
+            totals["aircraft"][code] += row["aircraft"][code]
+        if row.get("flight_total") is not None:
+            totals["flight_total"] += row["flight_total"]
+    return totals
+
+
+def pilot_duty_report(marks, flights, year, month, pilots=None, now=None):
+    """One Flight and Duty sheet per Part 135 pilot for a calendar month."""
+    now = _pacific(now)
+    chosen = [name for name in (pilots or duty_log.PART135_PILOTS) if duty_log.is_part135_pilot(name)]
+    last_day = calendar.monthrange(year, month)[1]
+    if now.year == year and now.month == month:
+        as_of = now
     else:
-        now = now.astimezone(PACIFIC)
-    as_of = datetime(end.year, end.month, end.day, 23, 59, tzinfo=PACIFIC)
+        as_of = datetime(year, month, last_day, 23, 59, tzinfo=PACIFIC)
     people = []
-    for name in duty_log.PART135_PILOTS:
-        mine = []
-        for mark in marks or []:
-            if str(mark.get("employee") or "").strip() != name:
+    for name in chosen:
+        rows = _month_rows(name, year, month, marks, flights, now)
+        duty_rows = duty_log.duty_rows_from_marks(
+            [mark for mark in marks or [] if " ".join(str(mark.get("employee") or "").split()) == name],
+            now=now,
+        )
+        warnings = []
+        for row in rows:
+            if not row.get("in_month") or row.get("duty_hours") is None:
                 continue
-            day = mark.get("date")
-            if day is None or day < start or day > end:
+            if row["duty_hours"] > duty_log.MAX_DUTY_WINDOW_HOURS:
+                warnings.append({
+                    "level": "warn",
+                    "message": "Day " + str(row["day"]) + ": duty day is over 14 hours ("
+                    + duty_log.format_hours(row["duty_hours"]) + " hours) from clock in to clock out.",
+                })
+            if row.get("prior_rest") is not None and row["prior_rest"] < duty_log.MIN_OFF_DUTY_HOURS:
+                warnings.append({
+                    "level": "warn",
+                    "message": "Day " + str(row["day"]) + ": less than 10 consecutive hours off before this shift ("
+                    + duty_log.format_hours(row["prior_rest"]) + " hours).",
+                })
+        for level, message in duty_log.part135_warnings(name, as_of, duty_rows, flights):
+            if message.startswith("Duty day is over 14") or message.startswith("Less than 10 consecutive"):
                 continue
-            mine.append(mark)
-        rows = duty_log.duty_rows_from_marks(mine, now=now)
+            warnings.append({"level": level, "message": message})
         people.append({
             "name": name,
-            "days": rows,
-            "warnings": [
-                {"level": level, "message": message}
-                for level, message in duty_log.part135_warnings(name, as_of, rows, flights)
-            ],
+            "rows": rows,
+            "totals": _sum_rows(rows),
+            "warnings": warnings,
         })
-    return {"start": start.isoformat(), "end": end.isoformat(), "people": people}
+    return {
+        "year": year,
+        "month": month,
+        "label": "%02d /%04d" % (month, year),
+        "people": people,
+    }
+
+
+def _hour_flowable(spans, width, height):
+    """Gray bar for the on-duty fraction of one clock hour."""
+    from reportlab.lib.colors import Color
+    from reportlab.platypus import Flowable
+
+    class HourShade(Flowable):
+        def __init__(self):
+            super().__init__()
+            self.spans = spans or ()
+            self._width = width
+            self._height = height
+
+        def wrap(self, _aw, _ah):
+            return self._width, self._height
+
+        def draw(self):
+            self.canv.setFillColor(Color(0.75, 0.75, 0.75))
+            for left, right in self.spans:
+                left = max(0.0, min(1.0, left))
+                right = max(left, min(1.0, right))
+                if right <= left:
+                    continue
+                self.canv.rect(
+                    self._width * left, 0,
+                    self._width * (right - left), self._height,
+                    fill=1, stroke=0,
+                )
+
+    return HourShade()
 
 
 def build_pilot_duty_pdf(report):
-    from reportlab.platypus import Paragraph, Spacer
+    """Landscape Flight and Duty Report. One page per pilot for the month."""
+    from reportlab.lib.colors import HexColor, black
+    from reportlab.lib.pagesizes import letter, landscape
+    from reportlab.lib.styles import ParagraphStyle
+    from reportlab.lib.units import inch
+    from reportlab.pdfbase import pdfmetrics
+    from reportlab.pdfbase.ttfonts import TTFont
+    from reportlab.platypus import PageBreak, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
-    styles = _styles()
-    story = [Paragraph("Pilot duty and Part 135", styles["title"])]
-    story.append(Paragraph(
-        _esc(report.get("start")) + " through " + _esc(report.get("end"))
-        + ". Duty is the time-sheet clock in and clock out. Flight time is Part 135 and Part 137.",
-        styles["body"],
-    ))
-    story.append(Spacer(1, 6))
-    for person in report.get("people") or []:
-        story.append(Paragraph(_esc(person.get("name")), styles["heading"]))
-        if not person.get("days"):
-            story.append(Paragraph("No clock times in this range.", styles["small"]))
-        for day in person.get("days") or []:
-            off = "still clocked in" if day.get("Still In") else _esc(day.get("Off Duty"))
-            hours = _esc(day.get("Total On Duty Hours")) or "—"
-            story.append(Paragraph(
-                _esc(day.get("Date")) + "  " + _esc(day.get("On Duty")) + "–" + off + "  " + hours + " h",
-                styles["body"],
-            ))
+    regular = "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf"
+    bold = "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf"
+    if "Arial" not in pdfmetrics.getRegisteredFontNames():
+        pdfmetrics.registerFont(TTFont("Arial", regular))
+        pdfmetrics.registerFont(TTFont("Arial-Bold", bold))
+    font = "Arial"
+    font_bold = "Arial-Bold"
+    buf = io.BytesIO()
+    doc = SimpleDocTemplate(
+        buf, pagesize=landscape(letter),
+        leftMargin=0.28 * inch, rightMargin=0.28 * inch,
+        topMargin=0.22 * inch, bottomMargin=0.18 * inch,
+        title="Flight and Duty Report", author=COMPANY,
+    )
+    title_style = ParagraphStyle("fdr_title", fontName=font_bold, fontSize=11, leading=13, textColor=black)
+    small = ParagraphStyle("fdr_small", fontName=font, fontSize=6, leading=7, textColor=black)
+    red = ParagraphStyle("fdr_red", fontName=font, fontSize=6, leading=7, textColor=HexColor("#b91c1c"))
+    page_width = landscape(letter)[0] - doc.leftMargin - doc.rightMargin
+    day_w = 0.28 * inch
+    duty_w = 0.48 * inch
+    part_w = 0.32 * inch
+    tail_w = 0.30 * inch
+    total_w = 0.38 * inch
+    used = day_w * 2 + duty_w * 2 + part_w * 4 + tail_w * 4 + total_w
+    hour_w = (page_width - used) / 24
+    shade_h = 9
+    story = []
+    for index, person in enumerate(report.get("people") or []):
+        if index:
+            story.append(PageBreak())
+        header = Table(
+            [[
+                Paragraph("Flight and Duty Report", title_style),
+                Paragraph("Name: " + _esc(person.get("name")), title_style),
+                Paragraph(_esc(report.get("label")), title_style),
+            ]],
+            colWidths=[page_width * 0.42, page_width * 0.36, page_width * 0.22],
+        )
+        header.setStyle(TableStyle([
+            ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+            ("ALIGN", (2, 0), (2, 0), "RIGHT"),
+            ("LEFTPADDING", (0, 0), (-1, -1), 1),
+            ("RIGHTPADDING", (0, 0), (-1, -1), 1),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 2),
+            ("TOPPADDING", (0, 0), (-1, -1), 0),
+        ]))
+        story.append(header)
+        group = (
+            ["Day", "HOURS"] + [""] * 23 + ["Day", "DUTY TIME", ""]
+            + ["COMMERCIAL FLIGHT TIME"] + [""] * 3
+            + ["TOTAL HOURS"] + [""] * 4
+        )
+        detail = (
+            ["", *_HOUR_LABELS, "", "Prior Rest", "Daily Duty Hours",
+             *FLIGHT_DUTY_PARTS, *[code for code, _tail in FLIGHT_DUTY_AIRCRAFT], "Total"]
+        )
+        data = [group, detail]
+        for row in person.get("rows") or []:
+            cells = [str(row["day"])]
+            if row.get("in_month"):
+                for spans in row["shades"]:
+                    cells.append(_hour_flowable(spans, hour_w - 1, shade_h) if spans else "")
+            else:
+                cells.extend([""] * 24)
+            cells.append(str(row["day"]))
+            if row.get("in_month"):
+                cells.append(_sheet_hours(row.get("prior_rest")))
+                cells.append(_sheet_hours(row.get("duty_hours")))
+                cells.extend(_sheet_hours(row["parts"][part]) for part in FLIGHT_DUTY_PARTS)
+                cells.extend(_sheet_hours(row["aircraft"][code]) for code, _tail in FLIGHT_DUTY_AIRCRAFT)
+                cells.append(_sheet_hours(row.get("flight_total")))
+            else:
+                cells.extend([""] * (2 + len(FLIGHT_DUTY_PARTS) + len(FLIGHT_DUTY_AIRCRAFT) + 1))
+            data.append(cells)
+        totals = person.get("totals") or {}
+        data.append(
+            ["", *[""] * 24, "",
+             _sheet_hours(totals.get("prior_rest")),
+             _sheet_hours(totals.get("duty_hours")),
+             *[_sheet_hours((totals.get("parts") or {}).get(part)) for part in FLIGHT_DUTY_PARTS],
+             *[_sheet_hours((totals.get("aircraft") or {}).get(code)) for code, _tail in FLIGHT_DUTY_AIRCRAFT],
+             _sheet_hours(totals.get("flight_total"))]
+        )
+        col_widths = (
+            [day_w] + [hour_w] * 24 + [day_w, duty_w, duty_w]
+            + [part_w] * 4 + [tail_w] * 4 + [total_w]
+        )
+        table = Table(data, colWidths=col_widths, repeatRows=2)
+        style_cmds = [
+            ("FONTNAME", (0, 0), (-1, 1), font_bold),
+            ("FONTNAME", (0, 2), (-1, -1), font),
+            ("FONTSIZE", (0, 0), (-1, -1), 6),
+            ("FONTSIZE", (1, 1), (24, 1), 5),
+            ("ALIGN", (0, 0), (-1, -1), "CENTER"),
+            ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+            ("GRID", (0, 0), (-1, -1), 0.2, HexColor("#666666")),
+            ("BACKGROUND", (0, 0), (-1, 1), HexColor("#f3f4f6")),
+            ("BACKGROUND", (0, -1), (-1, -1), HexColor("#f3f4f6")),
+            ("SPAN", (1, 0), (24, 0)),
+            ("SPAN", (26, 0), (27, 0)),
+            ("SPAN", (28, 0), (31, 0)),
+            ("SPAN", (32, 0), (36, 0)),
+            ("SPAN", (0, 0), (0, 1)),
+            ("SPAN", (25, 0), (25, 1)),
+            ("LEFTPADDING", (0, 0), (-1, -1), 0.4),
+            ("RIGHTPADDING", (0, 0), (-1, -1), 0.4),
+            ("TOPPADDING", (0, 2), (-1, -2), 0),
+            ("BOTTOMPADDING", (0, 2), (-1, -2), 0),
+            ("FONTNAME", (0, -1), (-1, -1), font_bold),
+        ]
+        table.setStyle(TableStyle(style_cmds))
+        story.append(table)
+        story.append(Spacer(1, 4))
         for warning in person.get("warnings") or []:
-            style = styles["red"] if warning.get("level") == "warn" else styles["small"]
+            style = red if warning.get("level") == "warn" else small
             story.append(Paragraph(_esc(warning.get("message")), style))
-        story.append(Spacer(1, 8))
-    return _build(story, "Pilot duty and Part 135")
+        if not person.get("warnings"):
+            story.append(Paragraph("No Part 135 warnings for this month.", small))
+    doc.build(story)
+    return buf.getvalue()
 
 
 def render_reports(spreadsheet_fn, employees, wsda_loader, blank_checklist):
@@ -630,18 +987,32 @@ def _render_pilot_duty(spreadsheet_fn):
     import pdf_open
 
     today = datetime.now(PACIFIC).date()
-    if "insp_pilot_from" not in st.session_state:
-        st.session_state["insp_pilot_from"] = today - timedelta(days=7)
-    if "insp_pilot_through" not in st.session_state:
-        st.session_state["insp_pilot_through"] = today
-    start_col, end_col = st.columns(2)
-    with start_col:
-        start = st.date_input("From", key="insp_pilot_from")
-    with end_col:
-        end = st.date_input("Through", key="insp_pilot_through")
-    if start is None or end is None or start > end:
-        st.caption("The From date has to be on or before Through.")
+    month_names = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+    years = [str(today.year - 1), str(today.year)]
+    if "insp_pilot_month" not in st.session_state:
+        st.session_state["insp_pilot_month"] = month_names[today.month - 1]
+    if "insp_pilot_year" not in st.session_state:
+        st.session_state["insp_pilot_year"] = str(today.year)
+    if "insp_pilot_who" not in st.session_state:
+        st.session_state["insp_pilot_who"] = "Both"
+    month_col, year_col = st.columns(2)
+    with month_col:
+        month_name = st.segmented_control(
+            "Month", list(month_names), key="insp_pilot_month", required=True, wrap=True,
+        )
+    with year_col:
+        year_text = st.segmented_control(
+            "Year", years, key="insp_pilot_year", required=True, wrap=True,
+        )
+    who = st.segmented_control(
+        "Pilot", ["Ron Cline", "Anthony Root", "Both"],
+        key="insp_pilot_who", required=True, wrap=True,
+    )
+    if not month_name or not year_text or not who:
         return
+    year = int(year_text)
+    month = month_names.index(month_name) + 1
+    pilots = list(duty_log.PART135_PILOTS) if who == "Both" else [who]
     try:
         spreadsheet = spreadsheet_fn()
         marks = duty_log.read_clock_marks(spreadsheet)
@@ -649,16 +1020,20 @@ def _render_pilot_duty(spreadsheet_fn):
     except Exception as exc:
         st.error("Could not open clock times or flight time: " + str(exc)[:200])
         return
-    report = pilot_duty_report(marks, flights, start, end)
-    st.caption("Only Ron Cline and Anthony Root. Duty is clock in and clock out. The Duty Log sheet is not used.")
+    report = pilot_duty_report(marks, flights, year, month, pilots=pilots)
+    st.caption(
+        "Flight and Duty Report for " + report["label"].strip()
+        + ". One landscape page per pilot. Only Ron Cline and Anthony Root. "
+        + "Duty is clock in and clock out. The Duty Log sheet is not used."
+    )
     for person in report["people"]:
         st.markdown("**" + person["name"] + "**")
-        if not person["days"]:
-            st.caption("No clock times in this range.")
-        for day in person["days"]:
-            off = "still clocked in" if day.get("Still In") else day.get("Off Duty")
-            hours = day.get("Total On Duty Hours") or "—"
-            st.markdown(day.get("Date") + "  " + day.get("On Duty") + "–" + off + "  " + hours + " h")
+        duty_total = (person.get("totals") or {}).get("duty_hours") or 0
+        flight_total = (person.get("totals") or {}).get("flight_total") or 0
+        st.caption(
+            "Duty hours " + (_sheet_hours(duty_total) or "0")
+            + " · Flight hours " + (_sheet_hours(flight_total) or "0")
+        )
         for warning in person["warnings"]:
             if warning["level"] == "warn":
                 st.warning(warning["message"])
@@ -666,7 +1041,7 @@ def _render_pilot_duty(spreadsheet_fn):
                 st.caption(warning["message"])
     pdf = build_pilot_duty_pdf(report)
     pdf_open.show_pdf_download(
-        pdf, "CVH_Pilot_Duty_" + start.isoformat() + ".pdf", preview=False,
+        pdf, "CVH_Flight_and_Duty_" + "%04d-%02d" % (year, month) + ".pdf", preview=False,
     )
 
 
