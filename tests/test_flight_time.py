@@ -13,7 +13,10 @@ class FlightTimeRecordTests(unittest.TestCase):
         self.assertEqual(ft.FLIGHT_PILOTS, ("Ron Cline", "Anthony Root", "Carl Mulvaney"))
         self.assertTrue(ft.is_flight_pilot("Carl Mulvaney"))
         self.assertFalse(ft.is_flight_pilot("Barry Markham"))
-        self.assertEqual(ft.FLIGHT_AIRCRAFT, ("N893PC", "N480ML", "N480MT", "N911WF", "N952RB"))
+        self.assertEqual(ft.FLIGHT_AIRCRAFT, ("N893PC", "N480ML", "N480MT", "N911WF"))
+        self.assertNotIn("N952RB", ft.FLIGHT_AIRCRAFT)
+        self.assertEqual(ft.aircraft_choices(), list(ft.FLIGHT_AIRCRAFT))
+        self.assertEqual(ft.aircraft_choices("N952RB")[-1], "N952RB")
         self.assertEqual(ft.FAR_PARTS, ("91", "133", "135", "137"))
 
     def test_hours_round_to_tenths_and_rows_share_one_clock_out(self):
@@ -38,6 +41,24 @@ class FlightTimeRecordTests(unittest.TestCase):
         self.assertEqual(rows[0]["Pilot"], "Anthony Root")
         self.assertEqual(rows[0]["Date"], "2026-12-09")
         self.assertEqual(rows[0]["Clock Out"], "2026-12-09 16:05:00")
+        with self.assertRaisesRegex(ValueError, "aircraft"):
+            ft.build_flight_record("Ron Cline", "N952RB", "91", 1.0, date(2026, 12, 9), "2026-12-09 16:05:00")
+        saved = {
+            "Entry ID": "FLT-old",
+            "Pilot": "Ron Cline",
+            "Aircraft": "N952RB",
+            "FAR Part": "91",
+            "Hours": "1.0",
+            "Date": "2026-12-09",
+            "Clock Out": "2026-12-09 16:05:00",
+        }
+        self.assertIsNone(ft.flight_edit_if_changed(saved, "N952RB", 1.0, "91"))
+        edited = ft.flight_edit_if_changed(saved, "N952RB", 1.3, "91")
+        self.assertEqual(edited["Aircraft"], "N952RB")
+        self.assertEqual(edited["Hours"], "1.3")
+        self.assertEqual(edited["Record Kind"], "Edit")
+        totals = ft.summarize_flights(ft.filter_flights([saved, edited], "Ron Cline"))
+        self.assertEqual(totals["by_aircraft"]["N952RB"], Decimal("1.3"))
         self.assertEqual(rows[1]["Clock Out"], rows[0]["Clock Out"])
         self.assertTrue(rows[0]["Entry ID"].startswith("FLT-"))
         with self.assertRaises(ValueError):

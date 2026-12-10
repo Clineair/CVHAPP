@@ -26,7 +26,6 @@ FLIGHT_AIRCRAFT = (
     "N480ML",
     "N480MT",
     "N911WF",
-    "N952RB",
 )
 
 FAR_PARTS = ("91", "133", "135", "137")
@@ -48,6 +47,15 @@ FLIGHT_COLUMNS = (
 
 def is_flight_pilot(name):
     return " ".join(str(name or "").split()) in FLIGHT_PILOTS
+
+
+def aircraft_choices(current=None):
+    """Tails a pilot can pick. A saved tail that is no longer offered stays on that row."""
+    options = list(FLIGHT_AIRCRAFT)
+    extra = str(current or "").strip()
+    if extra and extra not in options:
+        options.append(extra)
+    return options
 
 
 def pending_key(employee, week):
@@ -80,12 +88,12 @@ def _parse_date(value):
         return None
 
 
-def build_flight_record(pilot, aircraft, far_part, hours, entry_date, clock_out, when=None):
+def build_flight_record(pilot, aircraft, far_part, hours, entry_date, clock_out, when=None, allow_saved=False):
     """One flight row linked to a clock-out. entry_date is the Pacific work day."""
     pilot = " ".join(str(pilot or "").split())
     aircraft = str(aircraft or "").strip()
     part = str(far_part or "").strip()
-    if aircraft not in FLIGHT_AIRCRAFT:
+    if not aircraft or (aircraft not in FLIGHT_AIRCRAFT and not allow_saved):
         raise ValueError("Pick an aircraft.")
     if part not in FAR_PARTS:
         raise ValueError("Pick a FAR part.")
@@ -164,9 +172,12 @@ def flight_edit_if_changed(original, aircraft, hours, part, when=None):
     """A correction row when aircraft, hours, or FAR part differ. None when unchanged."""
     if str(original.get("Aircraft") or "").strip() == str(aircraft or "").strip() and str(original.get("FAR Part") or "").strip() == str(part or "").strip() and format_hours(original.get("Hours") or 0) == format_hours(hours):
         return None
+    saved_tail = str(original.get("Aircraft") or "").strip()
+    chosen = str(aircraft or "").strip()
     edited = build_flight_record(
         original.get("Pilot"), aircraft, part, hours, original.get("Date"),
         original.get("Clock Out") or "", when=when,
+        allow_saved=bool(saved_tail) and chosen == saved_tail and saved_tail not in FLIGHT_AIRCRAFT,
     )
     edited["Corrects"] = str(original.get("Entry ID") or "")
     edited["Record Kind"] = "Edit"
@@ -306,7 +317,7 @@ def render_clock_out_step(employee, entry_date, key_prefix):
         st.markdown("Flight " + str(index + 1))
         aircraft = st.segmented_control(
             "Aircraft",
-            list(FLIGHT_AIRCRAFT),
+            aircraft_choices(),
             key=key_prefix + "flight_ac_" + str(index),
             required=False,
             wrap=True,
