@@ -124,7 +124,6 @@ FLIGHT_DUTY_AIRCRAFT = (
     ("PC", "N893PC"),
     ("MT", "N480MT"),
     ("ML", "N480ML"),
-    ("WF", "N911WF"),
 )
 FLIGHT_DUTY_PARTS = ("91", "133", "135", "137")
 _HOUR_LABELS = tuple(str(hour) for hour in range(1, 25))
@@ -447,7 +446,8 @@ def build_pilot_duty_pdf(report):
     part_w = 0.32 * inch
     tail_w = 0.30 * inch
     total_w = 0.38 * inch
-    used = day_w * 2 + duty_w * 2 + part_w * 4 + tail_w * 4 + total_w
+    tail_count = len(FLIGHT_DUTY_AIRCRAFT)
+    used = day_w * 2 + duty_w * 2 + part_w * len(FLIGHT_DUTY_PARTS) + tail_w * tail_count + total_w
     hour_w = (page_width - used) / 24
     shade_h = 9
     story = []
@@ -473,8 +473,8 @@ def build_pilot_duty_pdf(report):
         story.append(header)
         group = (
             ["Day", "HOURS"] + [""] * 23 + ["Day", "DUTY TIME", ""]
-            + ["COMMERCIAL FLIGHT TIME"] + [""] * 3
-            + ["TOTAL HOURS"] + [""] * 4
+            + ["COMMERCIAL FLIGHT TIME"] + [""] * (len(FLIGHT_DUTY_PARTS) - 1)
+            + ["TOTAL HOURS"] + [""] * tail_count
         )
         detail = (
             ["", *_HOUR_LABELS, "", "Prior Rest", "Daily Duty Hours",
@@ -512,7 +512,7 @@ def build_pilot_duty_pdf(report):
         )
         col_widths = (
             [day_w] + [hour_w] * 24 + [day_w, duty_w, duty_w]
-            + [part_w] * 4 + [tail_w] * 4 + [total_w]
+            + [part_w] * len(FLIGHT_DUTY_PARTS) + [tail_w] * tail_count + [total_w]
         )
         table = Table(data, colWidths=col_widths, repeatRows=2)
         style_cmds = [
@@ -527,8 +527,8 @@ def build_pilot_duty_pdf(report):
             ("BACKGROUND", (0, -1), (-1, -1), HexColor("#f3f4f6")),
             ("SPAN", (1, 0), (24, 0)),
             ("SPAN", (26, 0), (27, 0)),
-            ("SPAN", (28, 0), (31, 0)),
-            ("SPAN", (32, 0), (36, 0)),
+            ("SPAN", (28, 0), (28 + len(FLIGHT_DUTY_PARTS) - 1, 0)),
+            ("SPAN", (32, 0), (32 + tail_count, 0)),
             ("SPAN", (0, 0), (0, 1)),
             ("SPAN", (25, 0), (25, 1)),
             ("LEFTPADDING", (0, 0), (-1, -1), 0.4),
