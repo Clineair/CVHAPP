@@ -241,7 +241,7 @@ def _blank_month_row(day_number):
     }
 
 
-def _month_rows(name, year, month, marks, flights, now, rests=None):
+def _month_rows(name, year, month, marks, flights, now, rests=None, cvh_by_date=None):
     days_in_month = calendar.monthrange(year, month)[1]
     periods = duty_log.subtract_intervals(
         _pilot_intervals(marks, name, now),
@@ -262,7 +262,21 @@ def _month_rows(name, year, month, marks, flights, now, rests=None):
             continue
         day = date(year, month, day_number)
         shades = _hour_shades(periods, day)
-        duty_hours = _overlap_hours(periods, day)
+        clock_hours = _overlap_hours(periods, day)
+        cvh_hours = None
+        if cvh_by_date:
+            cvh_hours = cvh_by_date.get(day)
+            if cvh_hours is not None and Decimal(str(cvh_hours)) <= 0:
+                cvh_hours = None
+        if clock_hours:
+            duty_hours = clock_hours
+            duty_from = "clock"
+        elif cvh_hours is not None:
+            duty_hours = Decimal(str(cvh_hours))
+            duty_from = "cvh"
+        else:
+            duty_hours = None
+            duty_from = ""
         starts_today = [start for start, _end in periods if start.date() == day]
         prior = None
         if starts_today:
@@ -304,6 +318,8 @@ def _month_rows(name, year, month, marks, flights, now, rests=None):
             "shades": shades,
             "prior_rest": prior,
             "duty_hours": duty_hours if duty_hours else None,
+            "duty_from": duty_from if duty_hours else "",
+            "duty_missing": bool(flight_total) and not duty_hours,
             "parts": parts,
             "aircraft": aircraft,
             "flight_total": flight_total if flight_total else None,
@@ -336,7 +352,7 @@ def _sum_rows(rows):
     return totals
 
 
-def pilot_duty_report(marks, flights, year, month, pilots=None, now=None, rests=None):
+def pilot_duty_report(marks, flights, year, month, pilots=None, now=None, rests=None, cvh_hours=None):
     """One Flight and Duty sheet per Part 135 pilot for a calendar month."""
     now = _pacific(now)
     chosen = [name for name in (pilots or duty_log.PART135_PILOTS) if duty_log.is_part135_pilot(name)]
@@ -347,7 +363,11 @@ def pilot_duty_report(marks, flights, year, month, pilots=None, now=None, rests=
         as_of = datetime(year, month, last_day, 23, 59, tzinfo=PACIFIC)
     people = []
     for name in chosen:
-        rows = _month_rows(name, year, month, marks, flights, now, rests=rests)
+        person_cvh = {}
+        for key, value in (cvh_hours or {}).items():
+            if isinstance(key, tuple) and len(key) == 2 and key[0] == name:
+                person_cvh[key[1]] = value
+        rows = _month_rows(name, year, month, marks, flights, now, rests=rests, cvh_by_date=person_cvh)
         duty_rows = duty_log.duty_rows_from_marks(
             [mark for mark in marks or [] if " ".join(str(mark.get("employee") or "").split()) == name],
             now=now,
@@ -355,6 +375,8 @@ def pilot_duty_report(marks, flights, year, month, pilots=None, now=None, rests=
         warnings = []
         for row in rows:
             if not row.get("in_month") or row.get("duty_hours") is None:
+                continue
+            if row.get("duty_from") == "cvh":
                 continue
             if row["duty_hours"] > duty_log.MAX_DUTY_WINDOW_HOURS:
                 warnings.append({
@@ -504,7 +526,10 @@ def build_pilot_duty_pdf(report):
             cells.append(str(row["day"]))
             if row.get("in_month"):
                 cells.append(_sheet_hours(row.get("prior_rest")))
-                cells.append(_sheet_hours(row.get("duty_hours")))
+                if row.get("duty_missing"):
+                    cells.append("Duty missing")
+                else:
+                    cells.append(_sheet_hours(row.get("duty_hours")))
                 cells.extend(_sheet_hours(row["parts"][part]) for part in FLIGHT_DUTY_PARTS)
                 cells.extend(_sheet_hours(row["aircraft"][code]) for code, _tail in FLIGHT_DUTY_AIRCRAFT)
                 cells.append(_sheet_hours(row.get("flight_total")))
@@ -566,6 +591,54 @@ def build_pilot_duty_pdf(report):
     return buf.getvalue()
 
 
+def _offer_missing_duty(spreadsheet, pilot, missing_days):
+    """Clock in and clock out for a flight day, written onto that week's existing row."""
+    import streamlit as st
+
+    if spreadsheet is None or not missing_days:
+        return
+    st.caption("Set the clock-in and clock-out for that day. Saving writes only those two times on the existing week.")
+    labels = [item.strftime("%m/%d") for item in missing_days]
+    picked = st.selectbox(
+        "Add duty for",
+        labels,
+        key="duty_missing_day_" + pilot.replace(" ", "_"),
+    )
+    day = missing_days[labels.index(picked)] if picked in labels else missing_days[0]
+    in_col, out_col = st.columns(2)
+    with in_col:
+        clock_in = st.time_input(
+            "Clock in",
+            key="duty_missing_in_" + day.isoformat(),
+            step=timedelta(minutes=1),
+        )
+    with out_col:
+        clock_out = st.time_input(
+            "Clock out",
+            key="duty_missing_out_" + day.isoformat(),
+            step=timedelta(minutes=1),
+        )
+    if st.button("Save duty for " + day.strftime("%m/%d"), key="duty_missing_save_" + day.isoformat(), use_container_width=True):
+        if clock_in is None or clock_out is None:
+            st.error("Enter both a clock-in and a clock-out.")
+            return
+        try:
+            wrote = duty_log.write_clock_times(spreadsheet, pilot, day, clock_in, clock_out)
+        except Exception as exc:
+            st.error("Could not save duty. " + str(exc)[:200])
+            return
+        if not wrote:
+            st.error("That week is not on the time sheet yet. Open the week and save it, then add these times.")
+            return
+        try:
+            import app as cvh
+            cvh.clear_sheet_records_cache(None, spreadsheet=spreadsheet)
+        except Exception:
+            pass
+        st.success("Duty saved for " + day.strftime("%m/%d") + ". Other days on that week were left as they were.")
+        st.rerun()
+
+
 def render_flight_duty_print(spreadsheet_fn, pilot):
     """Monthly Flight and Duty Report for one Part 135 pilot. Shown under Flight Time."""
     if not duty_log.is_part135_pilot(pilot):
@@ -602,14 +675,18 @@ def _render_pilot_duty(spreadsheet_fn, pilot):
         marks = duty_log.read_clock_marks(spreadsheet)
         flights = flight_time.load_flight_records(spreadsheet) if spreadsheet is not None else []
         rests = rest_log.load_rest_records(spreadsheet) if spreadsheet is not None else []
+        cvh_hours = duty_log.read_cvh_hours(spreadsheet)
     except Exception as exc:
         st.error("Could not open clock times or flight time: " + str(exc)[:200])
         return
-    report = pilot_duty_report(marks, flights, year, month, pilots=[pilot], rests=rests)
+    report = pilot_duty_report(
+        marks, flights, year, month, pilots=[pilot], rests=rests, cvh_hours=cvh_hours,
+    )
     st.markdown("**Flight and Duty Report**")
     st.caption(
         "One landscape page for " + pilot + ", " + report["label"].strip()
-        + ". Duty is clock in and clock out. Skylar Fingerle and Carl Mulvaney are not on this report."
+        + ". Duty is a clock-in and clock-out. If those are missing, that day's CVH hours are used. "
+        + "A flight with neither is marked Duty missing. Skylar Fingerle and Carl Mulvaney are not on this report."
     )
     for person in report["people"]:
         st.markdown("**" + person["name"] + "**")
@@ -624,6 +701,15 @@ def _render_pilot_duty(spreadsheet_fn, pilot):
                 st.warning(warning["message"])
             else:
                 st.caption(warning["message"])
+        missing_days = [
+            date(year, month, row["day"])
+            for row in person.get("rows") or []
+            if row.get("in_month") and row.get("duty_missing")
+        ]
+        if missing_days:
+            listed = ", ".join(item.strftime("%m/%d") for item in missing_days)
+            st.error("Duty missing on " + listed + ". Flight time is logged and that day has no clock pair and no CVH hours.")
+            _offer_missing_duty(spreadsheet, pilot, missing_days)
     filename = "CVH_Flight_and_Duty_" + "%04d-%02d" % (year, month) + "_" + pilot.replace(" ", "_") + ".pdf"
     try:
         with st.spinner("Preparing the Flight and Duty Report..."):

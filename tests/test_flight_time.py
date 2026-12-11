@@ -54,6 +54,17 @@ class FlightTimeRecordTests(unittest.TestCase):
             "Clock Out": "2026-12-09 16:05:00",
         }
         self.assertIsNone(ft.flight_edit_if_changed(saved, "N952RB", 1.0, "91"))
+        moved = ft.flight_edit_if_changed(saved, "N952RB", 1.0, "91", entry_date=date(2026, 12, 7))
+        self.assertEqual(moved["Date"], "2026-12-07")
+        self.assertEqual(moved["Record Kind"], "Edit")
+        self.assertEqual(moved["Corrects"], "FLT-old")
+        self.assertEqual(moved["Hours"], "1.0")
+        utc_morning = datetime(2026, 12, 10, 7, 30, tzinfo=ZoneInfo("UTC"))
+        pacific_day = ft.build_flight_record(
+            "Ron Cline", "N893PC", "137", 1.1, utc_morning, "2026-12-09 23:30:00",
+            when=datetime(2026, 12, 9, 23, 30, tzinfo=ZoneInfo("America/Los_Angeles")),
+        )
+        self.assertEqual(pacific_day["Date"], "2026-12-09")
         edited = ft.flight_edit_if_changed(saved, "N952RB", 1.3, "91")
         self.assertEqual(edited["Aircraft"], "N952RB")
         self.assertEqual(edited["Hours"], "1.3")

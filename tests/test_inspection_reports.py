@@ -232,6 +232,95 @@ class FlightAndDutyGridTests(unittest.TestCase):
         self.assertIn("PC", text)
         self.assertIn("WF", text)
         self.assertIn("1.3", text)
+        self.assertTrue(day2["duty_missing"])
+        self.assertIn("Duty missing", text)
+
+    def test_cvh_hours_show_as_duty_when_the_clock_pair_is_incomplete(self):
+        when = datetime(2026, 12, 11, 12, tzinfo=PACIFIC)
+        marks = [
+            {
+                "employee": "Ron Cline",
+                "date": date(2026, 12, 7),
+                "clock_in": "2026-12-07 07:00:00",
+                "clock_out": "2026-12-07 16:00:00",
+            },
+            {
+                "employee": "Ron Cline",
+                "date": date(2026, 12, 8),
+                "clock_in": "2026-12-08 17:00:00",
+                "clock_out": "",
+            },
+        ]
+        flights = [
+            flight_time.build_flight_record(
+                "Ron Cline", "N893PC", "137", 1.2, date(2026, 12, 9), "2026-12-09 16:00:00", when=when,
+            ),
+        ]
+        cvh = {("Ron Cline", date(2026, 12, 8)): Decimal("9")}
+        report = ir.pilot_duty_report(
+            marks, flights, 2026, 12, pilots=["Ron Cline"], now=when, cvh_hours=cvh,
+        )
+        rows = report["people"][0]["rows"]
+        self.assertEqual(rows[6]["duty_hours"], Decimal("9"))
+        self.assertEqual(rows[6]["duty_from"], "clock")
+        self.assertEqual(rows[6]["shades"][7], ((0.0, 1.0),))
+        self.assertEqual(rows[7]["duty_hours"], Decimal("9"))
+        self.assertEqual(rows[7]["duty_from"], "cvh")
+        self.assertTrue(all(item is None for item in rows[7]["shades"]))
+        self.assertFalse(rows[7]["duty_missing"])
+        self.assertTrue(rows[8]["duty_missing"])
+        self.assertIsNone(rows[8]["duty_hours"])
+        text, _pages, _streams = _pdf_text(ir.build_pilot_duty_pdf(report))
+        self.assertIn("Duty missing", text)
+        self.assertIn("9", text)
+
+    def test_adding_duty_writes_one_day_and_leaves_the_other_days(self):
+        from datetime import time as clock_time
+        import duty_log
+
+        class Missing(Exception):
+            pass
+
+        class Sheet:
+            def __init__(self):
+                self.rows = [[
+                    "Employee", "Week Of", "Timestamp", "Entry ID",
+                    "Mon Clock In Time", "Tues Clock In Time", "Wed Clock In Time", "Wed Clock Out Time",
+                ], [
+                    "Ron Cline", "2026-12-06", "2026-12-10 05:28:16", "TS-1",
+                    "2026-12-07 07:00:00", "2026-12-08 17:00:00", "", "",
+                ]]
+
+            def get_all_values(self):
+                return [list(row) for row in self.rows]
+
+            def update_cell(self, row, col, value):
+                while len(self.rows[row - 1]) < col:
+                    self.rows[row - 1].append("")
+                self.rows[row - 1][col - 1] = value
+
+        class Book:
+            def __init__(self, sheet):
+                self.sheet = sheet
+
+            def worksheet(self, title):
+                if title != "Time Sheets":
+                    raise Missing(title)
+                return self.sheet
+
+        sheet = Sheet()
+        book = Book(sheet)
+        self.assertTrue(duty_log.write_clock_times(
+            book, "Ron Cline", date(2026, 12, 9), clock_time(8, 0), clock_time(16, 0),
+        ))
+        header = sheet.rows[0]
+        row = sheet.rows[1]
+        self.assertEqual(len(sheet.rows), 2)
+        self.assertEqual(row[header.index("Mon Clock In Time")], "2026-12-07 07:00:00")
+        self.assertEqual(row[header.index("Tues Clock In Time")], "2026-12-08 17:00:00")
+        self.assertEqual(row[header.index("Wed Clock In Time")], "2026-12-09 08:00:00")
+        self.assertEqual(row[header.index("Wed Clock Out Time")], "2026-12-09 16:00:00")
+        self.assertFalse(duty_log.write_clock_times(book, "Ron Cline", date(2026, 12, 20), clock_time(8, 0), clock_time(9, 0)))
 
 
 def wsda_saved():

@@ -268,7 +268,10 @@ BLT_HELP = "EPA Bulletins Live! Two – check pesticide use limitations"
 # on Android and iOS when it is installed. No location is read here.
 MAPS_LOCATION_SHARE_URL = "https://www.google.com/maps/@?api=1&map_action=map"
 MAPS_CREW_MAP_LABEL = "Crew map"
-MAPS_CREW_MAP_CAPTION = "People sharing with you."
+MAPS_CREW_MAP_CAPTION = (
+    "People sharing with the Google account on this phone. "
+    "Your own share shows for clineair891@gmail.com, not as a pin on your phone."
+)
 BLT_COLOR = "#1d4ed8"
 BLT_CHECKS_SHEET_TITLE = "BLT Checks"
 BLT_CHECKS_COLUMNS = [
@@ -832,17 +835,24 @@ def _records_cache_store():
 
 
 def read_sheet_records_cache(cache, key, loader, now=None, ttl=None, force=False):
-    """Short-lived read-through cache keyed by worksheet title."""
+    """Short-lived read-through cache keyed by worksheet title.
+
+    A save bumps _gen. A read that started before that bump does not write
+    its old rows back into the cache.
+    """
     import time
     ttl = SHEETS_DATA_TTL_SECONDS if ttl is None else ttl
     now_ts = time.time() if now is None else now
     cache = cache if cache is not None else {}
+    generation = cache.get("_gen", 0)
     if force:
         cache.pop(key, None)
     entry = cache.get(key)
     if entry and entry.get("records") is not None and now_ts < (entry.get("expires") or 0):
         return list(entry["records"])
     records = list(loader() or [])
+    if cache.get("_gen", 0) != generation:
+        return list(records)
     cache[key] = {"records": list(records), "expires": now_ts + ttl}
     return list(records)
 
@@ -855,10 +865,12 @@ def spreadsheet_is_cacheable(spreadsheet):
 def clear_sheet_records_cache(title=None, spreadsheet=None):
     """Drop cached rows so a save shows up immediately for this user."""
     store = _records_cache_store()
+    generation = int(store.get("_gen") or 0) + 1
     if title is None:
         store.clear()
     else:
         store.pop(title, None)
+    store["_gen"] = generation
     if spreadsheet is not None:
         ws_map = getattr(spreadsheet, "_cvh_ws_map", None) or {}
         ws = ws_map.get(title) if title else None
@@ -1236,7 +1248,8 @@ EMPLOYEES = [
 MAPS_SHARE_MY_LOCATION_LABEL = "Share my location"
 MAPS_SHARE_MY_LOCATION_CAPTION = (
     "Opens Google Maps. Tap your profile picture → Location sharing → "
-    "New share → Until you turn this off → share with clineair891@gmail.com."
+    "New share → Until you turn this off → share with clineair891@gmail.com. "
+    "You will not see yourself on Crew map. The office account sees you."
 )
 MAPS_START_SHARING_PROMPT = "Start sharing your location"
 MAPS_STOP_SHARING_PROMPT = "Stop sharing your location"
@@ -5611,11 +5624,11 @@ def timesheet_prepare_kept_widget(prefix, day, field, widget_key, saved_default=
     return timesheet_kept_day_value(prefix, day, field, widget_key, saved_default)
 
 
-def timesheet_text_input(label, key, value="", persist_state=None):
-    """Time-sheet text field. autocomplete is off so the browser does not fill an email."""
+def timesheet_text_input(label, key, value="", persist_state=None, autocomplete="off"):
+    """Time-sheet text field. Pass a token browsers will not treat as an email or address."""
     if key not in st.session_state:
-        return st.text_input(label, value=value, key=key, autocomplete="off", persist_state=persist_state)
-    return st.text_input(label, key=key, autocomplete="off", persist_state=persist_state)
+        return st.text_input(label, value=value, key=key, autocomplete=autocomplete, persist_state=persist_state)
+    return st.text_input(label, key=key, autocomplete=autocomplete, persist_state=persist_state)
 
 
 def timesheet_pick_day(days, dates, today, titles, key):
@@ -6387,6 +6400,102 @@ def _replace_sheet_row(ws, row_number, header, values):
         ws.update_cell(row_number, col_number, value)
 
 
+def _clock_flag_lists(state):
+    """Days this session typed or cleared. A clock that was only displayed is not listed."""
+    edited = []
+    cleared = []
+    manual = (state or {}).get("manual_time") or {}
+    touched = (state or {}).get("clock_touched") or {}
+    for day, kinds in manual.items():
+        if not isinstance(kinds, dict):
+            continue
+        for kind, value in kinds.items():
+            token = str(day) + "|" + str(kind)
+            if value == "":
+                cleared.append(token)
+            else:
+                edited.append(token)
+    for day, kinds in touched.items():
+        if not isinstance(kinds, dict):
+            continue
+        for kind, flag in kinds.items():
+            if not flag:
+                continue
+            token = str(day) + "|" + str(kind)
+            if token not in cleared and token not in edited:
+                edited.append(token)
+    return edited, cleared
+
+
+def timesheet_apply_session_clock_flags(record):
+    """Copy this session's clock edits onto the record about to be saved.
+
+    Flags already on the record are kept. A caller that built the record
+    outside the time-sheet page is not overwritten by a leftover session.
+    """
+    record = dict(record or {})
+    if "_clock_edited" in record or "_clock_cleared" in record or "_clock_seed_token" in record:
+        return record
+    employee = _cell(record.get("Employee"))
+    week = format_equipment_date(record.get("Week Of"))
+    if not employee or not week:
+        return record
+    try:
+        state = st.session_state.get(_timesheet_location_state_key(employee, week))
+    except Exception:
+        return record
+    if not isinstance(state, dict):
+        return record
+    edited, cleared = _clock_flag_lists(state)
+    record["_clock_edited"] = edited
+    record["_clock_cleared"] = cleared
+    record["_clock_seed_token"] = state.get("_seeded_token") or (datetime.min, "")
+    return record
+
+
+def _sheet_row_dict(header, row):
+    padded = list(row) + [""] * (len(header) - len(row))
+    return {
+        column: _cell(padded[index]) if index < len(padded) else ""
+        for index, column in enumerate(header)
+        if column
+    }
+
+
+def timesheet_merge_untouched_clocks(record, sheet_row):
+    """Keep clock cells on the week row unless this save edited or cleared them.
+
+    A session that loaded an older copy of the week must not blank clocks that
+    were saved later. Clocks this session changed still win.
+    """
+    record = dict(record or {})
+    if (
+        "_clock_seed_token" not in record
+        and "_clock_edited" not in record
+        and "_clock_cleared" not in record
+    ):
+        return record
+    if not sheet_row:
+        return record
+    edited = set(record.get("_clock_edited") or [])
+    cleared = set(record.get("_clock_cleared") or [])
+    seed = record.get("_clock_seed_token") or (datetime.min, "")
+    if not isinstance(seed, tuple):
+        seed = (datetime.min, "")
+    sheet_newer = _timesheet_sort_key(sheet_row) > seed
+    for day in TIMESHEET_DAYS:
+        for kind, _prefix, _label in TIMESHEET_LOCATION_KINDS:
+            token = day + "|" + kind
+            if token in cleared or token in edited:
+                continue
+            columns = [timesheet_location_column(day, kind, suffix) for suffix in ("Lat", "Lon", "Accuracy", "Time")]
+            sheet_has_reading = any(_cell(sheet_row.get(column)) for column in columns)
+            if sheet_has_reading or sheet_newer:
+                for column in columns:
+                    record[column] = _cell(sheet_row.get(column))
+    return record
+
+
 def _upsert_week_row(ws, header, values, record):
     """One row per employee per week on the Time Sheets tabs.
 
@@ -6424,7 +6533,16 @@ def _upsert_week_row(ws, header, values, record):
     if best is None:
         ws.append_row(values, value_input_option="RAW")
         return "appended"
-    _replace_sheet_row(ws, best[1], header, values)
+    sheet_row = _sheet_row_dict(columns, existing[best[1] - 1])
+    merged = timesheet_merge_untouched_clocks(timesheet_apply_session_clock_flags(record), sheet_row)
+    merged_values = []
+    for col in header:
+        value = merged.get(col, "")
+        if isinstance(value, (list, dict)):
+            merged_values.append("")
+        else:
+            merged_values.append(str(value or ""))
+    _replace_sheet_row(ws, best[1], header, merged_values)
     return "updated"
 
 
@@ -8319,6 +8437,10 @@ def show_timesheet_day_clocks(employee, day, day_date, week, prefix, flight_reco
                 st.session_state[hrs_key] = float(record.get("Hours") or 0)
             if part_key not in st.session_state:
                 st.session_state[part_key] = record.get("FAR Part")
+            date_key = prefix + day + "_flt_" + eid + "_date"
+            if date_key not in st.session_state:
+                st.session_state[date_key] = flight_time._parse_date(record.get("Date")) or day_date
+            st.date_input("Flight date", key=date_key)
             st.segmented_control(
                 "Aircraft",
                 flight_time.aircraft_choices(record.get("Aircraft")),
@@ -8374,16 +8496,25 @@ def _timesheet_apply_clock_edits(employee, week, days, dates, prefix):
         day_stamps = dict(stamps.get(day) or {})
         day_manual = manual.get(day) or {}
         for kind in ("in", "out"):
+            key = prefix + day + "_clock_" + kind
             if day_manual.get(kind) == "":
                 if isinstance(day_stamps.get(kind), dict):
                     cleared = dict(day_stamps[kind])
                     cleared["time"] = ""
                     day_stamps[kind] = cleared
                 continue
-            key = prefix + day + "_clock_" + kind
-            if key not in st.session_state or st.session_state.get(key) is None:
+            widget = st.session_state.get(key) if key in st.session_state else None
+            typed = day_manual.get(kind) if kind in day_manual else None
+            clock_value = widget if widget not in (None, "") else typed
+            if clock_value in (None, ""):
                 continue
-            day_stamps[kind] = duty_log.updated_clock_stamp(day_stamps.get(kind), day_date, st.session_state.get(key))
+            existing = day_stamps.get(kind) if isinstance(day_stamps.get(kind), dict) else None
+            same_face = (duty_log.format_clock(clock_value) or "") == (duty_log._clock_face((existing or {}).get("time")) or "")
+            if same_face and kind not in day_manual:
+                continue
+            day_stamps[kind] = duty_log.updated_clock_stamp(existing, day_date, clock_value)
+            if kind in day_manual or not same_face:
+                state.setdefault("clock_touched", {}).setdefault(day, {})[kind] = True
         if day_stamps:
             stamps[day] = day_stamps
     state["stamps"] = stamps
@@ -8403,11 +8534,13 @@ def _timesheet_save_log_edits(employee, week, days, dates, prefix, flight_record
             ]
             for record in todays:
                 eid = str(record.get("Entry ID") or "")
+                date_key = prefix + day + "_flt_" + eid + "_date"
                 changed = flight_time.flight_edit_if_changed(
                     record,
                     st.session_state.get(prefix + day + "_flt_" + eid + "_ac", record.get("Aircraft")),
                     st.session_state.get(prefix + day + "_flt_" + eid + "_hrs", record.get("Hours")),
                     st.session_state.get(prefix + day + "_flt_" + eid + "_part", record.get("FAR Part")),
+                    entry_date=st.session_state.get(date_key) if date_key in st.session_state else None,
                 )
                 if changed is not None:
                     edits.append(changed)
@@ -8768,8 +8901,16 @@ def show_employee_timesheet(employee):
         location_key,
         _saved(timesheet_day_column(day, "Location")),
         persist_state="session",
+        autocomplete="one-time-code",
     )
-    timesheet_kept_day_value(prefix, day, "Location", location_key, _saved(timesheet_day_column(day, "Location")))
+    location_value = timesheet_kept_day_value(
+        prefix, day, "Location", location_key, _saved(timesheet_day_column(day, "Location")),
+    )
+    if "@" in str(location_value or ""):
+        st.warning(
+            "Work location looks like an email. Type the place, such as the shop or a job. "
+            "The saved value stays until you change it."
+        )
     saved_cvh = _saved(timesheet_day_column(day, "CVH Hours"))
     duty_hours = timesheet_sync_cvh_to_clocks(prefix, day, saved_cvh)
     cvh_key = prefix + day + "_CVH"
@@ -10393,9 +10534,32 @@ def timesheet_location_state(employee, week, saved=None):
     state.setdefault("prompt_out", False)
     if "stamps" not in state or not isinstance(state.get("stamps"), dict):
         state["stamps"] = {}
-    if saved and not state.get("_seeded"):
-        state["stamps"] = timesheet_location_stamps_from_record(saved)
-        state["_seeded"] = True
+    if saved:
+        token = _timesheet_sort_key(saved)
+        previous = state.get("_seeded_token")
+        fresh = timesheet_location_stamps_from_record(saved)
+        edited, cleared = _clock_flag_lists(state)
+        protected = set(edited) | set(cleared)
+        stamps = state.get("stamps") or {}
+        if not state.get("_seeded") or previous is None or token >= previous:
+            if not state.get("_seeded"):
+                stamps = fresh
+            else:
+                for day, kinds in fresh.items():
+                    for kind, stamp in kinds.items():
+                        if str(day) + "|" + str(kind) in protected:
+                            continue
+                        stamps.setdefault(day, {})[kind] = stamp
+                if previous is not None and token > previous:
+                    for day in list(stamps):
+                        for kind in list(stamps.get(day) or {}):
+                            if str(day) + "|" + str(kind) in protected:
+                                continue
+                            if kind not in (fresh.get(day) or {}):
+                                stamps[day].pop(kind, None)
+            state["stamps"] = stamps
+            state["_seeded"] = True
+            state["_seeded_token"] = token
     st.session_state[key] = state
     return state
 
@@ -10492,6 +10656,7 @@ def settle_timesheet_location_pending(employee, week, sheet_title, today=None):
     day_date = timesheet_day_dates(week, today=today)[list(TIMESHEET_DAYS).index(day)]
     stamp = clock_stamp_keeping_time(stamp, existing, manual_value, day_date)
     state["stamps"].setdefault(day, {})[pending] = stamp
+    state.setdefault("clock_touched", {}).setdefault(day, {})[pending] = True
     state["pending"] = ""
     st.session_state[_timesheet_location_state_key(employee, week)] = state
     try:
