@@ -181,6 +181,36 @@ def clock_marks_from_rows(records):
     return marks
 
 
+def _cvh_number(value):
+    text = str(value or "").strip().replace(",", "")
+    if not text:
+        return None
+    try:
+        number = Decimal(text)
+    except Exception:
+        return None
+    if number <= 0:
+        return None
+    return number
+
+
+def cvh_hours_from_rows(records):
+    """CVH hours by employee and calendar day, from the latest row of each week."""
+    days = ("Sun", "Mon", "Tues", "Wed", "Thur", "Fri", "Sat")
+    found = {}
+    for record in latest_timesheet_rows(records):
+        employee = " ".join(str(record.get("Employee") or "").split())
+        week = _parse_date(record.get("Week Of"))
+        if not employee or week is None:
+            continue
+        for index, day in enumerate(days):
+            number = _cvh_number(record.get(day + " CVH Hours"))
+            if number is None:
+                continue
+            found[(employee, week + timedelta(days=index))] = number
+    return found
+
+
 def _clock_face(value):
     text = str(value or "").strip()
     if len(text) >= 16 and text[10] == " ":
@@ -562,9 +592,14 @@ def _logged_rest_periods(holes, start_day, end_day, counted_gaps):
 
 def read_clock_marks(spreadsheet):
     """Clock times from the weekly sheets. Does not create or change any tab."""
+    return clock_marks_from_rows(_timesheet_tab_records(spreadsheet))
+
+
+def _timesheet_tab_records(spreadsheet):
+    """Rows from both weekly sheets. A missing tab is skipped. Does not create one."""
     if spreadsheet is None:
         return []
-    marks = []
+    found = []
     for title in ("Time Sheets", "Anthony Time Sheets"):
         try:
             ws = spreadsheet.worksheet(title)
@@ -576,13 +611,87 @@ def read_clock_marks(spreadsheet):
         if not values:
             continue
         header = [str(cell).strip() for cell in values[0]]
-        records = []
         for row in values[1:]:
             if not any(str(cell).strip() for cell in row):
                 continue
-            records.append({
+            found.append({
                 name: (str(row[index]).strip() if index < len(row) else "")
                 for index, name in enumerate(header) if name
             })
-        marks.extend(clock_marks_from_rows(records))
-    return marks
+    return found
+
+
+def read_cvh_hours(spreadsheet):
+    """CVH hours from the weekly sheets. Does not create or change any tab."""
+    return cvh_hours_from_rows(_timesheet_tab_records(spreadsheet))
+
+
+def _clock_sheet_title(employee):
+    if " ".join(str(employee or "").split()) == "Anthony Root":
+        return "Anthony Time Sheets"
+    return "Time Sheets"
+
+
+def write_clock_times(spreadsheet, employee, day, clock_in=None, clock_out=None):
+    """Write one day's clock times onto the existing week row.
+
+    Other days are not rewritten. Returns False when that week has no row yet,
+    or when neither time was provided. Does not create a row.
+    """
+    if spreadsheet is None or day is None:
+        return False
+    if isinstance(day, datetime):
+        day = day.date()
+    if not hasattr(day, "isoformat"):
+        return False
+    employee = " ".join(str(employee or "").split())
+    week = day - timedelta(days=(day.weekday() + 1) % 7)
+    labels = ("Sun", "Mon", "Tues", "Wed", "Thur", "Fri", "Sat")
+    label = labels[(day - week).days]
+    updates = {}
+    if clock_in not in (None, ""):
+        face = format_clock(clock_in)
+        if face:
+            updates[label + " Clock In Time"] = day.isoformat() + " " + face + ":00"
+    if clock_out not in (None, ""):
+        face = format_clock(clock_out)
+        if face:
+            updates[label + " Clock Out Time"] = day.isoformat() + " " + face + ":00"
+    if not updates:
+        return False
+    try:
+        ws = spreadsheet.worksheet(_clock_sheet_title(employee))
+    except Exception as exc:
+        if exc.__class__.__name__ == "WorksheetNotFound":
+            return False
+        raise
+    values = ws.get_all_values() if hasattr(ws, "get_all_values") else []
+    if not values:
+        return False
+    header = [str(cell).strip() for cell in values[0]]
+    if "Employee" not in header or "Week Of" not in header:
+        return False
+    emp_col = header.index("Employee")
+    week_col = header.index("Week Of")
+    week_text = week.isoformat()
+    best = None
+    for number, row in enumerate(values[1:], start=2):
+        padded = list(row) + [""] * (len(header) - len(row))
+        if " ".join(str(padded[emp_col]).split()) != employee:
+            continue
+        stored_week = _parse_date(padded[week_col])
+        if stored_week is None or stored_week.isoformat() != week_text:
+            continue
+        key = (_timesheet_row_key({
+            "Timestamp": padded[header.index("Timestamp")] if "Timestamp" in header else "",
+            "Entry ID": padded[header.index("Entry ID")] if "Entry ID" in header else "",
+        }), number)
+        if best is None or key > best[0]:
+            best = (key, number)
+    if best is None or not hasattr(ws, "update_cell"):
+        return False
+    for column, value in updates.items():
+        if column not in header:
+            return False
+        ws.update_cell(best[1], header.index(column) + 1, value)
+    return True

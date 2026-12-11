@@ -100,6 +100,10 @@ def build_flight_record(pilot, aircraft, far_part, hours, entry_date, clock_out,
     if part not in FAR_PARTS:
         raise ValueError("Pick a FAR part.")
     if isinstance(entry_date, datetime):
+        if entry_date.tzinfo is None:
+            entry_date = entry_date.replace(tzinfo=PACIFIC)
+        else:
+            entry_date = entry_date.astimezone(PACIFIC)
         entry_date = entry_date.date()
     if not isinstance(entry_date, date):
         entry_date = _parse_date(entry_date)
@@ -237,14 +241,34 @@ def current_flights(records):
     return chosen
 
 
-def flight_edit_if_changed(original, aircraft, hours, part, when=None):
-    """A correction row when aircraft, hours, or FAR part differ. None when unchanged."""
-    if str(original.get("Aircraft") or "").strip() == str(aircraft or "").strip() and str(original.get("FAR Part") or "").strip() == str(part or "").strip() and format_hours(original.get("Hours") or 0) == format_hours(hours):
+def flight_edit_if_changed(original, aircraft, hours, part, when=None, entry_date=None):
+    """A correction row when aircraft, hours, FAR part, or the flight date differ. None when unchanged."""
+    new_date = original.get("Date")
+    if entry_date is not None:
+        if isinstance(entry_date, datetime):
+            if entry_date.tzinfo is None:
+                entry_date = entry_date.replace(tzinfo=PACIFIC)
+            else:
+                entry_date = entry_date.astimezone(PACIFIC)
+            entry_date = entry_date.date()
+        if isinstance(entry_date, date):
+            new_date = entry_date.isoformat()
+        else:
+            parsed = _parse_date(entry_date)
+            if parsed is not None:
+                new_date = parsed.isoformat()
+    same_date = str(original.get("Date") or "")[:10] == str(new_date or "")[:10]
+    if (
+        same_date
+        and str(original.get("Aircraft") or "").strip() == str(aircraft or "").strip()
+        and str(original.get("FAR Part") or "").strip() == str(part or "").strip()
+        and format_hours(original.get("Hours") or 0) == format_hours(hours)
+    ):
         return None
     saved_tail = str(original.get("Aircraft") or "").strip()
     chosen = str(aircraft or "").strip()
     edited = build_flight_record(
-        original.get("Pilot"), aircraft, part, hours, original.get("Date"),
+        original.get("Pilot"), aircraft, part, hours, new_date,
         original.get("Clock Out") or "", when=when,
         allow_saved=bool(saved_tail) and chosen == saved_tail and saved_tail not in FLIGHT_AIRCRAFT,
     )
@@ -428,7 +452,15 @@ def render_clock_out_step(employee, entry_date, key_prefix):
     import streamlit as st
 
     st.markdown("**Flight time**")
-    st.caption("Add each aircraft you flew, the hours to a tenth (1.3), and the FAR part. Or tap No flight time today.")
+    st.caption(
+        "Add each aircraft you flew, the hours to a tenth (1.3), and the FAR part. "
+        "The flight date is the day you flew. Change it if you are entering this on a later day. "
+        "Or tap No flight time today."
+    )
+    date_key = key_prefix + "flight_date"
+    if date_key not in st.session_state:
+        st.session_state[date_key] = _parse_date(entry_date) or datetime.now(PACIFIC).date()
+    chosen_date = st.date_input("Flight date", key=date_key)
     count = int(st.session_state.get(_row_count_key(key_prefix)) or 1)
     entries = []
     for index in range(count):
@@ -461,7 +493,9 @@ def render_clock_out_step(employee, entry_date, key_prefix):
         when = datetime.now(PACIFIC)
         clock_out = format_timestamp(when)
         try:
-            return flight_rows_from_entries(employee, entry_date, clock_out, entries, when=when)
+            return flight_rows_from_entries(
+                employee, chosen_date or entry_date, clock_out, entries, when=when,
+            )
         except ValueError as exc:
             st.error(str(exc))
             return None

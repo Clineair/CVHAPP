@@ -111,7 +111,7 @@ def _exec_equipment_helpers():
         "new_timesheet_entry_id", "_timesheet_sort_key", "latest_timesheet_record",
         "build_timesheet_record", "ensure_timesheets_worksheet",
         "load_timesheet_records", "load_timesheet_records_readonly",
-        "save_timesheet_record", "save_timesheet_location_stamp", "_local_module_signature_cache", "_local_module_path", "_local_module_mtime_size", "_local_module_hash", "_record_local_module_signature", "_reload_local_modules_if_changed", "_ensure_current_mail_modules", "_timesheet_col_letter", "_replace_sheet_row", "_upsert_week_row", "timesheet_gmail_configured",
+        "save_timesheet_record", "save_timesheet_location_stamp", "_clock_flag_lists", "timesheet_apply_session_clock_flags", "_sheet_row_dict", "timesheet_merge_untouched_clocks", "_local_module_signature_cache", "_local_module_path", "_local_module_mtime_size", "_local_module_hash", "_record_local_module_signature", "_reload_local_modules_if_changed", "_ensure_current_mail_modules", "_timesheet_col_letter", "_replace_sheet_row", "_upsert_week_row", "timesheet_gmail_configured",
         "timesheet_secret_section", "timesheet_section_has_keys", "timesheet_auth_configured",
         "timesheet_auth_login_providers", "timesheet_trusted_signin_issuer",
         "timesheet_employee_email_map", "timesheet_user_info", "timesheet_verified_signin_email",
@@ -886,11 +886,17 @@ class PlaceholderAndLogicTests(unittest.TestCase):
         self.assertEqual(
             self.s["MAPS_SHARE_MY_LOCATION_CAPTION"],
             "Opens Google Maps. Tap your profile picture → Location sharing → "
-            "New share → Until you turn this off → share with clineair891@gmail.com.",
+            "New share → Until you turn this off → share with clineair891@gmail.com. "
+            "You will not see yourself on Crew map. The office account sees you.",
         )
         self.assertIn("clineair891@gmail.com", self.s["MAPS_SHARE_MY_LOCATION_CAPTION"])
+        self.assertIn("not see yourself", self.s["MAPS_SHARE_MY_LOCATION_CAPTION"])
         self.assertEqual(self.s["MAPS_CREW_MAP_LABEL"], "Crew map")
-        self.assertEqual(self.s["MAPS_CREW_MAP_CAPTION"], "People sharing with you.")
+        self.assertEqual(
+            self.s["MAPS_CREW_MAP_CAPTION"],
+            "People sharing with the Google account on this phone. "
+            "Your own share shows for clineair891@gmail.com, not as a pin on your phone.",
+        )
         source = APP.read_text()
         self.assertNotIn("locationsharing/read", source)
         self.assertNotIn("navigator.geolocation", source)
@@ -5076,7 +5082,11 @@ class HeaderAndEquipmentPageTests(unittest.TestCase):
         self.assertEqual(crew.key, "nav_crew_map")
         self.assertEqual(crew.proto.type, "primary")
         self.assertEqual(crew.proto.url, "https://www.google.com/maps/@?api=1&map_action=map")
-        self.assertIn("People sharing with you.", [c.value or "" for c in at.caption])
+        self.assertIn(
+            "People sharing with the Google account on this phone. "
+            "Your own share shows for clineair891@gmail.com, not as a pin on your phone.",
+            [c.value or "" for c in at.caption],
+        )
         self.assertIn(".st-key-nav_crew_map", css)
         self.assertIn("background-color: #007BFF", css)
         self.assertLess(labels.index(employees_label), labels.index("Crew map"))
@@ -5399,9 +5409,13 @@ class HeaderAndEquipmentPageTests(unittest.TestCase):
 
         share_caption = (
             "Opens Google Maps. Tap your profile picture → Location sharing → "
-            "New share → Until you turn this off → share with clineair891@gmail.com."
+            "New share → Until you turn this off → share with clineair891@gmail.com. "
+            "You will not see yourself on Crew map. The office account sees you."
         )
-        crew_caption = "People sharing with you."
+        crew_caption = (
+            "People sharing with the Google account on this phone. "
+            "Your own share shows for clineair891@gmail.com, not as a pin on your phone."
+        )
         maps_url = "https://www.google.com/maps/@?api=1&map_action=map"
 
         def _link(at, label):
@@ -5477,7 +5491,8 @@ class HeaderAndEquipmentPageTests(unittest.TestCase):
         maps_url = "https://www.google.com/maps/@?api=1&map_action=map"
         share_caption = (
             "Opens Google Maps. Tap your profile picture → Location sharing → "
-            "New share → Until you turn this off → share with clineair891@gmail.com."
+            "New share → Until you turn this off → share with clineair891@gmail.com. "
+            "You will not see yourself on Crew map. The office account sees you."
         )
         stop_caption = "Tap your share with clineair891@gmail.com → Stop."
         previous = secrets_singleton._programmatic_secrets
@@ -6257,6 +6272,8 @@ class HeaderAndEquipmentPageTests(unittest.TestCase):
             self.assertNotIn("Hours: hrs", md)
             self.assertNotIn("Hours:  hrs", md)
             self.assertIn("Hours: —", md)
+            next(s for s in at.segmented_control if s.label == "Day").set_value("Thur").run()
+            self.assertFalse(list(at.exception))
             cvh = next(t for t in at.text_input if t.label == "CVH # work hours")
             self.assertEqual(cvh.value, "0.23")
 
@@ -6383,7 +6400,9 @@ class HeaderAndEquipmentPageTests(unittest.TestCase):
             self.assertFalse(any((t.key or "").endswith("Sun_clock_in") and other_day != "Sun" for t in at.time_input))
             self.assertTrue(any(e.label == "Time sheet extras (payroll)" for e in at.expander))
             work = next(t for t in at.text_input if t.label == "Work location")
-            self.assertEqual(work.autocomplete, "off")
+            self.assertEqual(work.autocomplete, "one-time-code")
+            work.set_value("cvh@centralvalleyheli.com").run()
+            self.assertTrue(any("email" in (w.value or "").lower() for w in at.warning))
             self.assertFalse(any(t.label == "Location" for t in at.text_input))
             self.assertTrue(any(t.label == "Forestry #  work hours" for t in at.text_input))
             self.assertTrue(any(n.label == "Vacation Hours" for n in at.number_input))
@@ -7764,6 +7783,75 @@ class SheetsQuotaAndCacheTests(unittest.TestCase):
         fourth = s["read_sheet_records_cache"](cache, "Equipment", loader, now=1061, ttl=60, force=True)
         self.assertEqual(calls["n"], 3)
         self.assertEqual(third, fourth)
+
+    def test_a_read_interrupted_by_a_save_is_not_cached(self):
+        s = self.s
+        cache = {"_gen": 0}
+
+        def loader():
+            cache["_gen"] = cache.get("_gen", 0) + 1
+            return [{"Clock": "old"}]
+
+        result = s["read_sheet_records_cache"](cache, "Time Sheets", loader, now=2000, ttl=60)
+        self.assertEqual(result, [{"Clock": "old"}])
+        self.assertNotIn("Time Sheets", cache)
+        fresh = s["read_sheet_records_cache"](
+            cache, "Time Sheets", lambda: [{"Clock": "new"}], now=2001, ttl=60,
+        )
+        self.assertEqual(fresh, [{"Clock": "new"}])
+        self.assertEqual(cache["Time Sheets"]["records"], [{"Clock": "new"}])
+
+    def test_a_later_save_keeps_clocks_the_open_session_never_loaded(self):
+        from datetime import datetime
+        s = self.s
+        book = FakeSpreadsheet(sheet1_header=s["FRAT_COLUMNS"])
+        when = datetime(2026, 12, 10, 8, 0)
+        first = s["build_timesheet_record"](
+            "Ron Cline",
+            "2026-12-06",
+            day_values={"Mon": {"CVH Hours": "9"}, "Tues": {"CVH Hours": "9"}, "Wed": {"CVH Hours": "8"}},
+            location_stamps={
+                "Mon": {
+                    "in": {"lat": "not available", "lon": "", "accuracy": "", "time": "2026-12-07 07:00:00"},
+                    "out": {"lat": "not available", "lon": "", "accuracy": "", "time": "2026-12-07 16:00:00"},
+                },
+                "Tues": {
+                    "in": {"lat": "not available", "lon": "", "accuracy": "", "time": "2026-12-08 17:00:00"},
+                },
+                "Wed": {
+                    "in": {"lat": "not available", "lon": "", "accuracy": "", "time": "2026-12-09 08:00:00"},
+                    "out": {"lat": "not available", "lon": "", "accuracy": "", "time": "2026-12-09 16:00:00"},
+                },
+            },
+            when=when,
+        )
+        s["save_timesheet_record"](first, book)
+        stale = s["build_timesheet_record"](
+            "Ron Cline",
+            "2026-12-06",
+            day_values={"Mon": {"CVH Hours": "9"}, "Tues": {"CVH Hours": "9"}},
+            location_stamps={
+                "Mon": {
+                    "in": {"lat": "not available", "lon": "", "accuracy": "", "time": "2026-12-07 08:30:00"},
+                    "out": {"lat": "not available", "lon": "", "accuracy": "", "time": "2026-12-07 16:00:00"},
+                },
+            },
+            when=datetime(2026, 12, 10, 19, 0),
+        )
+        stale["_clock_edited"] = ["Mon|in"]
+        stale["_clock_cleared"] = []
+        stale["_clock_seed_token"] = (datetime(2026, 12, 10, 5, 0), "TS-old")
+        s["save_timesheet_record"](stale, book)
+        sheet = book.sheets["Time Sheets"]
+        self.assertEqual(len(sheet.rows), 2)
+        header = sheet.rows[0]
+        row = sheet.rows[1]
+        self.assertEqual(row[header.index("Mon Clock In Time")], "2026-12-07 08:30:00")
+        self.assertEqual(row[header.index("Mon Clock Out Time")], "2026-12-07 16:00:00")
+        self.assertEqual(row[header.index("Tues Clock In Time")], "2026-12-08 17:00:00")
+        self.assertEqual(row[header.index("Wed Clock In Time")], "2026-12-09 08:00:00")
+        self.assertEqual(row[header.index("Wed Clock Out Time")], "2026-12-09 16:00:00")
+        self.assertEqual(row[header.index("Tues CVH Hours")], "9")
 
     def test_save_squawk_clears_cache_so_reload_sees_the_write(self):
         s = self.s
