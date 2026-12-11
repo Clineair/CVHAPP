@@ -8096,12 +8096,14 @@ def show_timesheet_day_clocks(employee, day, day_date, week, prefix, flight_reco
         st.session_state.get(prefix + day + "_clock_out"),
     ):
         st.warning(duty_log.CLOCK_ORDER_WARNING)
-    if flight_records is not None and flight_time.is_flight_pilot(employee):
+    if flight_time.is_flight_pilot(employee):
         todays = [
-            record for record in flight_time.current_flights(flight_records)
+            record for record in flight_time.current_flights(flight_records or [])
             if str(record.get("Pilot") or "").strip() == _cell(employee)
             and flight_time._parse_date(record.get("Date")) == day_date
         ]
+        if not todays:
+            st.caption("No flights saved for this day yet.")
         for record in todays:
             eid = str(record.get("Entry ID") or "")
             st.caption("Flight " + eid)
@@ -8127,6 +8129,38 @@ def show_timesheet_day_clocks(employee, day, day_date, week, prefix, flight_reco
                 "FAR part", list(flight_time.FAR_PARTS), key=part_key,
                 required=False, wrap=True, persist_state="session",
             )
+        drafts = flight_time.flight_drafts(st.session_state, employee, day_date)
+        outcome = flight_time.render_added_flights(
+            employee, day_date, drafts,
+            prefix + "addflt_" + day + "_",
+            _flight_clock_out_text(employee, week, day, day_date, prefix),
+        )
+        if outcome and outcome[0] == "add":
+            drafts.append(flight_time.new_flight_draft())
+            st.rerun()
+        if outcome and outcome[0] == "save":
+            try:
+                flight_time.save_flight_rows([outcome[1]], _gsheets_spreadsheet())
+            except Exception as exc:
+                st.error("Could not save flight: " + str(exc)[:200])
+            else:
+                if outcome[2] in drafts:
+                    drafts.remove(outcome[2])
+                st.rerun()
+
+
+def _flight_clock_out_text(employee, week, day, day_date, prefix):
+    """Clock-out on that work day, or noon that day when none was recorded."""
+    key = prefix + day + "_clock_out"
+    if key in st.session_state and st.session_state.get(key):
+        face = duty_log.format_clock(st.session_state.get(key))
+        if face:
+            return day_date.isoformat() + " " + face + ":00"
+    state = timesheet_location_state(employee, week)
+    stamp = ((state.get("stamps") or {}).get(day) or {}).get("out")
+    if isinstance(stamp, dict) and str(stamp.get("time") or "").strip():
+        return str(stamp.get("time")).strip()
+    return day_date.isoformat() + " 12:00:00"
 
 
 def _timesheet_apply_clock_edits(employee, week, days, dates, prefix):
@@ -8153,9 +8187,11 @@ def _timesheet_apply_clock_edits(employee, week, days, dates, prefix):
     st.session_state[_timesheet_location_state_key(employee, week)] = state
 
 
-def _timesheet_save_log_edits(employee, days, dates, prefix, flight_records):
-    if flight_records is not None and flight_time.is_flight_pilot(employee):
-        edits = []
+def _timesheet_save_log_edits(employee, week, days, dates, prefix, flight_records):
+    if not flight_time.is_flight_pilot(employee):
+        return
+    edits = []
+    if flight_records is not None:
         for day, day_date in zip(days, dates):
             todays = [
                 record for record in flight_time.current_flights(flight_records)
@@ -8172,8 +8208,28 @@ def _timesheet_save_log_edits(employee, days, dates, prefix, flight_records):
                 )
                 if changed is not None:
                     edits.append(changed)
-        if edits:
-            flight_time.save_flight_rows(edits, _gsheets_spreadsheet())
+    added = []
+    for day, day_date in zip(days, dates):
+        drafts = flight_time.flight_drafts(st.session_state, employee, day_date)
+        for draft in list(drafts):
+            local_id = str(draft.get("local_id") or "")
+            ac_key = prefix + "addflt_" + day + "_" + local_id + "_ac"
+            if ac_key in st.session_state:
+                flight_time.remember_flight_draft(
+                    draft,
+                    st.session_state.get(ac_key),
+                    st.session_state.get(prefix + "addflt_" + day + "_" + local_id + "_hrs"),
+                    st.session_state.get(prefix + "addflt_" + day + "_" + local_id + "_part"),
+                    True,
+                )
+        ready, remain = flight_time.take_complete_drafts(
+            employee, day_date, drafts,
+            _flight_clock_out_text(employee, week, day, day_date, prefix),
+        )
+        drafts[:] = remain
+        added.extend(ready)
+    if edits or added:
+        flight_time.save_flight_rows(edits + added, _gsheets_spreadsheet())
 
 
 def _timesheet_related_logs():
@@ -8353,7 +8409,7 @@ def show_anthony_timesheet(employee):
             _timesheet_apply_clock_edits(employee, week, ANTHONY_TIMESHEET_DAYS, dates, prefix)
             record = _form_record()
             save_anthony_timesheet_record(record)
-            _timesheet_save_log_edits(employee, ANTHONY_TIMESHEET_DAYS, dates, prefix, flight_records)
+            _timesheet_save_log_edits(employee, week, ANTHONY_TIMESHEET_DAYS, dates, prefix, flight_records)
         except Exception as exc:
             st.error("Could not save time sheet: " + str(exc))
         else:
@@ -8865,7 +8921,7 @@ def show_employee_timesheet(employee):
             _timesheet_apply_clock_edits(employee, week, TIMESHEET_DAYS, dates, prefix)
             record = _form_record()
             save_timesheet_record(record)
-            _timesheet_save_log_edits(employee, TIMESHEET_DAYS, dates, prefix, flight_records)
+            _timesheet_save_log_edits(employee, week, TIMESHEET_DAYS, dates, prefix, flight_records)
         except Exception as exc:
             st.error("Could not save time sheet: " + str(exc))
         else:
