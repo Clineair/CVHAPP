@@ -5561,7 +5561,7 @@ def timesheet_kept_day_value(prefix, day, field, widget_key, saved_default=""):
     return saved_default
 
 
-def show_part135_clock_duty(employee, timesheet_records, flights, when=None, live_marks=None, rests=None):
+def show_part135_clock_duty(employee, timesheet_records, flights, when=None, live_marks=None, rests=None, worked_hours=None):
     """Part 135 notes for Ron and Anthony. Other people see nothing. Does not write a sheet."""
     if not duty_log.is_part135_pilot(employee):
         return
@@ -5574,9 +5574,16 @@ def show_part135_clock_duty(employee, timesheet_records, flights, when=None, liv
             rests = rest_log.load_rest_records(_gsheets_spreadsheet())
         except Exception:
             rests = []
-    notes = duty_log.part135_warnings(employee, when, rows, flights or [], rests=rests)
+    if worked_hours is None:
+        worked_hours = {
+            day: hours for (who, day), hours in duty_log.worked_hours_from_rows(timesheet_records).items()
+            if who == employee
+        }
+    notes = duty_log.part135_warnings(
+        employee, when, rows, flights or [], rests=rests, worked_hours=worked_hours,
+    )
     st.markdown("**Part 135 duty and rest**")
-    st.caption("Clock in and clock out are the duty day. Commercial flight time is Part 135 and Part 137.")
+    st.caption("Duty time is that day's time-sheet time minus rest. Commercial flight time is Part 135 and Part 137.")
     if not notes:
         return
     for level, message in notes:
@@ -8919,12 +8926,44 @@ def show_employee_timesheet(employee):
     with hours_col:
         timesheet_text_input("CVH # work hours", cvh_key, saved_cvh, persist_state="session")
     with duty_col:
-        shown_hours = timesheet_format_hours(duty_hours)
+        now_pt = datetime.now(ZoneInfo("America/Los_Angeles"))
+        try:
+            duty_rests = rest_log.intervals_for(rest_log.load_rest_records(_gsheets_spreadsheet()), employee)
+        except Exception:
+            duty_rests = []
+        duty_marks = timesheet_live_clock_marks(employee, dates, TIMESHEET_DAYS, prefix, records)
+        duty_periods = duty_log.subtract_intervals(
+            duty_log.periods_from_marks(duty_marks, employee, now_pt),
+            duty_rests,
+        )
+        worked_sum = 0.0
+        saw_worked = False
+        for field, suffix in (("CVH Hours", "CVH"), ("Forestry Hours", "Forestry"), ("BNSF Hours", "BNSF")):
+            number = timesheet_parse_number(_kept(day, field, suffix))
+            if number:
+                worked_sum += round(number, 2)
+                saw_worked = True
+        net_duty, _duty_source = duty_log.duty_hours_on_day(
+            dates[day_index],
+            duty_periods,
+            worked_sum if saw_worked and worked_sum > 0 else None,
+            duty_rests,
+        )
+        shown_hours = timesheet_format_hours(net_duty)
         if shown_hours:
             duty_text = "Hours: " + shown_hours + " hrs"
         else:
             duty_text = "Hours: —"
         st.markdown("**" + duty_text + "**")
+        gross_clock = timesheet_hours_from_clocks(
+            st.session_state.get(prefix + day + "_clock_in"),
+            st.session_state.get(prefix + day + "_clock_out"),
+        )
+        if net_duty is not None and gross_clock is not None and abs(float(net_duty) - float(gross_clock)) > 0.01:
+            st.caption(
+                "Time sheet " + timesheet_format_hours(gross_clock)
+                + " hrs minus rest. This matches the Flight and Duty Report."
+            )
     timesheet_kept_day_value(prefix, day, "CVH Hours", cvh_key, saved_cvh)
     show_part135_clock_duty(
         employee, records, flight_records, when=datetime.now(ZoneInfo("America/Los_Angeles")),

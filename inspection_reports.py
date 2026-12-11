@@ -149,40 +149,8 @@ def _sheet_hours(value):
 
 
 def _pilot_intervals(marks, name, now):
-    """Clock in/out as timed periods. A clock-out earlier than clock-in ends the next day."""
-    periods = []
-    for mark in marks or []:
-        if " ".join(str(mark.get("employee") or "").split()) != name:
-            continue
-        day = mark.get("date")
-        if isinstance(day, datetime):
-            day = day.date()
-        elif not hasattr(day, "isoformat"):
-            day = duty_log._parse_date(day)
-        if day is None:
-            continue
-        on = duty_log._clock_face(mark.get("clock_in"))
-        off = duty_log._clock_face(mark.get("clock_out")) if str(mark.get("clock_out") or "").strip() else ""
-        if not on:
-            continue
-        start = duty_log._as_datetime(day, on)
-        if start is None:
-            continue
-        if not off:
-            if now is not None and day == now.date():
-                end = now
-            else:
-                continue
-        else:
-            end = duty_log._as_datetime(day, off)
-            if end is None:
-                continue
-            if end <= start:
-                end += timedelta(days=1)
-        if end > start:
-            periods.append((start, end))
-    periods.sort(key=lambda item: item[0])
-    return periods
+    """Clock in/out as timed periods. A clock-out at or before clock-in ends the next day."""
+    return duty_log.periods_from_marks(marks, name, now)
 
 
 def _hour_shades(periods, day):
@@ -241,12 +209,14 @@ def _blank_month_row(day_number):
     }
 
 
-def _month_rows(name, year, month, marks, flights, now, rests=None, cvh_by_date=None):
+def _month_rows(name, year, month, marks, flights, now, rests=None, cvh_by_date=None, worked_by_date=None):
     days_in_month = calendar.monthrange(year, month)[1]
+    rest_intervals = rest_log.intervals_for(rests, name)
     periods = duty_log.subtract_intervals(
         _pilot_intervals(marks, name, now),
-        rest_log.intervals_for(rests, name),
+        rest_intervals,
     )
+    hour_totals = worked_by_date if worked_by_date is not None else cvh_by_date
     by_day = {}
     for record in flight_time.current_flights(flights or []):
         if " ".join(str(record.get("Pilot") or "").split()) != name:
@@ -262,21 +232,8 @@ def _month_rows(name, year, month, marks, flights, now, rests=None, cvh_by_date=
             continue
         day = date(year, month, day_number)
         shades = _hour_shades(periods, day)
-        clock_hours = _overlap_hours(periods, day)
-        cvh_hours = None
-        if cvh_by_date:
-            cvh_hours = cvh_by_date.get(day)
-            if cvh_hours is not None and Decimal(str(cvh_hours)) <= 0:
-                cvh_hours = None
-        if clock_hours:
-            duty_hours = clock_hours
-            duty_from = "clock"
-        elif cvh_hours is not None:
-            duty_hours = Decimal(str(cvh_hours))
-            duty_from = "cvh"
-        else:
-            duty_hours = None
-            duty_from = ""
+        gross = (hour_totals or {}).get(day)
+        duty_hours, duty_from = duty_log.duty_hours_on_day(day, periods, gross, rest_intervals)
         starts_today = [start for start, _end in periods if start.date() == day]
         prior = None
         if starts_today:
@@ -352,7 +309,7 @@ def _sum_rows(rows):
     return totals
 
 
-def pilot_duty_report(marks, flights, year, month, pilots=None, now=None, rests=None, cvh_hours=None):
+def pilot_duty_report(marks, flights, year, month, pilots=None, now=None, rests=None, cvh_hours=None, worked_hours=None):
     """One Flight and Duty sheet per Part 135 pilot for a calendar month."""
     now = _pacific(now)
     chosen = [name for name in (pilots or duty_log.PART135_PILOTS) if duty_log.is_part135_pilot(name)]
@@ -363,11 +320,15 @@ def pilot_duty_report(marks, flights, year, month, pilots=None, now=None, rests=
         as_of = datetime(year, month, last_day, 23, 59, tzinfo=PACIFIC)
     people = []
     for name in chosen:
-        person_cvh = {}
-        for key, value in (cvh_hours or {}).items():
+        source = worked_hours if worked_hours is not None else cvh_hours
+        person_hours = {}
+        for key, value in (source or {}).items():
             if isinstance(key, tuple) and len(key) == 2 and key[0] == name:
-                person_cvh[key[1]] = value
-        rows = _month_rows(name, year, month, marks, flights, now, rests=rests, cvh_by_date=person_cvh)
+                person_hours[key[1]] = value
+        rows = _month_rows(
+            name, year, month, marks, flights, now, rests=rests,
+            worked_by_date=person_hours,
+        )
         duty_rows = duty_log.duty_rows_from_marks(
             [mark for mark in marks or [] if " ".join(str(mark.get("employee") or "").split()) == name],
             now=now,
@@ -376,13 +337,11 @@ def pilot_duty_report(marks, flights, year, month, pilots=None, now=None, rests=
         for row in rows:
             if not row.get("in_month") or row.get("duty_hours") is None:
                 continue
-            if row.get("duty_from") == "cvh":
-                continue
             if row["duty_hours"] > duty_log.MAX_DUTY_WINDOW_HOURS:
                 warnings.append({
                     "level": "warn",
-                    "message": "Day " + str(row["day"]) + ": duty day is over 14 hours ("
-                    + duty_log.format_hours(row["duty_hours"]) + " hours) from clock in to clock out.",
+                    "message": "Day " + str(row["day"]) + ": duty time is over 14 hours ("
+                    + duty_log.format_hours(row["duty_hours"]) + " hours).",
                 })
             if row.get("prior_rest") is not None and row["prior_rest"] < duty_log.MIN_OFF_DUTY_HOURS:
                 warnings.append({
@@ -390,7 +349,13 @@ def pilot_duty_report(marks, flights, year, month, pilots=None, now=None, rests=
                     "message": "Day " + str(row["day"]) + ": less than 10 consecutive hours off before this shift ("
                     + duty_log.format_hours(row["prior_rest"]) + " hours).",
                 })
-        for level, message in duty_log.part135_warnings(name, as_of, duty_rows, flights, rests=rests):
+        person_worked = {
+            day_key: value for (who, day_key), value in (worked_hours or cvh_hours or {}).items()
+            if who == name
+        }
+        for level, message in duty_log.part135_warnings(
+            name, as_of, duty_rows, flights, rests=rests, worked_hours=person_worked,
+        ):
             if message.startswith("Duty day is over 14") or message.startswith("Less than 10 consecutive"):
                 continue
             warnings.append({"level": level, "message": message})
@@ -675,18 +640,19 @@ def _render_pilot_duty(spreadsheet_fn, pilot):
         marks = duty_log.read_clock_marks(spreadsheet)
         flights = flight_time.load_flight_records(spreadsheet) if spreadsheet is not None else []
         rests = rest_log.load_rest_records(spreadsheet) if spreadsheet is not None else []
-        cvh_hours = duty_log.read_cvh_hours(spreadsheet)
+        worked_hours = duty_log.read_worked_hours(spreadsheet)
     except Exception as exc:
         st.error("Could not open clock times or flight time: " + str(exc)[:200])
         return
     report = pilot_duty_report(
-        marks, flights, year, month, pilots=[pilot], rests=rests, cvh_hours=cvh_hours,
+        marks, flights, year, month, pilots=[pilot], rests=rests, worked_hours=worked_hours,
     )
     st.markdown("**Flight and Duty Report**")
     st.caption(
         "One landscape page for " + pilot + ", " + report["label"].strip()
-        + ". Duty is a clock-in and clock-out. If those are missing, that day's CVH hours are used. "
-        + "A flight with neither is marked Duty missing. Skylar Fingerle and Carl Mulvaney are not on this report."
+        + ". Duty is that day's time-sheet time minus rest. A clock-in and clock-out are the span. "
+        + "Without them, CVH, Forestry, and BNSF hours are used. Rest inside the span is left out of the bar. "
+        + "A flight with no duty is marked Duty missing. Skylar Fingerle and Carl Mulvaney are not on this report."
     )
     for person in report["people"]:
         st.markdown("**" + person["name"] + "**")

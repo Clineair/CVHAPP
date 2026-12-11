@@ -436,6 +436,111 @@ def _overlap_hours(periods, day):
     return total
 
 
+def periods_from_marks(marks, name, now=None):
+    """Clock in/out as timed periods. A clock-out at or before clock-in ends the next day.
+
+    A clock-in with no clock-out counts only when that day is today, and it ends at now.
+    """
+    name = " ".join(str(name or "").split())
+    now = now or datetime.now(PACIFIC)
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=PACIFIC)
+    else:
+        now = now.astimezone(PACIFIC)
+    periods = []
+    for mark in marks or []:
+        if " ".join(str(mark.get("employee") or "").split()) != name:
+            continue
+        day = mark.get("date")
+        if isinstance(day, datetime):
+            day = day.date()
+        elif not hasattr(day, "isoformat"):
+            day = _parse_date(day)
+        if day is None:
+            continue
+        on = _clock_face(mark.get("clock_in"))
+        off = _clock_face(mark.get("clock_out")) if str(mark.get("clock_out") or "").strip() else ""
+        if not on:
+            continue
+        start = _as_datetime(day, on)
+        if start is None:
+            continue
+        if not off:
+            if day == now.date():
+                end = now
+            else:
+                continue
+        else:
+            end = _as_datetime(day, off)
+            if end is None:
+                continue
+            if end <= start:
+                end += timedelta(days=1)
+        if end > start:
+            periods.append((start, end))
+    periods.sort(key=lambda item: item[0])
+    return periods
+
+
+def duty_hours_on_day(day, periods, worked_hours=None, rest_intervals=None):
+    """Duty hours for one calendar day.
+
+    A clock span on that day is the time-sheet time, with rest already removed
+    from periods. With no clock pair, CVH plus Forestry and BNSF is the time,
+    minus rest that falls on this calendar day. Rest that crosses midnight is
+    split at midnight by the overlap. Returns (hours or None, "clock" or "hours").
+    """
+    if isinstance(day, datetime):
+        day = day.date()
+    clock_hours = _overlap_hours(periods, day)
+    if clock_hours > 0:
+        return clock_hours, "clock"
+    if worked_hours is None:
+        return None, ""
+    try:
+        gross = Decimal(str(worked_hours))
+    except Exception:
+        return None, ""
+    if gross <= 0:
+        return None, ""
+    rest = _overlap_hours(rest_intervals, day) if rest_intervals else Decimal(0)
+    net = gross - rest
+    if net <= 0:
+        return None, ""
+    return net, "hours"
+
+
+WORKED_HOUR_FIELDS = ("CVH Hours", "Forestry Hours", "BNSF Hours")
+
+
+def worked_hours_from_rows(records):
+    """CVH + Forestry + BNSF by employee and calendar day, from the latest week row."""
+    days = ("Sun", "Mon", "Tues", "Wed", "Thur", "Fri", "Sat")
+    found = {}
+    for record in latest_timesheet_rows(records):
+        employee = " ".join(str(record.get("Employee") or "").split())
+        week = _parse_date(record.get("Week Of"))
+        if not employee or week is None:
+            continue
+        for index, day_name in enumerate(days):
+            total = Decimal(0)
+            saw = False
+            for field in WORKED_HOUR_FIELDS:
+                number = _cvh_number(record.get(day_name + " " + field))
+                if number is None:
+                    continue
+                total += number
+                saw = True
+            if saw and total > 0:
+                found[(employee, week + timedelta(days=index))] = total
+    return found
+
+
+def read_worked_hours(spreadsheet):
+    """Worked hours from the weekly sheets. Does not create or change any tab."""
+    return worked_hours_from_rows(_timesheet_tab_records(spreadsheet))
+
+
 def late_clock_out_error(clock_in, clock_out, now):
     """Blank when the entered stop time is after clock-in and not in the future."""
     if clock_in is None or clock_out is None or now is None:
@@ -447,8 +552,8 @@ def late_clock_out_error(clock_in, clock_out, now):
     return ""
 
 
-def part135_warnings(employee, when, duty_rows, flights, rests=None):
-    """135.267 for Ron Cline and Anthony Root, from clock times and flight time."""
+def part135_warnings(employee, when, duty_rows, flights, rests=None, worked_hours=None):
+    """135.267 for Ron Cline and Anthony Root, from time-sheet time minus rest."""
     if not is_part135_pilot(employee):
         return []
     when = when or datetime.now(PACIFIC)
@@ -467,13 +572,12 @@ def part135_warnings(employee, when, duty_rows, flights, rests=None):
     clock_periods = [(start, end) for start, end, _record in _intervals(mine)]
     duty_periods = subtract_intervals(clock_periods, holes) if holes else clock_periods
     messages = []
-    if holes:
-        span = _overlap_hours(duty_periods, day)
-        if span > MAX_DUTY_WINDOW_HOURS:
+    if holes or worked_hours:
+        span, _source = duty_hours_on_day(day, duty_periods, (worked_hours or {}).get(day), holes)
+        if span is not None and span > MAX_DUTY_WINDOW_HOURS:
             messages.append((
                 "warn",
-                "Duty day is over 14 hours (" + format_hours(span)
-                + " hours) from clock in to clock out.",
+                "Duty day is over 14 hours (" + format_hours(span) + " hours).",
             ))
         starts_today = [start for start, _end in duty_periods if start.date() == day]
         if starts_today:
