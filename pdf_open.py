@@ -44,25 +44,36 @@ def pdf_link_markup(data, filename, label="Download PDF"):
     return pdf_anchor(pdf_data_url(data), filename, label)
 
 
-def served_pdf_href(data, filename, key):
-    """A same-app file address the phone can open in Safari without leaving this screen.
+def pdf_blob_page(data, filename, label):
+    """A button that opens the PDF from this page, not from a /media/ address.
 
-    The file is served inline, not as a download. A download replaces a
-    home-screen app and there is no back button.
+    Streamlit Cloud answers a missing /media/ file with a white page that only
+    says File not found. On a home-screen iPhone that page replaces the app.
+    The bytes stay in the button. A tap builds a blob and opens it in a new tab.
     """
-    try:
-        from streamlit import runtime as st_runtime
-        if not st_runtime.exists():
-            return ""
-        return st_runtime.get_instance().media_file_mgr.add(
-            data or b"",
-            "application/pdf",
-            "pdf-open-" + str(key),
-            file_name=filename or "download.pdf",
-            is_for_static_download=False,
-        )
-    except Exception:
-        return ""
+    payload = base64.b64encode(data or b"").decode("ascii")
+    text = html.escape(label or "Download PDF")
+    return (
+        "<!DOCTYPE html><html><body style='margin:0;font-family:sans-serif;'>"
+        "<button id='cvhpdf' type='button' style='display:block;box-sizing:border-box;"
+        "width:100%;text-align:center;background:#c41230;color:#ffffff;"
+        "padding:0.65rem 1rem;border:0;border-radius:0.5rem;font-weight:600;"
+        "font-size:1rem;'>" + text + "</button>"
+        "<script>"
+        "document.getElementById('cvhpdf').addEventListener('click', function () {"
+        "var raw = atob('" + payload + "');"
+        "var bytes = new Uint8Array(raw.length);"
+        "for (var i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);"
+        "var url = URL.createObjectURL(new Blob([bytes], {type: 'application/pdf'}));"
+        "var opened = window.open(url, '_blank');"
+        "if (!opened) {"
+        "var link = document.createElement('a');"
+        "link.href = url; link.target = '_blank'; link.rel = 'noopener';"
+        "document.body.appendChild(link); link.click();"
+        "}"
+        "});"
+        "</script></body></html>"
+    )
 
 
 def pdf_preview_markup(data):
@@ -83,9 +94,17 @@ def show_pdf_file_button(data, filename, label="Download PDF", *, key):
     """Open the PDF in a new tab so this page, including a home-screen app, stays put."""
     import streamlit as st
 
-    href = served_pdf_href(data, filename, key) or pdf_data_url(data)
-    st.markdown(pdf_anchor(href, filename, label), unsafe_allow_html=True)
+    st.iframe(pdf_blob_page(data, filename, label), height=52, alt=label or "Download PDF")
     st.caption(PDF_NEW_TAB_HINT)
+    st.download_button(
+        "Save PDF",
+        data=data or b"",
+        file_name=filename or "download.pdf",
+        mime="application/pdf",
+        key=str(key) + "_save",
+        use_container_width=True,
+        on_click="ignore",
+    )
 
 
 def show_pdf_download(data, filename, label="Download PDF", *, preview=True, home=False, home_key="pdf_open_home"):
