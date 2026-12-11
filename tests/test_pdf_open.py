@@ -20,6 +20,14 @@ class PdfOpenTests(unittest.TestCase):
         self.assertNotIn("download=", markup)
         self.assertIn("Download PDF", markup)
         self.assertTrue(markup.startswith("<a "))
+        served = pdf_open.pdf_anchor("/media/abc.pdf", name, "Print Flight and Duty Report")
+        self.assertIn('target="_blank"', served)
+        self.assertIn('href="/media/abc.pdf"', served)
+        self.assertNotIn("download=", served)
+        self.assertEqual(
+            pdf_open.PDF_NEW_TAB_HINT,
+            "Opens in a new tab. Tap Done or close to return.",
+        )
         self.assertEqual(
             pdf_open.PDF_OPEN_HINT,
             "Opens in a new tab. Swipe or tap Done to return.",
