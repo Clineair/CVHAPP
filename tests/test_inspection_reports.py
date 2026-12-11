@@ -198,7 +198,7 @@ class FlightAndDutyGridTests(unittest.TestCase):
                 "Ron Cline", "N480MT", "137", 2, date(2026, 8, 2), "2026-08-02 15:00:00", when=when,
             ),
             flight_time.build_flight_record(
-                "Ron Cline", "N911WF", "91", 0.5, date(2026, 8, 3), "2026-08-03 10:00:00", when=when,
+                "Ron Cline", "N480ML", "91", 0.5, date(2026, 8, 3), "2026-08-03 10:00:00", when=when,
             ),
             flight_time.build_flight_record(
                 "Carl Mulvaney", "N480ML", "135", 4, date(2026, 8, 2), "2026-08-02 16:00:00", when=when,
@@ -213,14 +213,16 @@ class FlightAndDutyGridTests(unittest.TestCase):
         self.assertEqual(day2["aircraft"]["MT"], Decimal("2"))
         self.assertEqual(day2["flight_total"], Decimal("3.3"))
         self.assertEqual(day3["parts"]["91"], Decimal("0.5"))
-        self.assertEqual(day3["aircraft"]["WF"], Decimal("0.5"))
+        self.assertEqual(day3["aircraft"]["ML"], Decimal("0.5"))
         self.assertEqual(day2["aircraft"]["ML"], Decimal("0"))
+        self.assertNotIn("WF", day3["aircraft"])
         totals = report["people"][0]["totals"]
         self.assertEqual(totals["parts"]["135"], Decimal("1.3"))
         self.assertEqual(totals["parts"]["137"], Decimal("2"))
         self.assertEqual(totals["parts"]["91"], Decimal("0.5"))
         self.assertEqual(totals["aircraft"]["PC"], Decimal("1.3"))
-        self.assertEqual(totals["aircraft"]["WF"], Decimal("0.5"))
+        self.assertEqual(totals["aircraft"]["ML"], Decimal("0.5"))
+        self.assertNotIn("WF", totals["aircraft"])
         self.assertEqual(totals["flight_total"], Decimal("3.8"))
         text, pages, streams = _pdf_text(ir.build_pilot_duty_pdf(report))
         self.assertEqual(pages, 1)
@@ -230,10 +232,30 @@ class FlightAndDutyGridTests(unittest.TestCase):
         self.assertIn("HOURS", text)
         self.assertIn("Prior Rest", text)
         self.assertIn("PC", text)
-        self.assertIn("WF", text)
+        self.assertIn("ML", text)
+        self.assertNotIn("WF", text)
         self.assertIn("1.3", text)
         self.assertTrue(day2["duty_missing"])
         self.assertIn("Duty missing", text)
+
+    def test_a_saved_n911wf_flight_still_prints(self):
+        when = datetime(2026, 8, 3, 12, 0, tzinfo=PACIFIC)
+        saved = flight_time.build_flight_record(
+            "Ron Cline", "N911WF", "91", 0.5, date(2026, 8, 3), "2026-08-03 10:00:00",
+            when=when, allow_saved=True,
+        )
+        report = ir.pilot_duty_report([], [saved], 2026, 8, pilots=["Ron Cline"])
+        day = report["people"][0]["rows"][2]
+        self.assertEqual(day["flight_total"], Decimal("0.5"))
+        self.assertEqual(day["parts"]["91"], Decimal("0.5"))
+        self.assertNotIn("WF", day["aircraft"])
+        text, pages, _streams = _pdf_text(ir.build_pilot_duty_pdf(report))
+        self.assertEqual(pages, 1)
+        self.assertIn("0.5", text)
+        self.assertNotIn("N911WF", text)
+        self.assertNotIn("WF", text)
+        totals = flight_time.summarize_flights([saved])
+        self.assertEqual(totals["by_aircraft"]["N911WF"], Decimal("0.5"))
 
     def test_cvh_hours_show_as_duty_when_the_clock_pair_is_incomplete(self):
         when = datetime(2026, 12, 11, 12, tzinfo=PACIFIC)

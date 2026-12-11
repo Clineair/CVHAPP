@@ -27,7 +27,6 @@ FLIGHT_AIRCRAFT = (
     "N893PC",
     "N480ML",
     "N480MT",
-    "N911WF",
 )
 
 FAR_PARTS = ("91", "133", "135", "137")
