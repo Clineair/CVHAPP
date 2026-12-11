@@ -6173,6 +6173,8 @@ class HeaderAndEquipmentPageTests(unittest.TestCase):
         import timesheet_pin
         from streamlit.runtime.secrets import secrets_singleton
 
+        from datetime import datetime, timedelta
+        from zoneinfo import ZoneInfo
         pin_map = {
             "timesheet_pin": {"cookie_secret": "test-cookie-secret-0123456789"},
             "timesheet_pins": {
@@ -6189,16 +6191,19 @@ class HeaderAndEquipmentPageTests(unittest.TestCase):
             cols = helpers["timesheet_columns"]()
             sheet = book.add_worksheet("Time Sheets", 80, len(cols))
             sheet.append_row(cols)
+            today = datetime.now(ZoneInfo("America/Los_Angeles")).date()
+            week = today - timedelta(days=(today.weekday() + 1) % 7)
+            day_name = ("Sun", "Mon", "Tues", "Wed", "Thur", "Fri", "Sat")[(today - week).days]
 
             def _row(name):
                 row = [""] * len(cols)
                 index = {column: pos for pos, column in enumerate(cols)}
                 row[index["Employee"]] = name
-                row[index["Week Of"]] = "2026-12-06"
-                row[index["Timestamp"]] = "2026-12-10 08:00:00"
-                row[index["Thur Clock In Time"]] = "2026-12-10 06:00:00"
-                row[index["Thur Clock Out Time"]] = "2026-12-10 21:00:00"
-                row[index["Thur CVH Hours"]] = "8"
+                row[index["Week Of"]] = week.isoformat()
+                row[index["Timestamp"]] = today.isoformat() + " 08:00:00"
+                row[index[day_name + " Clock In Time"]] = today.isoformat() + " 06:00:00"
+                row[index[day_name + " Clock Out Time"]] = today.isoformat() + " 21:00:00"
+                row[index[day_name + " CVH Hours"]] = "8"
                 return row
 
             sheet.append_row(_row("Ron Cline"))

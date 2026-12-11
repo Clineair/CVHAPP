@@ -265,7 +265,7 @@ class FlightAndDutyGridTests(unittest.TestCase):
         self.assertEqual(rows[6]["duty_from"], "clock")
         self.assertEqual(rows[6]["shades"][7], ((0.0, 1.0),))
         self.assertEqual(rows[7]["duty_hours"], Decimal("9"))
-        self.assertEqual(rows[7]["duty_from"], "cvh")
+        self.assertEqual(rows[7]["duty_from"], "hours")
         self.assertTrue(all(item is None for item in rows[7]["shades"]))
         self.assertFalse(rows[7]["duty_missing"])
         self.assertTrue(rows[8]["duty_missing"])
@@ -321,6 +321,69 @@ class FlightAndDutyGridTests(unittest.TestCase):
         self.assertEqual(row[header.index("Wed Clock In Time")], "2026-12-09 08:00:00")
         self.assertEqual(row[header.index("Wed Clock Out Time")], "2026-12-09 16:00:00")
         self.assertFalse(duty_log.write_clock_times(book, "Ron Cline", date(2026, 12, 20), clock_time(8, 0), clock_time(9, 0)))
+
+    def test_duty_is_timesheet_time_minus_rest_and_the_bar_keeps_the_gap(self):
+        import rest_log
+        when = datetime(2026, 12, 11, 12, tzinfo=PACIFIC)
+        rests = [rest_log.build_rest_record(
+            "Ron Cline", date(2026, 12, 9), "11:00", "13:00", "lunch", when=when,
+        )]
+        marks = [{
+            "employee": "Ron Cline",
+            "date": date(2026, 12, 9),
+            "clock_in": "2026-12-09 06:00:00",
+            "clock_out": "2026-12-09 18:00:00",
+        }]
+        report = ir.pilot_duty_report(
+            marks, [], 2026, 12, pilots=["Ron Cline"], rests=rests, now=when,
+        )
+        day = report["people"][0]["rows"][8]
+        self.assertEqual(day["duty_hours"], Decimal("10.0"))
+        self.assertEqual(day["duty_from"], "clock")
+        self.assertEqual(day["shades"][6], ((0.0, 1.0),))
+        self.assertEqual(day["shades"][10], ((0.0, 1.0),))
+        self.assertIsNone(day["shades"][11])
+        self.assertIsNone(day["shades"][12])
+        self.assertEqual(day["shades"][13], ((0.0, 1.0),))
+        self.assertIsNone(day["shades"][18])
+        self.assertFalse(any("14 hours" in item["message"] for item in report["people"][0]["warnings"]))
+
+        overnight_rest = [rest_log.build_rest_record(
+            "Ron Cline", date(2026, 12, 9), "23:00", "01:00", "", when=when,
+        )]
+        overnight = ir.pilot_duty_report([{
+            "employee": "Ron Cline",
+            "date": date(2026, 12, 9),
+            "clock_in": "2026-12-09 20:00:00",
+            "clock_out": "2026-12-09 08:00:00",
+        }], [], 2026, 12, pilots=["Ron Cline"], rests=overnight_rest, now=when)
+        rows = overnight["people"][0]["rows"]
+        self.assertEqual(rows[8]["duty_hours"], Decimal("3"))
+        self.assertEqual(rows[9]["duty_hours"], Decimal("7"))
+        self.assertIsNone(rows[8]["shades"][23])
+        self.assertIsNone(rows[9]["shades"][0])
+        self.assertEqual(rows[9]["shades"][1], ((0.0, 1.0),))
+
+        hours_only = ir.pilot_duty_report(
+            [], [], 2026, 12, pilots=["Ron Cline"], rests=rests, now=when,
+            worked_hours={
+                ("Ron Cline", date(2026, 12, 8)): Decimal("9"),
+                ("Ron Cline", date(2026, 12, 9)): Decimal("8") + Decimal("1") + Decimal("1"),
+            },
+        )
+        hour_rows = hours_only["people"][0]["rows"]
+        self.assertEqual(hour_rows[7]["duty_hours"], Decimal("9"))
+        self.assertEqual(hour_rows[7]["duty_from"], "hours")
+        self.assertTrue(all(item is None for item in hour_rows[7]["shades"]))
+        self.assertEqual(hour_rows[8]["duty_hours"], Decimal("8"))
+        self.assertEqual(hour_rows[8]["duty_from"], "hours")
+        long_hours = ir.pilot_duty_report(
+            [], [], 2026, 12, pilots=["Ron Cline"], now=when,
+            worked_hours={("Ron Cline", date(2026, 12, 9)): Decimal("15")},
+        )
+        self.assertTrue(any(
+            "14 hours" in item["message"] for item in long_hours["people"][0]["warnings"]
+        ))
 
 
 def wsda_saved():

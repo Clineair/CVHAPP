@@ -152,6 +152,36 @@ class PilotDutyTests(unittest.TestCase):
         }], [], 2026, 12, pilots=["Ron Cline"], rests=rests, now=when)
         self.assertEqual(report["people"][0]["rows"][8]["duty_hours"], Decimal("13"))
         self.assertIn("12:00–12/09 15:00", report["people"][0]["rows"][8]["rest_lines"])
+        ten = duty.part135_warnings("Ron Cline", when, duty.duty_rows_from_marks([{
+            "employee": "Ron Cline",
+            "date": date(2026, 12, 9),
+            "clock_in": "2026-12-09 06:00:00",
+            "clock_out": "2026-12-09 18:00:00",
+        }], now=when), [], rests=[rest_log.build_rest_record(
+            "Ron Cline", date(2026, 12, 9), "11:00", "13:00", "", when=when,
+        )])
+        self.assertFalse(any("14 hours" in text for level, text in ten if level == "warn"))
+        sheet_hours = duty.part135_warnings(
+            "Ron Cline", when, [], [],
+            worked_hours={date(2026, 12, 9): Decimal("16")},
+        )
+        self.assertTrue(any("14 hours" in text for level, text in sheet_hours if level == "warn"))
+        lunch = [rest_log.build_rest_record(
+            "Ron Cline", date(2026, 12, 9), "11:00", "13:00", "", when=when,
+        )]
+        same = duty.duty_hours_on_day(
+            date(2026, 12, 9),
+            duty.subtract_intervals(
+                duty.periods_from_marks([{
+                    "employee": "Ron Cline",
+                    "date": date(2026, 12, 9),
+                    "clock_in": "2026-12-09 06:00:00",
+                    "clock_out": "2026-12-09 18:00:00",
+                }], "Ron Cline", when),
+                rest_log.intervals_for(lunch, "Ron Cline"),
+            ),
+        )
+        self.assertEqual(same[0], Decimal("10.0"))
 
 
 if __name__ == "__main__":
