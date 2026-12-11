@@ -20,10 +20,12 @@ class PdfOpenTests(unittest.TestCase):
         self.assertNotIn("download=", markup)
         self.assertIn("Download PDF", markup)
         self.assertTrue(markup.startswith("<a "))
-        served = pdf_open.pdf_anchor("/media/abc.pdf", name, "Print Flight and Duty Report")
-        self.assertIn('target="_blank"', served)
-        self.assertIn('href="/media/abc.pdf"', served)
-        self.assertNotIn("download=", served)
+        page = pdf_open.pdf_blob_page(b"%PDF-1.4 sample", name, "Print Flight and Duty Report")
+        self.assertIn("window.open(url, '_blank')", page)
+        self.assertIn("Print Flight and Duty Report", page)
+        self.assertNotIn("/media/", page)
+        self.assertNotIn("File not found", page)
+        self.assertNotIn("download=", page)
         self.assertEqual(
             pdf_open.PDF_NEW_TAB_HINT,
             "Opens in a new tab. Tap Done or close to return.",

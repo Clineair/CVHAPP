@@ -348,11 +348,9 @@ class FlightTimeScreenTests(unittest.TestCase):
         self.assertIn("FAR 91 — 1.5 hours", text)
         self.assertNotIn("N480ML — 2.0 hours", text)
         printed = " ".join(item.value or "" for item in at.markdown)
-        self.assertIn("Print Flight and Duty Report", printed)
-        self.assertIn('target="_blank"', printed)
-        self.assertNotIn("download=", printed)
+        self.assertNotIn("/media/", printed)
         self.assertIn("Opens in a new tab. Tap Done or close to return.", " ".join(item.value or "" for item in at.caption))
-        self.assertFalse(any(item.label == "Print Flight and Duty Report" for item in at.download_button))
+        self.assertTrue(any(item.label == "Save PDF" for item in at.download_button))
         self.assertNotIn("Inspection reports", text)
 
         carl = AppTest.from_string(TOTALS_SCRIPT, default_timeout=30)
