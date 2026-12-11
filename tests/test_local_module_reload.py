@@ -93,6 +93,7 @@ class LocalModuleReloadTests(unittest.TestCase):
                 "flight_time",
                 "duty_log",
                 "inspection_reports",
+                "rest_log",
             ),
         )
         import employee_receipts

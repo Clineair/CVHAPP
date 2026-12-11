@@ -347,10 +347,12 @@ class FlightTimeScreenTests(unittest.TestCase):
         self.assertIn("N893PC — 1.5 hours", text)
         self.assertIn("FAR 91 — 1.5 hours", text)
         self.assertNotIn("N480ML — 2.0 hours", text)
-        printed = next(item for item in at.download_button if item.label == "Print Flight and Duty Report")
-        self.assertTrue(printed.proto.ignore_rerun)
-        self.assertTrue(printed.proto.url)
-        self.assertNotIn("data:application/pdf", text)
+        printed = " ".join(item.value or "" for item in at.markdown)
+        self.assertIn("Print Flight and Duty Report", printed)
+        self.assertIn('target="_blank"', printed)
+        self.assertNotIn("download=", printed)
+        self.assertIn("Opens in a new tab. Tap Done or close to return.", " ".join(item.value or "" for item in at.caption))
+        self.assertFalse(any(item.label == "Print Flight and Duty Report" for item in at.download_button))
         self.assertNotIn("Inspection reports", text)
 
         carl = AppTest.from_string(TOTALS_SCRIPT, default_timeout=30)
@@ -363,11 +365,11 @@ class FlightTimeScreenTests(unittest.TestCase):
         self.assertIn("N480ML — 2.0 hours", text)
         self.assertIn("FAR 137 — 2.0 hours", text)
         self.assertNotIn("N893PC — 1.5 hours", text)
-        self.assertFalse(any(item.label == "Print Flight and Duty Report" for item in carl.download_button))
+        self.assertNotIn("Print Flight and Duty Report", " ".join(item.value or "" for item in carl.markdown))
         self.assertNotIn("Inspection reports", text)
         carl.segmented_control(key="flight_totals_pilot").set_value("Skylar Fingerle").run()
         self.assertIn("No flight time in that range.", " ".join(item.value or "" for item in carl.info))
-        self.assertFalse(any(item.label == "Print Flight and Duty Report" for item in carl.download_button))
+        self.assertNotIn("Print Flight and Duty Report", " ".join(item.value or "" for item in carl.markdown))
 
     def test_add_flight_on_a_past_day_saves_and_counts(self):
         import inspection_reports as ir

@@ -16,6 +16,7 @@ from zoneinfo import ZoneInfo
 
 import duty_log
 import flight_time
+import rest_log
 
 PACIFIC = ZoneInfo("America/Los_Angeles")
 COMPANY = "Central Valley Helicopters"
@@ -236,12 +237,16 @@ def _blank_month_row(day_number):
         "parts": {part: Decimal(0) for part in FLIGHT_DUTY_PARTS},
         "aircraft": {code: Decimal(0) for code, _tail in FLIGHT_DUTY_AIRCRAFT},
         "flight_total": None,
+        "rest_lines": [],
     }
 
 
-def _month_rows(name, year, month, marks, flights, now):
+def _month_rows(name, year, month, marks, flights, now, rests=None):
     days_in_month = calendar.monthrange(year, month)[1]
-    periods = _pilot_intervals(marks, name, now)
+    periods = duty_log.subtract_intervals(
+        _pilot_intervals(marks, name, now),
+        rest_log.intervals_for(rests, name),
+    )
     by_day = {}
     for record in flight_time.current_flights(flights or []):
         if " ".join(str(record.get("Pilot") or "").split()) != name:
@@ -284,6 +289,15 @@ def _month_rows(name, year, month, marks, flights, now):
             code = tails.get(str(record.get("Aircraft") or "").strip())
             if code:
                 aircraft[code] += hours
+        rest_lines = []
+        day_start = datetime(day.year, day.month, day.day, tzinfo=PACIFIC)
+        day_end = day_start + timedelta(days=1)
+        for start, finish in rest_log.intervals_for(rests, name):
+            if finish <= day_start or start >= day_end:
+                continue
+            rest_lines.append(
+                start.strftime("%H:%M") + "–" + finish.strftime("%m/%d %H:%M")
+            )
         rows.append({
             "day": day_number,
             "in_month": True,
@@ -293,6 +307,7 @@ def _month_rows(name, year, month, marks, flights, now):
             "parts": parts,
             "aircraft": aircraft,
             "flight_total": flight_total if flight_total else None,
+            "rest_lines": rest_lines,
         })
     return rows
 
@@ -321,7 +336,7 @@ def _sum_rows(rows):
     return totals
 
 
-def pilot_duty_report(marks, flights, year, month, pilots=None, now=None):
+def pilot_duty_report(marks, flights, year, month, pilots=None, now=None, rests=None):
     """One Flight and Duty sheet per Part 135 pilot for a calendar month."""
     now = _pacific(now)
     chosen = [name for name in (pilots or duty_log.PART135_PILOTS) if duty_log.is_part135_pilot(name)]
@@ -332,7 +347,7 @@ def pilot_duty_report(marks, flights, year, month, pilots=None, now=None):
         as_of = datetime(year, month, last_day, 23, 59, tzinfo=PACIFIC)
     people = []
     for name in chosen:
-        rows = _month_rows(name, year, month, marks, flights, now)
+        rows = _month_rows(name, year, month, marks, flights, now, rests=rests)
         duty_rows = duty_log.duty_rows_from_marks(
             [mark for mark in marks or [] if " ".join(str(mark.get("employee") or "").split()) == name],
             now=now,
@@ -353,7 +368,7 @@ def pilot_duty_report(marks, flights, year, month, pilots=None, now=None):
                     "message": "Day " + str(row["day"]) + ": less than 10 consecutive hours off before this shift ("
                     + duty_log.format_hours(row["prior_rest"]) + " hours).",
                 })
-        for level, message in duty_log.part135_warnings(name, as_of, duty_rows, flights):
+        for level, message in duty_log.part135_warnings(name, as_of, duty_rows, flights, rests=rests):
             if message.startswith("Duty day is over 14") or message.startswith("Less than 10 consecutive"):
                 continue
             warnings.append({"level": level, "message": message})
@@ -540,6 +555,13 @@ def build_pilot_duty_pdf(report):
             story.append(Paragraph(_esc(warning.get("message")), style))
         if not person.get("warnings"):
             story.append(Paragraph("No Part 135 warnings for this month.", small))
+        for row in person.get("rows") or []:
+            if not row.get("in_month") or not row.get("rest_lines"):
+                continue
+            story.append(Paragraph(
+                "Day " + str(row["day"]) + " rest (not duty): " + _esc(", ".join(row["rest_lines"])),
+                small,
+            ))
     doc.build(story)
     return buf.getvalue()
 
@@ -579,10 +601,11 @@ def _render_pilot_duty(spreadsheet_fn, pilot):
         spreadsheet = spreadsheet_fn()
         marks = duty_log.read_clock_marks(spreadsheet)
         flights = flight_time.load_flight_records(spreadsheet) if spreadsheet is not None else []
+        rests = rest_log.load_rest_records(spreadsheet) if spreadsheet is not None else []
     except Exception as exc:
         st.error("Could not open clock times or flight time: " + str(exc)[:200])
         return
-    report = pilot_duty_report(marks, flights, year, month, pilots=[pilot])
+    report = pilot_duty_report(marks, flights, year, month, pilots=[pilot], rests=rests)
     st.markdown("**Flight and Duty Report**")
     st.caption(
         "One landscape page for " + pilot + ", " + report["label"].strip()

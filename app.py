@@ -24,6 +24,7 @@ import sms
 import flight_time
 import duty_log
 import inspection_reports
+import rest_log
 from zoneinfo import ZoneInfo
 
 # Helper modules Streamlit can keep stale in sys.modules after a git deploy.
@@ -46,6 +47,7 @@ _LOCAL_HELPER_MODULES = (
     "flight_time",
     "duty_log",
     "inspection_reports",
+    "rest_log",
 )
 _LOCAL_MODULE_SIGNATURE_CACHE = "_cvhapp_local_module_signatures"
 
@@ -4864,6 +4866,11 @@ def timesheet_location_columns():
     return cols
 
 
+def timesheet_late_columns():
+    """Flag when a clock-out was entered after the shift, not at the time."""
+    return [timesheet_day_column(day, "Clock Out Late") for day in TIMESHEET_DAYS]
+
+
 def timesheet_location_column(day, kind, suffix):
     prefix = "Clock In" if kind == "in" else "Clock Out"
     return timesheet_day_column(day, prefix + " " + suffix)
@@ -5341,6 +5348,156 @@ def show_forgotten_clock_warnings(records, employee="", prefix="", on_time=None)
     return shifts
 
 
+FIX_CLOCKOUT_LINK = "?fix_clockout=1"
+
+
+def take_fix_clockout_link():
+    """Open the forgotten clock-out box from a reminder link, then drop the parameter."""
+    try:
+        params = st.query_params
+        value = params.get("fix_clockout")
+    except Exception:
+        return False
+    if isinstance(value, (list, tuple)):
+        value = value[0] if value else ""
+    if str(value or "") != "1":
+        return False
+    st.session_state["fix_clockout_open"] = True
+    try:
+        del params["fix_clockout"]
+    except Exception:
+        pass
+    return True
+
+
+def _open_clock_records(employee):
+    """Clock rows from both weekly sheets. A missing tab is simply empty."""
+    rows = []
+    try:
+        rows.extend(load_timesheet_records_readonly(employee=employee) or [])
+    except Exception:
+        pass
+    try:
+        rows.extend(load_anthony_timesheet_records_readonly(employee=employee) or [])
+    except Exception:
+        pass
+    return rows
+
+
+def save_entered_late_clock_out(employee, shift_date, clock_out_dt):
+    """Write the clock-out time and a late flag. Does not change other cells."""
+    week = timesheet_week_start(shift_date)
+    day = TIMESHEET_DAYS[(shift_date - week).days]
+    sheet_title = ANTHONY_TIMESHEET_SHEET_TITLE if employee_has_anthony_timesheet(employee) else TIMESHEET_SHEET_TITLE
+    stamp = {
+        "lat": TIMESHEET_LOCATION_UNAVAILABLE,
+        "lon": "",
+        "accuracy": "",
+        "time": clock_out_dt.strftime("%Y-%m-%d %H:%M:%S"),
+    }
+    wrote = save_timesheet_location_stamp(
+        employee, week, day, "out", stamp, sheet_title=sheet_title,
+    )
+    book = _gsheets_spreadsheet()
+    if sheet_title == ANTHONY_TIMESHEET_SHEET_TITLE:
+        ws, _created = ensure_anthony_timesheets_worksheet(book)
+    else:
+        ws, _created = ensure_timesheets_worksheet(book)
+    ensure_timesheet_late_columns(ws)
+    header = [_cell(c) for c in sheet_row_values(ws, 1)]
+    column = timesheet_day_column(day, "Clock Out Late")
+    if column in header and "Employee" in header and "Week Of" in header:
+        existing = sheet_all_values(ws) if hasattr(ws, "get_all_values") else []
+        emp_col = header.index("Employee")
+        week_col = header.index("Week Of")
+        week_text = format_equipment_date(week)
+        for number, row in enumerate(existing[1:], start=2):
+            row = list(row) + [""] * (len(header) - len(row))
+            if _cell(row[emp_col]) == _cell(employee) and format_equipment_date(row[week_col]) == week_text:
+                ws.update_cell(number, header.index(column) + 1, "Yes")
+                break
+    return wrote
+
+
+def show_forgot_clockout_box(employee, records):
+    """Ask for the time they stopped when a clock-in has been open 12 hours or more."""
+    now = datetime.now(ZoneInfo("America/Los_Angeles"))
+    shifts = [item for item in duty_log.forgotten_clock_outs(records, now=now) if item["employee"] == employee]
+    forced = bool(st.session_state.get("fix_clockout_open"))
+    pending = st.session_state.get("late_clockout_" + employee)
+    if pending:
+        st.markdown("**Forgot to clock out?**")
+        st.caption("Flight time for " + str(pending.get("date")) + ", then the clock-out is saved.")
+        outcome = flight_time.render_clock_out_step(employee, pending.get("date"), "late_flt_")
+        if outcome is None:
+            return shifts
+        if outcome != "skipped":
+            try:
+                flight_time.save_flight_rows(outcome, _gsheets_spreadsheet())
+            except Exception as exc:
+                st.error("Could not save flight time. " + str(exc)[:200])
+                return shifts
+        stop = duty_log._parse_stamp(pending.get("stop"))
+        shift_date = parse_equipment_date(pending.get("date"))
+        if stop is not None and shift_date is not None:
+            save_entered_late_clock_out(employee, shift_date, stop)
+        st.session_state.pop("late_clockout_" + employee, None)
+        st.session_state["fix_clockout_open"] = False
+        st.success("Clock-out saved.")
+        st.rerun()
+    if not shifts:
+        if forced:
+            st.info("No clock-in has been open for 12 hours.")
+            st.session_state["fix_clockout_open"] = False
+        return shifts
+    for shift in shifts:
+        hide_key = "forgot_still_" + employee + "_" + shift["date"].isoformat()
+        if st.session_state.get(hide_key) and not forced:
+            continue
+        st.markdown("**Forgot to clock out?**")
+        st.error(shift["message"])
+        out_date = shift["date"]
+        if shift["date"] < now.date():
+            out_date = st.date_input(
+                "Date you stopped",
+                value=shift["date"],
+                max_value=now.date(),
+                key="late_date_" + shift["date"].isoformat(),
+            )
+        chosen = st.time_input(
+            "Clock out for " + shift["date"].isoformat(),
+            key="late_time_" + shift["date"].isoformat(),
+            step=timedelta(minutes=1),
+        )
+        clock_in = duty_log._parse_stamp(shift["date"].isoformat() + " " + shift["clock_in"] + ":00")
+        stop = None
+        if out_date is not None and chosen is not None:
+            stop = datetime.combine(out_date, chosen).replace(tzinfo=ZoneInfo("America/Los_Angeles"))
+        save_col, still_col = st.columns(2)
+        with save_col:
+            if st.button("Save clock-out", key="late_save_" + shift["date"].isoformat(), use_container_width=True):
+                error = duty_log.late_clock_out_error(clock_in, stop, now)
+                if error:
+                    st.error(error)
+                elif flight_time.is_flight_pilot(employee):
+                    st.session_state["late_clockout_" + employee] = {
+                        "date": shift["date"].isoformat(),
+                        "stop": stop.strftime("%Y-%m-%d %H:%M:%S"),
+                    }
+                    st.rerun()
+                else:
+                    save_entered_late_clock_out(employee, shift["date"], stop)
+                    st.session_state["fix_clockout_open"] = False
+                    st.success("Clock-out saved.")
+                    st.rerun()
+        with still_col:
+            if st.button("Still working", key="late_still_" + shift["date"].isoformat(), use_container_width=True):
+                st.session_state[hide_key] = True
+                st.session_state["fix_clockout_open"] = False
+                st.rerun()
+    return shifts
+
+
 def timesheet_sync_cvh_to_clocks(prefix, day, saved_cvh):
     """CVH hours follow the clocks. A typed number stays only until a clock time changes.
 
@@ -5391,7 +5548,7 @@ def timesheet_kept_day_value(prefix, day, field, widget_key, saved_default=""):
     return saved_default
 
 
-def show_part135_clock_duty(employee, timesheet_records, flights, when=None, live_marks=None):
+def show_part135_clock_duty(employee, timesheet_records, flights, when=None, live_marks=None, rests=None):
     """Part 135 notes for Ron and Anthony. Other people see nothing. Does not write a sheet."""
     if not duty_log.is_part135_pilot(employee):
         return
@@ -5399,7 +5556,12 @@ def show_part135_clock_duty(employee, timesheet_records, flights, when=None, liv
     marks = list(live_marks) if live_marks is not None else duty_log.clock_marks_from_rows(timesheet_records)
     marks = [mark for mark in marks if str(mark.get("employee") or "").strip() == employee]
     rows = duty_log.duty_rows_from_marks(marks, now=when)
-    notes = duty_log.part135_warnings(employee, when, rows, flights or [])
+    if rests is None:
+        try:
+            rests = rest_log.load_rest_records(_gsheets_spreadsheet())
+        except Exception:
+            rests = []
+    notes = duty_log.part135_warnings(employee, when, rows, flights or [], rests=rests)
     st.markdown("**Part 135 duty and rest**")
     st.caption("Clock in and clock out are the duty day. Commercial flight time is Part 135 and Part 137.")
     if not notes:
@@ -6000,6 +6162,25 @@ def build_timesheet_record(
     return record
 
 
+def ensure_timesheet_late_columns(ws):
+    """Append Clock Out Late columns. Existing header cells stay put."""
+    header = [_cell(c) for c in sheet_row_values(ws, 1)]
+    if not header:
+        return False
+    missing = [col for col in timesheet_late_columns() if col not in header]
+    if not missing:
+        return False
+    if hasattr(ws, "add_cols"):
+        try:
+            ws.add_cols(len(missing))
+        except Exception:
+            pass
+    start = len(header) + 1
+    for offset, col in enumerate(missing):
+        ws.update_cell(1, start + offset, col)
+    return True
+
+
 def ensure_timesheet_location_columns(ws):
     """Append missing clock-in and clock-out columns. Existing header cells stay put."""
     header = [_cell(c) for c in sheet_row_values(ws, 1)]
@@ -6068,6 +6249,7 @@ def ensure_timesheets_worksheet(spreadsheet):
         else:
             ensure_timesheet_leave_columns(ws)
             ensure_timesheet_location_columns(ws)
+            ensure_timesheet_late_columns(ws)
     finish_ensure_worksheet(spreadsheet, TIMESHEET_SHEET_TITLE, ws)
     return ws, created
 
@@ -7818,6 +8000,7 @@ def ensure_anthony_timesheets_worksheet(spreadsheet):
             created = True
         else:
             ensure_timesheet_location_columns(ws)
+            ensure_timesheet_late_columns(ws)
     finish_ensure_worksheet(spreadsheet, ANTHONY_TIMESHEET_SHEET_TITLE, ws)
     return ws, created
 
@@ -8096,6 +8279,26 @@ def show_timesheet_day_clocks(employee, day, day_date, week, prefix, flight_reco
         st.session_state.get(prefix + day + "_clock_out"),
     ):
         st.warning(duty_log.CLOCK_ORDER_WARNING)
+    try:
+        rest_records = rest_log.load_rest_records(_gsheets_spreadsheet())
+    except Exception:
+        rest_records = []
+    rest_drafts = rest_log.rest_drafts(st.session_state, employee, day_date)
+    rest_outcome = rest_log.render_day_rests(
+        employee, day_date, rest_records, rest_drafts, prefix + "rest_" + day + "_",
+    )
+    if rest_outcome and rest_outcome[0] == "add":
+        rest_drafts.append(rest_log.new_rest_draft())
+        st.rerun()
+    if rest_outcome and rest_outcome[0] in ("save", "edit", "remove"):
+        try:
+            rest_log.save_rest_rows([rest_outcome[1]], _gsheets_spreadsheet())
+        except Exception as exc:
+            st.error("Could not save rest: " + str(exc)[:200])
+        else:
+            if rest_outcome[0] == "save" and rest_outcome[2] in rest_drafts:
+                rest_drafts.remove(rest_outcome[2])
+            st.rerun()
     if flight_time.is_flight_pilot(employee):
         todays = [
             record for record in flight_time.current_flights(flight_records or [])
@@ -13227,6 +13430,9 @@ def _sms_reporting_employee():
 # ────────────────────────────────────────────────
 # Pilot Mode
 # ────────────────────────────────────────────────
+if take_fix_clockout_link():
+    st.session_state.current_mode = "Pilot"
+
 if st.session_state.current_mode == "Pilot":
     try:
         _home_employee = timesheet_verified_pin_employee()
@@ -13251,8 +13457,9 @@ if st.session_state.current_mode == "Pilot":
             st.session_state.employees_show_receipts_summary = False
             st.session_state.employees_section = "Time Sheet"
 
-        if _home_sheets:
-            show_forgotten_clock_warnings(_home_sheets, _home_employee, "home_forgot_", _home_clock_out)
+        _clock_rows = _open_clock_records(_home_employee)
+        if _clock_rows or st.session_state.get("fix_clockout_open"):
+            show_forgot_clockout_box(_home_employee, _clock_rows or _home_sheets)
         if duty_log.is_part135_pilot(_home_employee):
             try:
                 if _home_employee == ANTHONY_TIMESHEET_EMPLOYEE:

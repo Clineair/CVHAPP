@@ -17,6 +17,7 @@ import base64
 import html
 
 PDF_OPEN_HINT = "Opens in a new tab. Swipe or tap Done to return."
+PDF_NEW_TAB_HINT = "Opens in a new tab. Tap Done or close to return."
 
 
 def pdf_data_url(data):
@@ -24,18 +25,44 @@ def pdf_data_url(data):
     return "data:application/pdf;base64," + payload
 
 
-def pdf_link_markup(data, filename, label="Download PDF"):
-    """An anchor that leaves this page in place on iOS Safari and standalone."""
-    href = pdf_data_url(data)
+def pdf_anchor(href, filename, label="Download PDF"):
+    """A new-tab link. No download attribute, so iPhone does not replace this page."""
     name = html.escape(filename or "download.pdf", quote=True)
     text = html.escape(label or "Download PDF")
+    safe_href = html.escape(href or "", quote=True)
     return (
-        '<a href="' + href + '" target="_blank" rel="noopener noreferrer" '
+        '<a href="' + safe_href + '" target="_blank" rel="noopener noreferrer" '
         'type="application/pdf" title="' + name + '" '
         'style="display:block;box-sizing:border-box;width:100%;text-align:center;'
         'background:#c41230;color:#ffffff;padding:0.65rem 1rem;border-radius:0.5rem;'
         'text-decoration:none;font-weight:600;">' + text + "</a>"
     )
+
+
+def pdf_link_markup(data, filename, label="Download PDF"):
+    """An anchor that leaves this page in place on iOS Safari and standalone."""
+    return pdf_anchor(pdf_data_url(data), filename, label)
+
+
+def served_pdf_href(data, filename, key):
+    """A same-app file address the phone can open in Safari without leaving this screen.
+
+    The file is served inline, not as a download. A download replaces a
+    home-screen app and there is no back button.
+    """
+    try:
+        from streamlit import runtime as st_runtime
+        if not st_runtime.exists():
+            return ""
+        return st_runtime.get_instance().media_file_mgr.add(
+            data or b"",
+            "application/pdf",
+            "pdf-open-" + str(key),
+            file_name=filename or "download.pdf",
+            is_for_static_download=False,
+        )
+    except Exception:
+        return ""
 
 
 def pdf_preview_markup(data):
@@ -53,25 +80,12 @@ def apply_home(state):
 
 
 def show_pdf_file_button(data, filename, label="Download PDF", *, key):
-    """Offer the PDF as a file button.
-
-    A data: link does not open on iPhone Safari, so the report looks like it
-    never loads. This button serves the file from the app. on_click ignore
-    keeps the page from rerunning and cancelling the download.
-    """
+    """Open the PDF in a new tab so this page, including a home-screen app, stays put."""
     import streamlit as st
 
-    st.download_button(
-        label or "Download PDF",
-        data=data or b"",
-        file_name=filename or "download.pdf",
-        mime="application/pdf",
-        key=key,
-        type="primary",
-        use_container_width=True,
-        on_click="ignore",
-    )
-    st.caption("Tap to download the PDF. On iPhone, open the file, then come back to this page.")
+    href = served_pdf_href(data, filename, key) or pdf_data_url(data)
+    st.markdown(pdf_anchor(href, filename, label), unsafe_allow_html=True)
+    st.caption(PDF_NEW_TAB_HINT)
 
 
 def show_pdf_download(data, filename, label="Download PDF", *, preview=True, home=False, home_key="pdf_open_home"):

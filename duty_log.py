@@ -374,7 +374,50 @@ def duty_rows_from_marks(marks, now=None):
     return rows
 
 
-def part135_warnings(employee, when, duty_rows, flights):
+def subtract_intervals(periods, holes):
+    """Duty pieces with rest punched out. Rest is not duty."""
+    pieces = [(start, end) for start, end in periods or [] if end > start]
+    for hole_start, hole_end in holes or []:
+        if hole_end <= hole_start:
+            continue
+        nxt = []
+        for start, end in pieces:
+            if hole_end <= start or hole_start >= end:
+                nxt.append((start, end))
+                continue
+            if start < hole_start:
+                nxt.append((start, min(end, hole_start)))
+            if hole_end < end:
+                nxt.append((max(start, hole_end), end))
+        pieces = [(start, end) for start, end in nxt if end > start]
+    pieces.sort(key=lambda item: item[0])
+    return pieces
+
+
+def _overlap_hours(periods, day):
+    start = datetime(day.year, day.month, day.day, tzinfo=PACIFIC)
+    end = start + timedelta(days=1)
+    total = Decimal(0)
+    for begin, finish in periods or []:
+        lo = max(begin, start)
+        hi = min(finish, end)
+        if hi > lo:
+            total += Decimal(str(round((hi - lo).total_seconds()))) / Decimal(3600)
+    return total
+
+
+def late_clock_out_error(clock_in, clock_out, now):
+    """Blank when the entered stop time is after clock-in and not in the future."""
+    if clock_in is None or clock_out is None or now is None:
+        return "Enter the time you stopped."
+    if clock_out <= clock_in:
+        return "Clock-out has to be after clock-in."
+    if clock_out > now:
+        return "Clock-out can't be in the future."
+    return ""
+
+
+def part135_warnings(employee, when, duty_rows, flights, rests=None):
     """135.267 for Ron Cline and Anthony Root, from clock times and flight time."""
     if not is_part135_pilot(employee):
         return []
@@ -389,31 +432,58 @@ def part135_warnings(employee, when, duty_rows, flights):
         record for record in duty_rows or []
         if " ".join(str(record.get("Employee") or "").split()) == employee
     ]
+    import rest_log
+    holes = rest_log.intervals_for(rests, employee)
+    clock_periods = [(start, end) for start, end, _record in _intervals(mine)]
+    duty_periods = subtract_intervals(clock_periods, holes) if holes else clock_periods
     messages = []
-    for record in mine:
-        if _parse_date(record.get("Date")) != day:
-            continue
-        span = same_day_hours(record.get("On Duty"), record.get("Off Duty"))
-        if span is not None and span > MAX_DUTY_WINDOW_HOURS:
+    if holes:
+        span = _overlap_hours(duty_periods, day)
+        if span > MAX_DUTY_WINDOW_HOURS:
             messages.append((
                 "warn",
                 "Duty day is over 14 hours (" + format_hours(span)
                 + " hours) from clock in to clock out.",
             ))
-    first_on = None
-    for record in mine:
-        if _parse_date(record.get("Date")) != day:
-            continue
-        if clock_minutes(record.get("On Duty")) is None:
-            continue
-        if first_on is None or clock_minutes(record.get("On Duty")) < clock_minutes(first_on):
-            first_on = record.get("On Duty")
-    rest = rest_before_hours(mine, day, first_on) if first_on else None
-    if rest is not None and rest < MIN_OFF_DUTY_HOURS:
-        messages.append((
-            "warn",
-            "Less than 10 consecutive hours off before this shift (" + format_hours(rest) + " hours).",
-        ))
+        starts_today = [start for start, _end in duty_periods if start.date() == day]
+        if starts_today:
+            first = min(starts_today)
+            previous = None
+            for _start, end in duty_periods:
+                if end <= first and (previous is None or end > previous):
+                    previous = end
+            if previous is not None:
+                rest = Decimal(str(round((first - previous).total_seconds()))) / Decimal(3600)
+                if rest < MIN_OFF_DUTY_HOURS:
+                    messages.append((
+                        "warn",
+                        "Less than 10 consecutive hours off before this shift (" + format_hours(rest) + " hours).",
+                    ))
+    else:
+        for record in mine:
+            if _parse_date(record.get("Date")) != day:
+                continue
+            span = same_day_hours(record.get("On Duty"), record.get("Off Duty"))
+            if span is not None and span > MAX_DUTY_WINDOW_HOURS:
+                messages.append((
+                    "warn",
+                    "Duty day is over 14 hours (" + format_hours(span)
+                    + " hours) from clock in to clock out.",
+                ))
+        first_on = None
+        for record in mine:
+            if _parse_date(record.get("Date")) != day:
+                continue
+            if clock_minutes(record.get("On Duty")) is None:
+                continue
+            if first_on is None or clock_minutes(record.get("On Duty")) < clock_minutes(first_on):
+                first_on = record.get("On Duty")
+        rest = rest_before_hours(mine, day, first_on) if first_on else None
+        if rest is not None and rest < MIN_OFF_DUTY_HOURS:
+            messages.append((
+                "warn",
+                "Less than 10 consecutive hours off before this shift (" + format_hours(rest) + " hours).",
+            ))
     last_24 = commercial_flight_hours(flights, when - timedelta(hours=24), when, employee)
     messages.append((
         "info",
@@ -443,14 +513,51 @@ def part135_warnings(employee, when, duty_rows, flights):
     ))
     if year_hours > YEAR_FLIGHT_LIMIT:
         messages.append(("warn", "Over 1400 commercial flight hours this calendar year."))
-    rests = rest_periods_24h(mine, start, end)
+    if holes:
+        period_count, counted_gaps = _rest_period_gaps(duty_periods, start, end)
+        period_count += _logged_rest_periods(holes, start, end, counted_gaps)
+    else:
+        period_count = rest_periods_24h(mine, start, end)
     messages.append((
         "info",
-        str(rests) + " rest periods of at least 24 hours this calendar quarter. 13 are required.",
+        str(period_count) + " rest periods of at least 24 hours this calendar quarter. 13 are required.",
     ))
-    if rests < QUARTER_REST_PERIODS:
+    if period_count < QUARTER_REST_PERIODS:
         messages.append(("warn", "Fewer than 13 rest periods of 24 hours this calendar quarter."))
     return messages
+
+
+def _rest_period_gaps(periods, start_day, end_day):
+    """Gaps of at least 24 hours between duty pieces that touch the quarter."""
+    ordered = sorted((start, end) for start, end in periods or [] if end > start)
+    count = 0
+    gaps = []
+    for index in range(1, len(ordered)):
+        gap_start = ordered[index - 1][1]
+        gap_end = ordered[index][0]
+        if gap_end - gap_start < timedelta(hours=24):
+            continue
+        if gap_end.date() < start_day or gap_start.date() > end_day:
+            continue
+        count += 1
+        gaps.append((gap_start, gap_end))
+    return count, gaps
+
+
+def _logged_rest_periods(holes, start_day, end_day, counted_gaps):
+    """A logged rest of 24 hours counts once, unless the clock gap already counted it."""
+    extra = 0
+    window_start = datetime(start_day.year, start_day.month, start_day.day, tzinfo=PACIFIC)
+    window_end = datetime(end_day.year, end_day.month, end_day.day, 23, 59, tzinfo=PACIFIC)
+    for start, end in holes or []:
+        if end - start < timedelta(hours=24):
+            continue
+        if end < window_start or start > window_end:
+            continue
+        if any(start >= gap_start and end <= gap_end for gap_start, gap_end in counted_gaps):
+            continue
+        extra += 1
+    return extra
 
 
 def read_clock_marks(spreadsheet):

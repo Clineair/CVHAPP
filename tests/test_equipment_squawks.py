@@ -6637,18 +6637,16 @@ class HeaderAndEquipmentPageTests(unittest.TestCase):
             self.assertNotIn("Inspection reports", flight_visible)
 
             next(b for b in at.button if b.label == "🚁 Pilot").click().run()
+            self.assertTrue(any("Forgot to clock out?" in (item.value or "") for item in at.markdown))
             next(t for t in at.time_input if t.label == "Clock out for " + started_day.isoformat()).set_value(time(17, 30))
-            next(b for b in at.button if b.label == "Use this clock-out").click().run()
+            next(b for b in at.button if b.label == "Save clock-out").click().run()
             self.assertFalse(list(at.exception))
-            self.assertTrue(any(t.value == "Weekly Time Sheet" for t in at.subheader))
-            clock_out = next(t for t in at.time_input if (t.key or "").endswith(day_name + "_clock_out"))
-            self.assertEqual(clock_out.value, time(17, 30))
-            next(t for t in at.text_input if t.label == "Initials (required before email)").set_value("CM")
-            next(b for b in at.button if b.label == "Save week").click().run()
+            next(b for b in at.button if b.label == "No flight time today").click().run()
             self.assertFalse(list(at.exception))
             header = book.sheets["Time Sheets"].rows[0]
             saved = book.sheets["Time Sheets"].rows[1]
             self.assertEqual(saved[header.index(day_name + " Clock Out Time")], started_day.isoformat() + " 17:30:00")
+            self.assertEqual(saved[header.index(day_name + " Clock Out Late")], "Yes")
             self.assertFalse(any(message in (item.value or "") for item in at.error))
 
             next(b for b in at.button if b.label == "🚁 Pilot").click().run()
