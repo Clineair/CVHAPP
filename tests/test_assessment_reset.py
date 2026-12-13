@@ -123,14 +123,16 @@ class SlackMapLinkTests(unittest.TestCase):
         at = AppTest.from_string(offline_app(), default_timeout=30).run()
         self.assertFalse(list(at.exception))
         self.assertTrue(any("Pilot Performance" in (t.value or "") for t in at.title))
-        link = next(b for b in at.link_button if (b.proto.label or "") == "SlackMap")
-        self.assertEqual(link.proto.url, "https://www.slackmap.com/")
+        label = "🌐 Open SlackMap – Wire & Slackline Map"
+        link = next(b for b in at.link_button if (b.proto.label or "") == label)
+        self.assertEqual(link.proto.url, "https://www.slackmap.com")
+        self.assertEqual(link.proto.type, "primary")
         self.assertEqual(link.key, "pilot_slackmap")
         labels = []
         for el in at._tree:
             if getattr(el, "type", None) == "button" and (el.label or "") == "Reset / New Assessment":
                 labels.append("reset")
-            elif getattr(el, "type", None) == "link_button" and (el.proto.label or "") == "SlackMap":
+            elif getattr(el, "type", None) == "link_button" and (el.proto.label or "") == label:
                 labels.append("slackmap")
         self.assertEqual(labels, ["reset", "slackmap"])
 
