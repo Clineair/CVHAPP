@@ -118,6 +118,23 @@ class AssessmentResetTests(unittest.TestCase):
                 self.assertTrue(at.button(key=widget_key(at, "frat_Part 135_save")).disabled)
 
 
+class SlackMapLinkTests(unittest.TestCase):
+    def test_slackmap_sits_on_the_pilot_page(self):
+        at = AppTest.from_string(offline_app(), default_timeout=30).run()
+        self.assertFalse(list(at.exception))
+        self.assertTrue(any("Pilot Performance" in (t.value or "") for t in at.title))
+        link = next(b for b in at.link_button if (b.proto.label or "") == "SlackMap")
+        self.assertEqual(link.proto.url, "https://www.slackmap.com/")
+        self.assertEqual(link.key, "pilot_slackmap")
+        labels = []
+        for el in at._tree:
+            if getattr(el, "type", None) == "button" and (el.label or "") == "Reset / New Assessment":
+                labels.append("reset")
+            elif getattr(el, "type", None) == "link_button" and (el.proto.label or "") == "SlackMap":
+                labels.append("slackmap")
+        self.assertEqual(labels, ["reset", "slackmap"])
+
+
 class ResetWidgetIdentityTests(unittest.TestCase):
     def test_two_resets_remount_widgets_and_reject_old_identity_state(self):
         at = AppTest.from_string(offline_app(), default_timeout=30).run()
