@@ -13684,6 +13684,7 @@ if st.session_state.current_mode == "Pilot":
         st.title("🚁 Pilot Performance Calculator")
     st.button("Reset / New Assessment", key="pilot_reset_request", on_click=request_assessment_reset)
     st.caption("Clears unsaved assessment only; saved records are kept.")
+    st.link_button("SlackMap", "https://www.slackmap.com/", key="pilot_slackmap")
     if st.session_state.get("pilot_reset_pending", False):
         st.warning("Discard the current unsaved Pilot assessment and start a new one?")
         st.caption("Resets to N893PC / Part 135 with no pilot selected; flight inputs return to "
