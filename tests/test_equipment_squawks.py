@@ -736,11 +736,12 @@ class PlaceholderAndLogicTests(unittest.TestCase):
         )
         self.assertEqual(self.s["yearly_items_for_group"]("Training"), [
             "WPS Mixer/Loader",
+            "WPS Handler Training",
             "Pilot Training - N480ML",
             "Pilot Training - N893PC",
         ])
         sections = self.s["yearly_item_sections"]("Training")
-        self.assertEqual(sections[0], (None, ["WPS Mixer/Loader"]))
+        self.assertEqual(sections[0], (None, ["WPS Mixer/Loader", "WPS Handler Training"]))
         self.assertEqual(sections[1], ("Pilot Training", [
             "Pilot Training - N480ML",
             "Pilot Training - N893PC",
