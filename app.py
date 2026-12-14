@@ -1316,7 +1316,7 @@ ANTHONY_TIMESHEET_DISPLAY_LABELS = {
 # PDF headers were 6.5pt Helvetica-Bold and wrapped onto several lines. Values were 7pt.
 ANTHONY_TIMESHEET_PDF_HEADER_FONT = 14
 ANTHONY_TIMESHEET_PDF_VALUE_FONT = 13
-ANTHONY_TIMESHEET_PDF_LEGEND_FONT = 9
+ANTHONY_TIMESHEET_PDF_LEGEND_FONT = 11
 ANTHONY_TIMESHEET_PDF_INITIALS_FONT = 12
 # Generated workbook headers were 11pt Calibri bold with wrap. Day values used the template's 11pt.
 ANTHONY_TIMESHEET_XLSX_HEADER_FONT = 14
@@ -5220,20 +5220,21 @@ def timesheet_hour_summary_html(rows):
     keys = ("Day", "CVH", "Forestry", "BNSF", "Vacation", "Sick", "CVH Paid Holiday", "Worked", "Total")
     parts = [
         "<style>"
-        ".cvh-hour-wrap{overflow-x:hidden;margin:0.15rem 0 0.55rem 0;}"
-        ".cvh-hour-summary{width:100%;max-width:100%;border-collapse:collapse;"
-        "table-layout:fixed;font-size:0.7rem;box-sizing:border-box;}"
+        ".cvh-hour-wrap{overflow-x:auto;margin:0.15rem 0 0.55rem 0;}"
+        ".cvh-hour-summary{width:100%;max-width:100%;min-width:24rem;border-collapse:collapse;"
+        "table-layout:fixed;font-size:16px;box-sizing:border-box;}"
         ".cvh-hour-summary th,.cvh-hour-summary td{padding:0.14rem 0.06rem;"
         "vertical-align:top;box-sizing:border-box;min-width:0;}"
         ".cvh-hour-summary td{overflow:hidden;}"
         ".cvh-hour-summary th{border-bottom:1px solid #bbb;white-space:normal;line-height:1.15;}"
-        ".cvh-hour-summary .num{text-align:right;white-space:nowrap;}"
+        ".cvh-hour-summary td.num{text-align:right;white-space:nowrap;}"
+        ".cvh-hour-summary th.num{text-align:center;white-space:normal;}"
         ".cvh-hour-summary .day{text-align:left;white-space:nowrap;}"
         ".cvh-hour-summary .full{display:none;}"
         ".cvh-hour-summary col.day{width:18%;}"
         ".cvh-hour-summary col.num{width:10.25%;}"
         "@media (min-width:560px){"
-        ".cvh-hour-summary{font-size:0.9rem;}"
+        ".cvh-hour-summary{font-size:20px;}"
         ".cvh-hour-summary th,.cvh-hour-summary td{padding:0.35rem 0.35rem;}"
         ".cvh-hour-summary .full{display:inline;}"
         ".cvh-hour-summary .short{display:none;}"
@@ -5278,6 +5279,39 @@ def timesheet_hour_summary_html(rows):
         parts.append("</tr>")
     parts.append("</tbody></table></div>")
     return "".join(parts)
+
+
+def timesheet_screen_font_markup():
+    """Larger type for time-sheet screens only. Other pages stay the same size.
+
+    About 20px (18px on a phone) for labels, inputs, captions, tables, and
+    buttons that follow the marker, including widgets inside columns. The
+    header nav is earlier in the page and stays the normal size.
+    """
+    targets = (
+        "[data-testid='stMarkdownContainer'] p",
+        "[data-testid='stCaptionContainer'] p",
+        "label p",
+        "[data-testid='stWidgetLabel'] p",
+        "input",
+        "textarea",
+        "[data-baseweb='select'] div",
+        "button",
+        "[data-testid='stDataFrame'] div",
+    )
+    prefix = "[data-testid='stElementContainer']:has(#cvh-timesheet-page) ~ * "
+    rules = ",".join(prefix + target for target in targets)
+    return (
+        "<style>"
+        + rules
+        + "{font-size:20px !important;line-height:1.25 !important;}"
+        "@media (max-width:480px){"
+        + rules
+        + "{font-size:18px !important;}"
+        "}"
+        "</style>"
+        "<div id='cvh-timesheet-page'></div>"
+    )
 
 
 def timesheet_day_expander_title(day, day_date=None, total_hours=None, is_today=False):
@@ -7648,24 +7682,24 @@ def build_timesheet_pdf(record, logo_path=None):
     def _s(size, bold=False):
         c.setFont("Helvetica-Bold" if bold else "Helvetica", size)
 
-    y = height - 0.55 * inch
-    _s(16, True)
+    y = height - 0.4 * inch
+    _s(18, True)
     c.drawCentredString(width / 2, y, "Central Valley Helicopters")
-    y -= 18
-    _s(12, True)
+    y -= 20
+    _s(15, True)
     c.drawCentredString(width / 2, y, "Weekly Time Sheet")
-    y -= 28
-    _s(10, True)
-    c.drawString(0.6 * inch, y, "Name:  " + _cell(record.get("Employee")))
+    y -= 22
+    _s(13, True)
+    c.drawString(0.4 * inch, y, "Name:  " + _cell(record.get("Employee")))
     week = format_equipment_date(record.get("Week Of"))
-    c.drawString(4.5 * inch, y, "Week of :  " + week)
-    y -= 12
-    _s(8, False)
-    c.drawString(4.5 * inch, y, "(Sunday's Date)")
+    c.drawString(4.6 * inch, y, "Week of :  " + week)
+    y -= 14
+    _s(11, False)
+    c.drawString(4.6 * inch, y, "(Sunday's Date)")
 
     # Grid. Vacation and Sick are extra rows on the same day columns as worked hours.
-    y -= 16
-    left = 0.55 * inch
+    y -= 12
+    left = 0.4 * inch
     # Header is tall enough for the day name and date.
     # Data rows are a little shorter so the Daily Total row still fits on one page.
     # A Total column on the far right holds each hour row's weekly sum.
@@ -7677,8 +7711,8 @@ def build_timesheet_pdf(record, logo_path=None):
             grid_rows.append(("__daily_total__", "Daily Total"))
     grid_totals = timesheet_grid_totals(record)
     col_labels = [""] + list(TIMESHEET_DAYS) + ["Total"]
-    col_w = [1.40 * inch] + [0.66 * inch] * 7 + [0.68 * inch]
-    row_h = [0.34 * inch] + [0.33 * inch] * len(grid_rows)
+    col_w = [1.55 * inch] + [0.68 * inch] * 7 + [0.72 * inch]
+    row_h = [0.40 * inch] + [0.30 * inch] * len(grid_rows)
     rows = len(row_h)
     cols = len(col_w)
     grid_top = y
@@ -7707,75 +7741,75 @@ def build_timesheet_pdf(record, logo_path=None):
             xx += col_w[col]
 
     dates = timesheet_day_dates(week)
-    _s(8, True)
+    _s(12, True)
     xx = left + col_w[0]
     for i, day in enumerate(TIMESHEET_DAYS):
-        c.drawCentredString(xx + col_w[i + 1] / 2, grid_top - 12, day)
-        _s(6, False)
-        c.drawCentredString(xx + col_w[i + 1] / 2, grid_top - 22, dates[i].strftime("%m/%d"))
-        _s(8, True)
+        c.drawCentredString(xx + col_w[i + 1] / 2, grid_top - 14, day)
+        _s(11, False)
+        c.drawCentredString(xx + col_w[i + 1] / 2, grid_top - 26, dates[i].strftime("%m/%d"))
+        _s(12, True)
         xx += col_w[i + 1]
-    c.drawCentredString(xx + col_w[-1] / 2, grid_top - 16, "Total")
+    c.drawCentredString(xx + col_w[-1] / 2, grid_top - 18, "Total")
     # labels and values
     yy = grid_top - row_h[0]
     for r, (field, label) in enumerate(grid_rows):
         is_daily = field == "__daily_total__"
-        _s(7 if is_daily else 6.5, True)
-        text_y = yy - 12 if not is_daily else yy - 16
-        for line in _timesheet_wrap_label(label, 24):
-            c.drawString(left + 4, text_y, line)
-            text_y -= 9
+        _s(12 if is_daily else 11, True)
+        text_y = yy - 14 if not is_daily else yy - 16
+        for line in _timesheet_wrap_label(label, 22):
+            c.drawString(left + 3, text_y, line)
+            text_y -= 12
         xx = left + col_w[0]
-        _s(8 if is_daily else 7, is_daily)
+        _s(12, is_daily)
         for i, day in enumerate(TIMESHEET_DAYS):
             if is_daily:
                 val = timesheet_format_hours(grid_totals["days"][i]) or "0"
             else:
                 val = _cell(record.get(timesheet_day_column(day, field)))
             if val:
-                c.drawCentredString(xx + col_w[i + 1] / 2, yy - (16 if is_daily else 18), val[:14])
+                c.drawCentredString(xx + col_w[i + 1] / 2, yy - 16, val[:14])
             xx += col_w[i + 1]
         # far right: weekly sum of the hour row, or the week's grand total
         if is_daily:
-            _s(9, True)
+            _s(13, True)
             c.drawCentredString(xx + col_w[-1] / 2, yy - 16, timesheet_format_hours(grid_totals["grand"]) or "0")
         elif field in grid_totals["rows"]:
-            _s(8, True)
+            _s(12, True)
             c.drawCentredString(
-                xx + col_w[-1] / 2, yy - 18,
+                xx + col_w[-1] / 2, yy - 16,
                 timesheet_format_hours(grid_totals["rows"][field]) or "0",
             )
         yy -= row_h[r + 1]
 
-    y = grid_top - grid_height - 12
-    _s(8, True)
+    y = grid_top - grid_height - 14
+    _s(11, True)
     for line in timesheet_hour_total_lines(record):
         c.drawString(left, y, line)
-        y -= 11
-    y -= 6
-    _s(9, True)
+        y -= 13
+    y -= 4
+    _s(12, True)
     c.drawString(left, y, "Perdiem Rates -")
-    _s(8, False)
-    c.drawString(left + 1.15 * inch, y, "$60.00 per day with company paid hotel")
-    y -= 11
-    c.drawString(left + 1.15 * inch, y, "$100.00 per day without company paid hotel")
+    _s(11, False)
+    c.drawString(left + 1.35 * inch, y, "$60.00 per day with company paid hotel")
+    y -= 13
+    c.drawString(left + 1.35 * inch, y, "$100.00 per day without company paid hotel")
 
-    y -= 20
-    _s(10, True)
+    y -= 16
+    _s(13, True)
     c.drawString(left, y, "Mileage Reimbursement  (prior approval required)")
-    y -= 12
-    _s(8, False)
+    y -= 14
+    _s(11, False)
     rate_line = timesheet_mileage_rate_line(record)
     # Official typo "vechicle" is preserved; wrap the longer rate sentence.
     for line in _timesheet_wrap_label(rate_line, 110):
         c.drawString(left, y, line)
-        y -= 11
+        y -= 13
     trips = timesheet_mileage_trips_for_display(record)
     if len(trips) <= 1:
         trip = trips[0] if trips else {}
         start = _cell(trip.get("Start Location"))
         c.drawString(left, y, "Start Location; " + (start or "_________________________"))
-        y -= 13
+        y -= 14
         end = _cell(trip.get("End Location"))
         travel = _cell(trip.get("Travel Date"))
         end_line = "End Location: " + (end or "__________________________")
@@ -7788,7 +7822,7 @@ def build_timesheet_pdf(record, logo_path=None):
         amount = _cell(trip.get("Amount"))
         money = ("$" + amount) if amount else "$______________"
         c.drawString(left, y, "# of miles  " + miles + "     X " + rate + " =     " + money)
-        y -= 11
+        y -= 13
     else:
         for i, trip in enumerate(trips, start=1):
             c.drawString(
@@ -7799,33 +7833,33 @@ def build_timesheet_pdf(record, logo_path=None):
                 + "   " + _cell(trip.get("Miles")) + " mi X " + _cell(trip.get("Rate"))
                 + " = $" + _cell(trip.get("Amount")),
             )
-            y -= 11
+            y -= 13
         total = _cell(record.get("Mileage Amount"))
         c.drawString(left, y, "Mileage total  $" + (total or "______________"))
-        y -= 11
-    for line in _timesheet_wrap_label(timesheet_mileage_source_note(record), 110):
+        y -= 13
+    for line in _timesheet_wrap_label(timesheet_mileage_source_note(record), 100):
         c.drawString(left, y, line)
-        y -= 10
+        y -= 13
 
-    y -= 18
-    _s(10, True)
+    y -= 14
+    _s(13, True)
     c.drawString(left, y, "Other Reimbursements")
-    y -= 11
-    _s(8, False)
+    y -= 13
+    _s(11, False)
     c.drawString(left, y, "Receipts must be attached for reimbursement with description on receipt")
-    y -= 16
+    y -= 15
     for label, key in (("Parts", "Parts"), ("Fuel", "Fuel"), ("Other", "Other Reimb"), ("Total", "Reimb Total")):
         val = _cell(record.get(key))
         shown = ("$" + val) if val else "$"
-        _s(9, True if label == "Total" else False)
+        _s(12, True if label == "Total" else False)
         c.drawString(left, y, label)
-        c.drawString(left + 1.15 * inch, y, shown)
+        c.drawString(left + 1.2 * inch, y, shown)
         if label == "Total":
-            c.line(left + 1.15 * inch, y - 2, left + 2.3 * inch, y - 2)
-        y -= 13
+            c.line(left + 1.2 * inch, y - 2, left + 2.4 * inch, y - 2)
+        y -= 14
 
-    y -= 8
-    _s(9, False)
+    y -= 6
+    _s(12, False)
     comments = _cell(record.get("Comments"))
     c.drawString(left, y, "Comments: " + (comments[:110] if comments else "________________________________________________"))
     y -= 12
@@ -7836,8 +7870,8 @@ def build_timesheet_pdf(record, logo_path=None):
         c.line(left, y, left + 7.4 * inch, y)
         y -= 16
 
-    y -= 10
-    _s(8, False)
+    y -= 8
+    _s(11, False)
     sig = _cell(record.get("Signature"))
     initials = _cell(record.get("Initials"))
     c.drawString(left, y + 10, sig)
@@ -8348,7 +8382,7 @@ def build_anthony_timesheet_pdf(record, logo_path=None):
     c.drawString(0.4 * inch, y, "Initials: " + (initials or "________"))
     _s(ANTHONY_TIMESHEET_PDF_LEGEND_FONT, False)
     for line in anthony_timesheet_legend_lines():
-        y -= 12
+        y -= 14
         c.drawString(0.4 * inch, y, line)
     _draw_timesheet_location_lines(c, record, 0.4 * inch, y - 16)
     c.showPage()
@@ -8584,6 +8618,7 @@ def _timesheet_related_logs():
 
 def show_anthony_timesheet(employee):
     """Anthony Root's official daily-row weekly time sheet."""
+    st.markdown(timesheet_screen_font_markup(), unsafe_allow_html=True)
     st.subheader("Time Sheet")
     st.caption("Official time sheet for Anthony Root. Name is filled from this employee page.")
     if not show_timesheet_pin_gate(employee, "ts_gate_" + employee_button_key(employee)):
@@ -8652,12 +8687,6 @@ def show_anthony_timesheet(employee):
         )
 
     st.markdown("**Employee:** " + ANTHONY_TIMESHEET_EMPLOYEE)
-    st.markdown(
-        "<style>div[data-testid='stTextInput'] label p {font-size: "
-        + str(ANTHONY_TIMESHEET_SCREEN_LABEL_PX)
-        + "px; line-height: 1.2;}</style>",
-        unsafe_allow_html=True,
-    )
     st.caption(anthony_timesheet_legend_text())
     dates = timesheet_day_dates(week, today=today)
     apply_pending_clock_out(employee, dates, prefix)
@@ -8794,6 +8823,7 @@ def show_anthony_timesheet(employee):
 
 def show_employee_timesheet(employee):
     """Weekly time sheet for one eligible employee, matching the official form."""
+    st.markdown(timesheet_screen_font_markup(), unsafe_allow_html=True)
     st.subheader("Weekly Time Sheet")
     st.caption("Official Central Valley Helicopters weekly time sheet. Name is filled from this employee page.")
     if not show_timesheet_pin_gate(employee, "ts_gate_" + employee_button_key(employee)):
@@ -10528,14 +10558,14 @@ def _draw_timesheet_location_lines(canvas_obj, record, x, y):
     entries = timesheet_company_mail.location_stamp_entries(record)
     if not entries:
         return y
-    canvas_obj.setFont("Helvetica", 7)
+    canvas_obj.setFont("Helvetica", 11)
     for item in entries:
         if y < 28:
             break
-        canvas_obj.drawString(x, y, item["text"][:150])
+        canvas_obj.drawString(x, y, item["text"][:120])
         if item["url"]:
-            canvas_obj.linkURL(item["url"], (x, y - 1, x + 420, y + 8), relative=0)
-        y -= 9
+            canvas_obj.linkURL(item["url"], (x, y - 1, x + 460, y + 11), relative=0)
+        y -= 13
     return y
 
 
