@@ -3741,6 +3741,287 @@ def _press_yearly_group_button(name):
         st.rerun()
 
 
+def ensure_wps_training_worksheet(spreadsheet):
+    """Create the WPS Handler Training tab with a header when it is missing.
+
+    Never alters an existing header, and never writes Yearly Items or other tabs.
+    """
+    import wps_training
+    title = wps_training.SHEET_TITLE
+    ws, created, skip = begin_ensure_worksheet(spreadsheet, title)
+    if skip:
+        return ws, created
+    cols = list(wps_training.COLUMNS)
+    ws = _worksheet_or_none(spreadsheet, title)
+    created = False
+    if ws is None:
+        ws = spreadsheet.add_worksheet(title=title, rows=500, cols=max(len(cols), 8))
+        ws.append_row(cols, value_input_option="RAW")
+        created = True
+    else:
+        header = [_cell(c) for c in sheet_row_values(ws, 1)]
+        if not header:
+            ws.append_row(cols, value_input_option="RAW")
+            created = True
+    finish_ensure_worksheet(spreadsheet, title, ws)
+    return ws, created
+
+
+def load_wps_training_records_readonly(spreadsheet=None):
+    """Read WPS rows without creating the tab."""
+    import wps_training
+    return load_records_readonly(
+        wps_training.SHEET_TITLE, wps_training.COLUMNS, spreadsheet=spreadsheet,
+    )
+
+
+def save_wps_training_rows(rows, spreadsheet=None):
+    """Append attendee rows. Does not delete or rewrite existing rows."""
+    import wps_training
+    pending = list(rows or [])
+    if not pending:
+        return "Google Sheets (WPS Handler Training)"
+    book = spreadsheet or _gsheets_spreadsheet()
+    ws, _created = ensure_wps_training_worksheet(book)
+    header = [_cell(c) for c in sheet_row_values(ws, 1)]
+    if not header:
+        raise RuntimeError("WPS Handler Training worksheet has no header")
+    for record in pending:
+        ws.append_row([str(record.get(c, "")) for c in header], value_input_option="RAW")
+    clear_sheet_records_cache(wps_training.SHEET_TITLE, spreadsheet=book)
+    return "Google Sheets (WPS Handler Training)"
+
+
+def save_wps_signoff(session_id, employee, printed_name, signature, when=None, spreadsheet=None):
+    """Write one attendee's printed name, signature, and timestamp on that row only."""
+    import wps_training
+    book = spreadsheet or _gsheets_spreadsheet()
+    ws, _created = ensure_wps_training_worksheet(book)
+    values = sheet_all_values(ws)
+    if not values:
+        raise RuntimeError("WPS Handler Training worksheet has no header")
+    header = [_cell(c) for c in values[0]]
+    try:
+        id_idx = header.index("Session Id")
+        emp_idx = header.index("Employee")
+    except ValueError as exc:
+        raise RuntimeError("WPS Handler Training worksheet is missing required columns") from exc
+    wanted_id = _cell(session_id)
+    wanted_emp = _cell(employee)
+    for row_number, raw in enumerate(values[1:], start=2):
+        padded = list(raw) + [""] * (len(header) - len(raw))
+        if _cell(padded[id_idx]) != wanted_id or _cell(padded[emp_idx]) != wanted_emp:
+            continue
+        current = {header[i]: padded[i] if i < len(padded) else "" for i in range(len(header))}
+        updated = wps_training.apply_signoff(current, wanted_emp, printed_name, signature, when)
+        _replace_sheet_row(ws, row_number, header, [str(updated.get(c, "")) for c in header])
+        clear_sheet_records_cache(wps_training.SHEET_TITLE, spreadsheet=book)
+        return updated
+    raise ValueError("That employee is not on this session")
+
+
+def _show_wps_due_reminder():
+    """Short Yearly Items note when someone is due soon or not current."""
+    import wps_training
+    today = datetime.now(ZoneInfo("America/Los_Angeles")).date()
+    try:
+        rows = load_wps_training_records_readonly()
+    except Exception:
+        return
+    counts = wps_training.due_counts(rows, EMPLOYEES, today)
+    due = counts.get(wps_training.STATUS_DUE_SOON, 0)
+    overdue = counts.get(wps_training.STATUS_OVERDUE, 0)
+    if not due and not overdue:
+        return
+    bits = []
+    if overdue:
+        bits.append(str(overdue) + " overdue or never trained")
+    if due:
+        bits.append(str(due) + " due within 30 days")
+    st.markdown(
+        "<span style='color:" + wps_training.STATUS_COLORS[wps_training.STATUS_OVERDUE]
+        + ";font-weight:700'>WPS Handler Training:</span> " + "; ".join(bits) + ".",
+        unsafe_allow_html=True,
+    )
+
+
+def show_wps_handler_training(spreadsheet):
+    """Materials, Ron's session form, phone sign-off, and the employee roster."""
+    import wps_training
+    st.markdown(timesheet_screen_font_markup("cvh-wps-page"), unsafe_allow_html=True)
+    st.markdown("**WPS Handler Training**")
+    st.caption(
+        "EPA-approved PERC materials for pesticide handlers. "
+        + wps_training.TRAINER_PRESENT_NOTE
+    )
+    st.link_button(
+        "Video — WPS for Pesticide Handlers (English, about 38 min)",
+        wps_training.VIDEO_URL,
+        use_container_width=True,
+        key="wps_video_link",
+    )
+    st.caption(
+        "Official PERC page: " + wps_training.VIDEO_PAGE_URL
+        + "  \nApproval " + wps_training.VIDEO_APPROVAL + "."
+    )
+    st.link_button(
+        "Slides — WPS Pesticide Handler Safety Training (English)",
+        wps_training.SLIDES_URL,
+        use_container_width=True,
+        key="wps_slides_link",
+    )
+    st.caption(
+        "Official PERC page: " + wps_training.SLIDES_PAGE_URL
+        + "  \nApproval " + wps_training.SLIDES_APPROVAL + "."
+    )
+    st.caption("Employer: " + wps_training.EMPLOYER)
+    st.caption(wps_training.RETENTION_NOTE)
+
+    today = datetime.now(ZoneInfo("America/Los_Angeles")).date()
+    try:
+        rows = load_wps_training_records_readonly(spreadsheet)
+        load_ok = True
+    except Exception as exc:
+        rows = []
+        load_ok = False
+        st.error("Could not load WPS training records: " + friendly_sheets_error_message(exc))
+
+    identity = ""
+    try:
+        identity = _cell(timesheet_verified_pin_employee())
+    except Exception:
+        identity = ""
+
+    with st.expander("New training session", expanded=identity == wps_training.ADMIN_NAME):
+        st.caption("Ron Cline creates the session. People sign on their own phones afterward.")
+        if show_timesheet_pin_gate(wps_training.ADMIN_NAME, "wps_admin"):
+            gen = int(st.session_state.get("wps_session_gen") or 0)
+            prefix = "wps_new_" + str(gen) + "_"
+            _wsda_set_default(prefix + "date", today)
+            _wsda_set_default(prefix + "trainer", wps_training.DEFAULT_TRAINER)
+            _wsda_set_default(prefix + "qual", wps_training.DEFAULT_QUALIFICATION)
+            _wsda_set_default(prefix + "materials", wps_training.default_materials())
+            _wsda_set_default(prefix + "approvals", wps_training.default_approvals())
+            _wsda_set_default(prefix + "language", wps_training.DEFAULT_LANGUAGE)
+            st.date_input("Session date", format="YYYY-MM-DD", key=prefix + "date")
+            st.text_input("Location", key=prefix + "location")
+            st.selectbox("Trainer", list(EMPLOYEES), key=prefix + "trainer")
+            st.text_input("Trainer qualification", key=prefix + "qual")
+            st.text_area("EPA-approved materials used", key=prefix + "materials")
+            st.text_input("EPA approval numbers", key=prefix + "approvals")
+            st.selectbox("Language", list(wps_training.LANGUAGES), key=prefix + "language")
+            st.multiselect("Attendees", list(EMPLOYEES), key=prefix + "attendees")
+            if st.button("Save session", type="primary", key=prefix + "save", use_container_width=True):
+                try:
+                    when = datetime.now(ZoneInfo("America/Los_Angeles"))
+                    built = wps_training.build_session_rows(
+                        st.session_state.get(prefix + "date"),
+                        st.session_state.get(prefix + "location", ""),
+                        st.session_state.get(prefix + "attendees") or [],
+                        EMPLOYEES,
+                        trainer=st.session_state.get(prefix + "trainer", ""),
+                        qualification=st.session_state.get(prefix + "qual", ""),
+                        materials=st.session_state.get(prefix + "materials", ""),
+                        approvals=st.session_state.get(prefix + "approvals", ""),
+                        language=st.session_state.get(prefix + "language", ""),
+                        created_by=identity,
+                        when=when,
+                    )
+                    save_wps_training_rows(built, spreadsheet=spreadsheet)
+                    sample = built[0]
+                    note = (
+                        sample["Session Id"] + " at " + sample["Location"]
+                        + ". " + str(len(built)) + " attendees."
+                    )
+                    yearly = build_yearly_item_record(
+                        sample["Session Date"][:4],
+                        wps_training.GROUP_NAME,
+                        wps_training.ITEM_NAME,
+                        sample["Session Date"],
+                        sample["Trainer"],
+                        note,
+                        when=when,
+                    )
+                    save_yearly_item_record(yearly, spreadsheet=spreadsheet)
+                except Exception as exc:
+                    st.error("Could not save the training session: " + str(exc))
+                else:
+                    st.session_state.yearly_item_saved = (
+                        "Saved WPS Handler Training session " + built[0]["Session Id"] + "."
+                    )
+                    st.session_state["wps_session_gen"] = gen + 1
+                    st.rerun()
+
+    st.markdown("**Sign your name**")
+    if not identity or not timesheet_pin.employee_allowed(identity):
+        st.caption("Sign in with your employee PIN on this phone, then sign only your own row.")
+        who = st.selectbox("Who is signing?", [""] + list(EMPLOYEES), key="wps_sign_who")
+        if who and show_timesheet_pin_gate(who, "wps_sign_" + employee_button_key(who)):
+            identity = who
+    unsigned = []
+    if identity and timesheet_pin.employee_allowed(identity) and load_ok:
+        for row in rows:
+            if _cell(row.get("Employee")) == identity and not wps_training.row_is_signed(row):
+                unsigned.append(row)
+    if identity and timesheet_pin.employee_allowed(identity):
+        if not unsigned:
+            st.caption("No open sign-off for " + identity + ".")
+        for row in unsigned:
+            sid = _cell(row.get("Session Id"))
+            slug = employee_button_key(sid + "_" + identity)
+            st.markdown(
+                "**" + _cell(row.get("Session Date")) + "** — " + _cell(row.get("Location"))
+                + " (" + sid + ")"
+            )
+            st.text_input("Printed name", key="wps_print_" + slug)
+            st.text_input("Signature", key="wps_sig_" + slug)
+            st.caption("Typed signature, same as the time sheet. The time is saved with it.")
+            if st.button("Sign", type="primary", key="wps_do_" + slug, use_container_width=True):
+                try:
+                    save_wps_signoff(
+                        sid,
+                        identity,
+                        st.session_state.get("wps_print_" + slug, ""),
+                        st.session_state.get("wps_sig_" + slug, ""),
+                        when=datetime.now(ZoneInfo("America/Los_Angeles")),
+                        spreadsheet=spreadsheet,
+                    )
+                except Exception as exc:
+                    st.error("Could not save the sign-off: " + str(exc))
+                else:
+                    st.session_state.yearly_item_saved = "Signed WPS training for " + identity + "."
+                    st.rerun()
+
+    st.markdown("**Roster**")
+    roster = wps_training.roster_rows(rows, EMPLOYEES, today) if load_ok else []
+    if roster:
+        st.markdown(wps_training.roster_html(roster), unsafe_allow_html=True)
+    else:
+        st.caption("Roster is not available until the training records load.")
+    if load_ok:
+        import pdf_open
+        roster_pdf = wps_training.build_roster_pdf(roster, today)
+        pdf_open.show_pdf_download(
+            roster_pdf,
+            wps_training.roster_pdf_filename(today),
+            label="Open roster PDF",
+            preview=False,
+        )
+        for sid, session_rows in wps_training.sessions_from_rows(rows):
+            try:
+                session_pdf = wps_training.build_session_pdf(session_rows)
+            except Exception as exc:
+                st.error("Could not build the session PDF: " + str(exc)[:200])
+                continue
+            st.caption("Session " + sid)
+            pdf_open.show_pdf_download(
+                session_pdf,
+                wps_training.session_pdf_filename(sid),
+                label="Open session PDF",
+                preview=False,
+            )
+
+
 def show_yearly_items_page():
     """Phone-friendly Yearly Items groups, checklists, and a short history."""
     selected = _cell(st.session_state.get("yearly_items_group"))
@@ -3783,6 +4064,7 @@ def show_yearly_items_page():
         index += 1
     if statuses is not None:
         apply_yearly_group_button_styles(statuses)
+    _show_wps_due_reminder()
 
     st.markdown("---")
     st.subheader("History")
@@ -3866,6 +4148,9 @@ def show_yearly_group_page(group):
         if heading:
             st.markdown("**" + heading + "**")
         for item in section_items:
+            if _cell(item) == "WPS Handler Training":
+                show_wps_handler_training(spreadsheet)
+                continue
             latest = latest_yearly_item_record(records, year, group, item)
             shown = yearly_item_display_name(item, heading)
             _kind, markup = yearly_item_status_markup(shown, latest)
@@ -5281,13 +5566,14 @@ def timesheet_hour_summary_html(rows):
     return "".join(parts)
 
 
-def timesheet_screen_font_markup():
-    """Larger type for time-sheet screens only. Other pages stay the same size.
+def timesheet_screen_font_markup(marker="cvh-timesheet-page"):
+    """Larger type for the time-sheet screens, and for WPS training when asked.
 
     About 20px (18px on a phone) for labels, inputs, captions, tables, and
     buttons that follow the marker, including widgets inside columns. The
     header nav is earlier in the page and stays the normal size.
     """
+    marker = marker or "cvh-timesheet-page"
     targets = (
         "[data-testid='stMarkdownContainer'] p",
         "[data-testid='stCaptionContainer'] p",
@@ -5299,7 +5585,7 @@ def timesheet_screen_font_markup():
         "button",
         "[data-testid='stDataFrame'] div",
     )
-    prefix = "[data-testid='stElementContainer']:has(#cvh-timesheet-page) ~ * "
+    prefix = "[data-testid='stElementContainer']:has(#" + marker + ") ~ * "
     rules = ",".join(prefix + target for target in targets)
     return (
         "<style>"
@@ -5310,7 +5596,7 @@ def timesheet_screen_font_markup():
         + "{font-size:18px !important;}"
         "}"
         "</style>"
-        "<div id='cvh-timesheet-page'></div>"
+        "<div id='" + marker + "'></div>"
     )
 
 
@@ -11172,6 +11458,7 @@ YEARLY_ITEM_GROUPS = (
     # A (heading, items) tuple shows a subheading; stored Item names stay as written.
     ("Training", (
         "WPS Mixer/Loader",
+        "WPS Handler Training",
         ("Pilot Training", (
             "Pilot Training - N480ML",
             "Pilot Training - N893PC",
