@@ -1,0 +1,21 @@
+{
+  "code": 0,
+  "msg": "success",
+  "data": {
+    "outdoor": {
+      "temperature": {"time": "2026-12-14 08:00:00", "unit": "ºF", "value": "42.5"},
+      "humidity": {"time": "2026-12-14 08:00:00", "unit": "%", "value": "61"},
+      "dew_point": {"time": "2026-12-14 08:00:00", "unit": "ºF", "value": "30.1"}
+    },
+    "wind": {
+      "wind_speed": {"time": "2026-12-14 08:00:00", "unit": "mph", "value": "8.2"},
+      "wind_gust": {"time": "2026-12-14 08:00:00", "unit": "mph", "value": "14.0"},
+      "wind_direction": {"time": "2026-12-14 08:00:00", "unit": "deg", "value": "180"},
+      "10_minute_average_wind_direction": {"time": "2026-12-14 08:00:00", "unit": "deg", "value": "90"}
+    },
+    "pressure": {
+      "relative": {"time": "2026-12-14 08:00:00", "unit": "inHg", "value": "30.05"},
+      "absolute": {"time": "2026-12-14 08:00:00", "unit": "inHg", "value": "29.90"}
+    }
+  }
+}

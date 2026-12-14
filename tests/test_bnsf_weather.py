@@ -2,6 +2,7 @@
 
 Mocks only. No live Sheets writes, no Drive calls, no live weather APIs.
 """
+import json
 import sys
 import unittest
 from datetime import datetime, timedelta
@@ -289,6 +290,90 @@ class WeatherFetchTests(unittest.TestCase):
                 obs = bw.fetch_weather(47.0, -120.5, session=mock.Mock())
         self.assertEqual(obs.source, "Open-Meteo")
         self.assertEqual(obs.temp_f, 20.0)
+
+
+class EcowittStationTests(unittest.TestCase):
+    def setUp(self):
+        fixture = Path(__file__).resolve().parent / "fixtures" / "ecowitt_heli2.json"
+        self.payload = json.loads(fixture.read_text())
+        self.secrets = {
+            "ECOWITT_APPLICATION_KEY": "paste-application-key",
+            "ECOWITT_API_KEY": "paste-api-key",
+        }
+
+    def test_compass_and_truck_heading(self):
+        self.assertEqual(bw.degrees_to_compass16(0), "N")
+        self.assertEqual(bw.degrees_to_compass16(90), "E")
+        self.assertEqual(bw.degrees_to_compass16(180), "S")
+        self.assertEqual(bw.degrees_to_compass16(270), "W")
+        self.assertEqual(bw.apply_truck_heading(90, 0), 90.0)
+        self.assertEqual(bw.apply_truck_heading(90, 270), 0.0)
+        self.assertEqual(bw.apply_truck_heading(350, 20), 10.0)
+        self.assertEqual(bw.degrees_to_compass16(bw.apply_truck_heading(90, 0)), "E")
+        self.assertEqual(bw.degrees_to_compass16(bw.apply_truck_heading(90, 90)), "S")
+
+    def test_parse_uses_ten_minute_direction_then_instant(self):
+        obs = bw.parse_ecowitt_payload(self.payload, truck_heading=0)
+        self.assertEqual(obs.temp_f, 42.5)
+        self.assertEqual(obs.humidity, 61.0)
+        self.assertEqual(obs.wind_mph, 8.2)
+        self.assertEqual(obs.gust_mph, 14.0)
+        self.assertEqual(obs.wind_degrees, 90.0)
+        self.assertEqual(obs.wind_dir, "E")
+        self.assertEqual(obs.observed_at, "2026-12-14 08:00:00")
+        self.assertEqual(obs.station, "Heli2")
+        turned = bw.parse_ecowitt_payload(self.payload, truck_heading=90)
+        self.assertEqual(turned.wind_degrees, 180.0)
+        self.assertEqual(turned.wind_dir, "S")
+        instant = json.loads(json.dumps(self.payload))
+        del instant["data"]["wind"]["10_minute_average_wind_direction"]
+        fallback = bw.parse_ecowitt_payload(instant, truck_heading=0)
+        self.assertEqual(fallback.wind_degrees, 180.0)
+        self.assertEqual(fallback.wind_dir, "S")
+
+    def test_stale_after_fifteen_minutes(self):
+        when = datetime(2026, 12, 14, 8, 10, tzinfo=PT)
+        self.assertFalse(bw.ecowitt_is_stale("2026-12-14 08:00:00", now=when))
+        later = datetime(2026, 12, 14, 8, 16, tzinfo=PT)
+        self.assertTrue(bw.ecowitt_is_stale("2026-12-14 08:00:00", now=later))
+
+    def test_missing_keys_fall_back_and_mac_defaults(self):
+        self.assertIsNone(bw.ecowitt_credentials({}))
+        self.assertIsNone(bw.ecowitt_credentials({"ECOWITT_APPLICATION_KEY": "only-one"}))
+        creds = bw.ecowitt_credentials(self.secrets)
+        self.assertEqual(creds["mac"], "7C:D5:44:13:FF:0B")
+        self.assertNotIn("paste-api-key", str(bw.ECOWITT_MAC_DEFAULT))
+        nearest = bw.WeatherObs(source="NWS", source_label="NWS TEST", temp_f=50.0)
+        obs, note = bw.resolve_bnsf_weather(
+            47.0, -120.5, bw.ECOWITT_SOURCE, {}, weather_fn=lambda lat, lon, session=None: nearest,
+        )
+        self.assertEqual(obs.source, "NWS")
+        self.assertIn("not set", note)
+
+    def test_fetch_caches_and_timeout_does_not_include_keys(self):
+        import requests
+        session = mock.Mock()
+        response = mock.Mock()
+        response.raise_for_status = mock.Mock()
+        response.json.return_value = self.payload
+        session.get.return_value = response
+        cache = {}
+        first = bw.fetch_ecowitt(self.secrets, session=session, truck_heading=0, cache=cache)
+        second = bw.fetch_ecowitt(self.secrets, session=session, truck_heading=90, cache=cache)
+        self.assertEqual(session.get.call_count, 1)
+        self.assertEqual(first.wind_dir, "E")
+        self.assertEqual(second.wind_dir, "S")
+        params = session.get.call_args.kwargs["params"]
+        self.assertEqual(params["call_back"], "all")
+        self.assertEqual(params["temp_unitid"], 2)
+        self.assertEqual(params["wind_speed_unitid"], 9)
+        self.assertEqual(params["mac"], "7C:D5:44:13:FF:0B")
+        session.get.side_effect = requests.Timeout("timed out")
+        with self.assertRaises(RuntimeError) as raised:
+            bw.fetch_ecowitt(self.secrets, session=session, cache={})
+        self.assertIn("Timeout", str(raised.exception))
+        self.assertNotIn("paste-api-key", str(raised.exception))
+        self.assertNotIn("paste-application-key", str(raised.exception))
 
 
 class DueBannerTests(unittest.TestCase):

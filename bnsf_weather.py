@@ -11,6 +11,7 @@ import gzip
 import json
 import math
 import re
+import time
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -45,6 +46,7 @@ BNSF_WEATHER_COLUMNS = [
     "Wind (mph)",
     "Gust (mph)",
     "Temperature (F)",
+    "Humidity (%)",
     "Sky condition",
     "Precipitation",
     "Notes",
@@ -57,6 +59,13 @@ MAX_SEGMENT_MI = 2.5
 NWS_USER_AGENT = "CVHAPP (Central Valley Helicopters; https://github.com/Clineair/CVHAPP)"
 NWS_TIMEOUT = 8
 OPEN_METEO_URL = "https://api.open-meteo.com/v1/forecast"
+ECOWITT_URL = "https://api.ecowitt.net/api/v3/device/real_time"
+ECOWITT_MAC_DEFAULT = "7C:D5:44:13:FF:0B"
+ECOWITT_CACHE_SECONDS = 60
+ECOWITT_STALE = timedelta(minutes=15)
+ECOWITT_SOURCE = "Heli2 mixtruck station (Ecowitt)"
+NEAREST_SOURCE = "Nearest weather (NWS)"
+_ECOWITT_CACHE = {}
 COMPASS_16 = (
     "N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE",
     "S", "SSW", "SW", "WSW", "W", "WNW", "NW", "NNW",
@@ -84,6 +93,7 @@ EDITABLE_FIELDS = (
     "Wind (mph)",
     "Gust (mph)",
     "Temperature (F)",
+    "Humidity (%)",
     "Sky condition",
     "Precipitation",
     "Notes",
@@ -245,6 +255,7 @@ class WeatherObs:
     wind_mph: float | None = None
     gust_mph: float | None = None
     temp_f: float | None = None
+    humidity: float | None = None
     sky_condition: str = ""
     precipitation: str = ""
     observed_at: str = ""
@@ -722,6 +733,228 @@ def fetch_weather(lat, lon, session=None):
         raise
 
 
+def _secret_value(secrets, name):
+    """Read one secret. Missing, blank, or unreadable secrets stay blank. Never logs the value."""
+    if secrets is None or not name:
+        return ""
+    try:
+        if name in secrets:
+            return _cell(secrets.get(name) if hasattr(secrets, "get") else secrets[name])
+    except Exception:
+        pass
+    try:
+        return _cell(getattr(secrets, name, ""))
+    except Exception:
+        return ""
+
+
+def ecowitt_credentials(secrets):
+    """Application key, API key, and Heli2 MAC. None when the two keys are missing.
+
+    ECOWITT_MAC_HELI2 falls back to the known Heli2 hub when that secret is blank.
+    """
+    application_key = _secret_value(secrets, "ECOWITT_APPLICATION_KEY")
+    api_key = _secret_value(secrets, "ECOWITT_API_KEY")
+    if not application_key or not api_key:
+        return None
+    mac = _secret_value(secrets, "ECOWITT_MAC_HELI2") or ECOWITT_MAC_DEFAULT
+    return {
+        "application_key": application_key,
+        "api_key": api_key,
+        "mac": mac,
+    }
+
+
+def _metric_value(metric):
+    """Ecowitt readings are strings, usually under a value key."""
+    if isinstance(metric, dict):
+        raw = metric.get("value")
+    else:
+        raw = metric
+    text = _cell(raw)
+    if not text:
+        return None
+    try:
+        return float(text)
+    except ValueError:
+        return None
+
+
+def _metric_time(metric):
+    if isinstance(metric, dict):
+        return _cell(metric.get("time"))
+    return ""
+
+
+def apply_truck_heading(degrees, truck_heading=0):
+    """Add the truck's true heading to the sensor direction, then wrap to 0–359.
+
+    The sensor's N mark faces the truck's front. A heading of 0 means that
+    mark is pointed true north, so the reported direction is used as-is.
+    """
+    if degrees is None:
+        return None
+    try:
+        heading = float(truck_heading or 0)
+        reported = float(degrees)
+    except (TypeError, ValueError):
+        return None
+    return (reported + heading) % 360.0
+
+
+def parse_ecowitt_time(value):
+    text = _cell(value)
+    if not text:
+        return None
+    for fmt, size in (("%Y-%m-%d %H:%M:%S", 19), ("%Y-%m-%d %H:%M", 16)):
+        try:
+            return datetime.strptime(text[:size], fmt).replace(tzinfo=PACIFIC)
+        except ValueError:
+            continue
+    return None
+
+
+def ecowitt_is_stale(observed_at, now=None):
+    """True when the station time is more than 15 minutes before now."""
+    stamp = observed_at if isinstance(observed_at, datetime) else parse_ecowitt_time(observed_at)
+    if stamp is None:
+        return False
+    now = _as_pacific(now)
+    return now - stamp > ECOWITT_STALE
+
+
+def parse_ecowitt_payload(payload, truck_heading=0, now=None):
+    """Turn one Ecowitt real_time body into a weather observation.
+
+    Direction uses the 10-minute average, then the instant direction.
+    Truck heading is added before the compass label.
+    """
+    payload = payload or {}
+    code = payload.get("code")
+    if code not in (0, "0"):
+        raise ValueError(_cell(payload.get("msg")) or "Ecowitt did not return weather")
+    data = payload.get("data") or {}
+    outdoor = data.get("outdoor") or {}
+    wind = data.get("wind") or outdoor.get("wind") or {}
+    temp_metric = outdoor.get("temperature")
+    humidity_metric = outdoor.get("humidity")
+    speed_metric = wind.get("wind_speed")
+    gust_metric = wind.get("wind_gust")
+    average_dir = wind.get("10_minute_average_wind_direction")
+    instant_dir = wind.get("wind_direction")
+    direction = _metric_value(average_dir)
+    if direction is None:
+        direction = _metric_value(instant_dir)
+    adjusted = apply_truck_heading(direction, truck_heading)
+    speed = _metric_value(speed_metric)
+    gust = _metric_value(gust_metric)
+    temp_f = _metric_value(temp_metric)
+    humidity = _metric_value(humidity_metric)
+    if speed is not None:
+        speed = round(speed, 1)
+    if gust is not None:
+        gust = round(gust, 1)
+    if temp_f is not None:
+        temp_f = round(temp_f, 1)
+    if humidity is not None:
+        humidity = round(humidity, 1)
+    observed = (
+        _metric_time(average_dir)
+        or _metric_time(temp_metric)
+        or _metric_time(speed_metric)
+        or _cell(data.get("time"))
+    )
+    label = ECOWITT_SOURCE
+    if observed:
+        label += ", reported " + observed
+    return WeatherObs(
+        source="Ecowitt",
+        source_label=label,
+        station="Heli2",
+        station_name="Heli2 mixtruck",
+        wind_dir=wind_label(adjusted, speed),
+        wind_degrees=None if adjusted is None else float(adjusted),
+        wind_mph=speed,
+        gust_mph=gust,
+        temp_f=temp_f,
+        humidity=humidity,
+        observed_at=observed,
+    )
+
+
+def fetch_ecowitt(secrets, session=None, truck_heading=0, now=None, cache=None):
+    """Live Heli2 reading. Results are reused for about 60 seconds.
+
+    Raises on timeout or a bad response. Does not include secret values in errors.
+    """
+    creds = ecowitt_credentials(secrets)
+    if creds is None:
+        raise ValueError("Heli2 station keys are not set")
+    store = _ECOWITT_CACHE if cache is None else cache
+    clock = time.time()
+    entry = store.get("entry")
+    payload = None
+    if entry and clock < entry.get("expires", 0) and entry.get("payload") is not None:
+        payload = entry["payload"]
+    else:
+        client = session or requests
+        try:
+            response = client.get(
+                ECOWITT_URL,
+                params={
+                    "application_key": creds["application_key"],
+                    "api_key": creds["api_key"],
+                    "mac": creds["mac"],
+                    "call_back": "all",
+                    "temp_unitid": 2,
+                    "wind_speed_unitid": 9,
+                },
+                timeout=NWS_TIMEOUT,
+                headers={"User-Agent": NWS_USER_AGENT, "Accept": "application/json"},
+            )
+            response.raise_for_status()
+            payload = response.json()
+        except Exception as exc:
+            raise RuntimeError("Heli2 station could not be read (%s)" % type(exc).__name__) from exc
+        store["entry"] = {"expires": clock + ECOWITT_CACHE_SECONDS, "payload": payload}
+    return parse_ecowitt_payload(payload, truck_heading=truck_heading, now=now)
+
+
+def resolve_bnsf_weather(lat, lon, source, secrets, truck_heading=0, session=None, weather_fn=None, now=None, cache=None):
+    """Ecowitt when that source is chosen and configured; otherwise nearest weather.
+
+    A missing key or a station error keeps the existing NWS / Open-Meteo path.
+    Returns (observation or None, note).
+    """
+    chosen = _cell(source) or NEAREST_SOURCE
+    note = ""
+    if chosen == ECOWITT_SOURCE:
+        if ecowitt_credentials(secrets) is None:
+            note = "Heli2 station keys are not set. Using the nearest weather instead."
+        else:
+            try:
+                return fetch_ecowitt(
+                    secrets, session=session, truck_heading=truck_heading, now=now, cache=cache,
+                ), ""
+            except Exception as exc:
+                note = str(exc) if _cell(str(exc)) else "Heli2 station could not be read. Using the nearest weather instead."
+                if "key" in note.lower() and "not set" not in note.lower():
+                    note = "Heli2 station could not be read. Using the nearest weather instead."
+    if lat is None or lon is None:
+        return None, note
+    fetch = weather_fn or fetch_weather
+    return fetch(lat, lon, session=session), note
+
+
+def runtime_secrets():
+    """Streamlit secrets when the app is running. None when they cannot be read."""
+    try:
+        import streamlit as st
+        return st.secrets
+    except Exception:
+        return None
+
+
 def parse_sheet_timestamp(value, tz=PACIFIC):
     text = _cell(value)
     if not text:
@@ -824,7 +1057,7 @@ def due_status(records, pilot, now=None):
 
 def _normalize_for_compare(field, value):
     text = _cell(value)
-    if field in {"Mile marker", "Latitude", "Longitude", "Wind degrees", "Wind (mph)", "Gust (mph)", "Temperature (F)", "Station distance (mi)", "Distance to track (mi)"}:
+    if field in {"Mile marker", "Latitude", "Longitude", "Wind degrees", "Wind (mph)", "Gust (mph)", "Temperature (F)", "Humidity (%)", "Station distance (mi)", "Distance to track (mi)"}:
         if text == "":
             return ""
         try:
@@ -870,6 +1103,8 @@ def build_preview(pilot, aircraft, fix=None, weather=None, notes=""):
         preview["Wind (mph)"] = format_mph(weather.wind_mph)
         preview["Gust (mph)"] = format_mph(weather.gust_mph)
         preview["Temperature (F)"] = format_temp_f(weather.temp_f)
+        if weather.humidity is not None:
+            preview["Humidity (%)"] = format_mph(weather.humidity)
         preview["Sky condition"] = _cell(weather.sky_condition)
         preview["Precipitation"] = _cell(weather.precipitation)
     return preview
@@ -1112,6 +1347,31 @@ def render_bnsf_ops(default_pilot="", default_aircraft="", pilots=None, aircraft
     import bnsf_daily_report
     bnsf_daily_report.render_ops_clocks(pilot, now=now)
 
+    secrets = runtime_secrets()
+    heli2_ready = ecowitt_credentials(secrets) is not None
+    source_choices = [ECOWITT_SOURCE, NEAREST_SOURCE] if heli2_ready else [NEAREST_SOURCE, ECOWITT_SOURCE]
+    if "bnsf_weather_source" not in st.session_state or st.session_state.get("bnsf_weather_source") not in source_choices:
+        st.session_state.bnsf_weather_source = ECOWITT_SOURCE if heli2_ready else NEAREST_SOURCE
+    st.radio(
+        "Weather source",
+        source_choices,
+        key="bnsf_weather_source",
+        horizontal=True,
+    )
+    if not heli2_ready:
+        st.caption("Heli2 station keys are not set. Using the nearest weather instead.")
+    if st.session_state.get("bnsf_weather_source") == ECOWITT_SOURCE:
+        if "bnsf_truck_heading" not in st.session_state:
+            st.session_state.bnsf_truck_heading = 0
+        st.number_input(
+            "Truck heading (degrees true)",
+            min_value=0,
+            max_value=359,
+            step=1,
+            key="bnsf_truck_heading",
+        )
+        st.caption("0 means the sensor N is pointed true north.")
+
     if st.button("Log weather", key="bnsf_log_weather", type="primary", use_container_width=True):
         st.session_state.bnsf_weather_logging = True
         st.session_state.pop("bnsf_weather_preview", None)
@@ -1146,28 +1406,54 @@ def render_bnsf_ops(default_pilot="", default_aircraft="", pilots=None, aircraft
                 fix = locate_milepost(coords[0], coords[1])
             except Exception as exc:
                 st.warning("Could not match a milepost (%s). Enter it by hand." % exc)
-            try:
-                fetch = weather_fn or fetch_weather
-                weather = fetch(coords[0], coords[1])
-            except Exception as exc:
-                weather_error = exc
+        try:
+            weather, weather_note = resolve_bnsf_weather(
+                coords[0] if coords else None,
+                coords[1] if coords else None,
+                st.session_state.get("bnsf_weather_source"),
+                secrets,
+                truck_heading=st.session_state.get("bnsf_truck_heading") or 0,
+                weather_fn=weather_fn,
+                now=now,
+            )
+            if weather_note:
+                st.session_state.bnsf_weather_source_note = weather_note
+            else:
+                st.session_state.pop("bnsf_weather_source_note", None)
+        except Exception as exc:
+            weather_error = exc
         preview = build_preview(pilot, chosen_aircraft, fix=fix, weather=weather)
         if weather_error:
             preview["Notes"] = ""
             st.session_state.bnsf_weather_weather_error = str(weather_error)
         else:
             st.session_state.pop("bnsf_weather_weather_error", None)
+        if weather is not None and weather.source == "Ecowitt" and weather.observed_at:
+            st.session_state.bnsf_weather_reported_at = weather.observed_at
+            if ecowitt_is_stale(weather.observed_at, now=now):
+                st.session_state.bnsf_weather_stale = weather.observed_at
+            else:
+                st.session_state.pop("bnsf_weather_stale", None)
+        else:
+            st.session_state.pop("bnsf_weather_reported_at", None)
+            st.session_state.pop("bnsf_weather_stale", None)
         st.session_state.bnsf_weather_preview = preview
         st.session_state.bnsf_weather_original = dict(preview)
         st.rerun()
 
     if "bnsf_weather_preview" in st.session_state:
 
+        if st.session_state.get("bnsf_weather_source_note"):
+            st.warning(st.session_state.bnsf_weather_source_note)
         if st.session_state.get("bnsf_weather_weather_error"):
             st.warning(
                 "Weather could not be fetched automatically (%s). Enter wind and temperature by hand."
                 % st.session_state.bnsf_weather_weather_error
             )
+        if st.session_state.get("bnsf_weather_reported_at"):
+            st.caption("Station reported at " + st.session_state.bnsf_weather_reported_at + ".")
+        if st.session_state.get("bnsf_weather_stale"):
+            st.warning("Heli2 station data is older than 15 minutes.")
 
         st.markdown("**Check or edit this weather log**")
         st.caption("Every field can be changed before you save. Fields you change are marked as edited by hand.")
@@ -1235,6 +1521,7 @@ def render_bnsf_ops(default_pilot="", default_aircraft="", pilots=None, aircraft
             gust_mph = st.text_input("Gust (mph)", value=preview.get("Gust (mph)", ""), key="bnsf_form_gust")
         with w3:
             temp_f = st.text_input("Temperature (F)", value=preview.get("Temperature (F)", ""), key="bnsf_form_temp")
+        humidity = st.text_input("Humidity (%)", value=preview.get("Humidity (%)", ""), key="bnsf_form_humidity")
         wind_degrees = st.text_input("Wind degrees", value=preview.get("Wind degrees", ""), key="bnsf_form_wind_deg")
         source = st.text_input("Weather source", value=preview.get("Weather source", ""), key="bnsf_form_source")
         s1, s2 = st.columns(2)
@@ -1268,6 +1555,7 @@ def render_bnsf_ops(default_pilot="", default_aircraft="", pilots=None, aircraft
             "Wind (mph)": _cell(wind_mph),
             "Gust (mph)": _cell(gust_mph),
             "Temperature (F)": _cell(temp_f),
+            "Humidity (%)": _cell(humidity),
             "Sky condition": _cell(sky),
             "Precipitation": _cell(precip),
             "Notes": _cell(notes),
@@ -1286,6 +1574,9 @@ def render_bnsf_ops(default_pilot="", default_aircraft="", pilots=None, aircraft
                     "bnsf_weather_original",
                     "bnsf_weather_skip_gps",
                     "bnsf_weather_weather_error",
+                    "bnsf_weather_source_note",
+                    "bnsf_weather_reported_at",
+                    "bnsf_weather_stale",
                 ):
                     st.session_state.pop(key, None)
                 st.rerun()
