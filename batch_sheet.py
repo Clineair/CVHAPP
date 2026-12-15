@@ -733,15 +733,48 @@ def drive_summary(drive_name, registration):
     )
 
 
+# Page chrome. Clearing a batch must not reset the mixtruck, the driver, or close the page.
+_BATCH_CLEAR_KEEP = ("batch_sheet_drive", "batch_sheet_driver", "batch_sheet_uploader_gen")
+
+
+def batch_uploader_key(state, kind):
+    """Uploader widget key. The generation changes when the batch is cleared."""
+    gen = int((state or {}).get("batch_sheet_uploader_gen") or 0)
+    return f"batch_sheet_{kind}_{gen}"
+
+
+def clear_batch_state(state):
+    """Drop the loaded batch, its sheet, and the form widgets. Leave the page open."""
+    gen = int(state.get("batch_sheet_uploader_gen") or 0) + 1
+    keep = set(_BATCH_CLEAR_KEEP)
+    for key in list(state.keys()):
+        if not isinstance(key, str) or key in keep:
+            continue
+        if key.startswith("batch_sheet_") or key.startswith("bs_") or key in ("fpo_session", "inventory_pending_jobs"):
+            state.pop(key, None)
+    state["batch_sheet_uploader_gen"] = gen
+    state["batch_sheet_just_cleared"] = True
+
+
 def render_batch_sheet_panel(drive_name, registration, driver=""):
     """Pilot panel: Loading Sheets PDF first, then the editable mix form."""
     import streamlit as st
 
-    upload = st.file_uploader(
-        "Upload FPO Loading Sheets PDF",
-        type=["pdf"],
-        key="batch_sheet_loading_pdf",
-    )
+    if st.session_state.pop("batch_sheet_just_cleared", False):
+        st.success("Batch cleared")
+        st.toast("Batch cleared")
+    upload_col, clear_col = st.columns([3, 1], vertical_alignment="bottom")
+    with upload_col:
+        upload = st.file_uploader(
+            "Upload FPO Loading Sheets PDF",
+            type=["pdf"],
+            key=batch_uploader_key(st.session_state, "loading_pdf"),
+        )
+    with clear_col:
+        if st.session_state.get("batch_sheet_jobs"):
+            if st.button("Clear batch", key="batch_sheet_clear", use_container_width=True):
+                clear_batch_state(st.session_state)
+                st.rerun()
     st.caption("In FPO open the batch, tap Loading Sheets, then upload that PDF here.")
     if upload is not None:
         token = (upload.name, getattr(upload, "size", None))
@@ -977,7 +1010,9 @@ def _store_jobs(jobs, batch_number):
 def _manual_entry():
     import streamlit as st
     st.caption("Paste from a spreadsheet into the table, or upload a CSV. Products look like Patriot (0.1 ounces); Stinger (10.549 flozs).")
-    upload = st.file_uploader("Upload a CSV", type=["csv", "txt"], key="batch_sheet_upload")
+    upload = st.file_uploader(
+        "Upload a CSV", type=["csv", "txt"], key=batch_uploader_key(st.session_state, "upload"),
+    )
     if upload is not None:
         token = (upload.name, getattr(upload, "size", None))
         if st.session_state.get("batch_sheet_upload_token") != token:
