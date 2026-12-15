@@ -24,6 +24,15 @@ opens only that employee's receipts.
    period, last pay period, or all time: for each job, one line per expense
    type, then a job subtotal, then an all-jobs total.
 
+## Aircraft on an equipment receipt
+
+The Equipment category lists **Aircraft** first, then **Ground equipment**.
+The aircraft are the tails from `flight_time.FLIGHT_AIRCRAFT`, plus any
+weight-and-balance registration that is not already in that list. Today that
+is N893PC, N480ML, and N480MT. A tail that is not in those lists is not added.
+An older share such as `N480ML=33.44` checks that aircraft when the receipt
+is edited. Share totals are unchanged.
+
 ## If the phone reloads
 
 The open page is kept in the address (`?page=employees&who=...&section=receipts`).

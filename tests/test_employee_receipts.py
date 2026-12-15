@@ -846,6 +846,24 @@ class CategoryAndIftaTests(unittest.TestCase):
         )
         self.assertEqual(er.equipment_names_from_records([], fallback=["Heli1", "Ram"]), ["Heli1", "Ram"])
 
+    def test_aircraft_section_uses_the_active_tails_and_keeps_old_shares(self):
+        import flight_time
+        tails = er.receipt_aircraft_names(list(flight_time.FLIGHT_AIRCRAFT) + ["N893PC – Robinson R44"])
+        self.assertEqual(tails, ["N893PC", "N480ML", "N480MT"])
+        self.assertNotIn("N911WF", tails)
+        self.assertNotIn("N8619A", tails)
+        self.assertNotIn("N877DR", tails)
+        self.assertEqual(er.receipt_aircraft_names(["N893PC – Robinson R44 Raven II (SN 14940)"]), ["N893PC"])
+        aircraft, ground = er.group_receipt_equipment(
+            ["Heli1", "Ram", "N480ML"], tails, extra=[("N480ML", 33.44), ("Old Truck", 5)],
+        )
+        self.assertEqual(aircraft, ["N893PC", "N480ML", "N480MT"])
+        self.assertEqual(ground, ["Heli1", "Ram", "Old Truck"])
+        self.assertEqual(er.parse_equipment_shares("N480ML=33.44"), [("N480ML", 33.44)])
+        self.assertEqual(er.equipment_share_remaining("33.44", [("N480ML", "33.44")]), 0.0)
+        saved = er.format_equipment_shares([("N480ML", "33.44"), ("Ram", "10")])
+        self.assertEqual(saved, "N480ML=33.44; Ram=10.00")
+
     def test_equipment_allocation_requires_unit_and_purpose_but_not_a_zero_remainder(self):
         f = {"date": "2026-11-18", "amount": "30.00", "purpose": "parts"}
         self.assertIn("Choose at least one piece of equipment.", er.validate_receipt_allocation(f, "Equipment"))

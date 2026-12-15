@@ -1046,6 +1046,59 @@ def equipment_names_from_records(records, is_active=None, fallback=None):
     return names
 
 
+def receipt_aircraft_names(registrations):
+    """Tail numbers from the app's aircraft lists, in that order.
+
+    A FRAT label such as 'N893PC – Robinson R44' keeps the tail. Blank and
+    repeated names are dropped. This does not add a tail that is not passed in.
+    """
+    names = []
+    for item in registrations or []:
+        text = _cell(item)
+        if "–" in text:
+            text = text.split("–", 1)[0]
+        elif " - " in text:
+            text = text.split(" - ", 1)[0]
+        text = text.strip()
+        token = text.split()[0] if text else ""
+        if token and token not in names:
+            names.append(token)
+    return names
+
+
+def group_receipt_equipment(ground, aircraft, extra=()):
+    """(aircraft names, ground names). A tail is not repeated under ground equipment.
+
+    extra is stored shares from an older row, such as ('N480ML', 33.44). A tail
+    that is already an aircraft stays in that section. Anything else is appended
+    to ground equipment so the old row can still be edited.
+    """
+    aircraft_names = []
+    seen_air = set()
+    for name in aircraft or []:
+        name = _cell(name)
+        key = name.upper()
+        if name and key not in seen_air:
+            seen_air.add(key)
+            aircraft_names.append(name)
+    ground_names = []
+    seen_ground = set()
+    extras = []
+    for item in extra or []:
+        if isinstance(item, (list, tuple)) and item:
+            extras.append(item[0])
+        else:
+            extras.append(item)
+    for name in list(ground or []) + extras:
+        name = _cell(name)
+        key = name.upper()
+        if not name or key in seen_air or key in seen_ground:
+            continue
+        seen_ground.add(key)
+        ground_names.append(name)
+    return aircraft_names, ground_names
+
+
 def format_equipment_shares(shares, credit=False):
     """Store allocations as 'Ram=20.00; PW=10.00'. A credit stores negative shares."""
     parts = []
