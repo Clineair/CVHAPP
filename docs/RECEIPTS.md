@@ -24,6 +24,17 @@ opens only that employee's receipts.
    period, last pay period, or all time: for each job, one line per expense
    type, then a job subtotal, then an all-jobs total.
 
+## Credits and refunds
+
+Check **This is a credit / refund** and type the amount as a positive number,
+for example `25.00`. The Receipts row stores that as a negative Amount
+(`-25.00`). Lists, the office summary, equipment shares, and the receipts
+summary email show it as `-$25.00 credit`. Totals subtract credits from
+charges. Zero is still rejected, and typing a minus sign in the amount box is
+still rejected. A fuel credit subtracts IFTA gallons only when gallons were
+entered. The photo is optional the same way it is for any other receipt,
+including **No receipt copy**.
+
 ## Menus
 
 `employee_receipts.RECEIPT_JOBS` and `employee_receipts.RECEIPT_EXPENSE_TYPES`

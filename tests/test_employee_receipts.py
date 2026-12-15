@@ -183,7 +183,9 @@ class ParseTests(unittest.TestCase):
     def test_amounts(self):
         self.assertEqual(er.parse_amount("$1,234.5"), 1234.5)
         self.assertEqual(er.format_amount("12"), "12.00")
-        self.assertIsNone(er.parse_amount("-4"))
+        self.assertEqual(er.parse_amount("-4"), -4.0)
+        self.assertEqual(er.format_money("-25"), "-$25.00")
+        self.assertEqual(er.format_receipt_amount("-25"), "-$25.00 credit")
         self.assertIsNone(er.parse_amount("abc"))
         self.assertIsNone(er.parse_amount(True))
 
@@ -986,6 +988,52 @@ class CategoryAndIftaTests(unittest.TestCase):
         self.assertEqual(er.find_gallons("UNLEADED 18.2 GAL @ 3.359"), 18.2)
         self.assertEqual(er.find_gallons("Gallons purchased: 12.5"), 12.5)
         self.assertIsNone(er.find_gallons("TOTAL $61.12"))
+
+    def test_credit_is_saved_negative_and_nets_against_charges(self):
+        fields = {"date": "2026-11-18", "amount": "25", "purpose": "returned filter", "credit": True}
+        self.assertEqual(er.validate_receipt(fields), [])
+        self.assertIn("Enter the amount", "".join(er.validate_receipt(dict(fields, amount="0"))))
+        self.assertIn("Enter the amount", "".join(er.validate_receipt(dict(fields, amount="-25", credit=False))))
+        rec = er.build_receipt_record("A", fields, "Shop Supplies")
+        self.assertEqual(rec["Amount"], "-25.00")
+        self.assertTrue(er.receipt_is_credit(rec))
+        self.assertEqual(er.format_receipt_amount(rec["Amount"]), "-$25.00 credit")
+        charge = er.build_receipt_record(
+            "A", {"date": "2026-11-18", "amount": "40", "purpose": "parts"}, "Shop Supplies",
+        )
+        self.assertEqual(er.grand_total([charge, rec]), 15.0)
+        for row in (charge, rec):
+            row["Saved At"] = "2026-12-15 10:00:00 PST"
+        summary = er.build_summary([charge, rec], date(2026, 12, 1), date(2026, 12, 31))
+        text = er.summary_text(summary)
+        self.assertIn("-$25.00 credit", text)
+        self.assertIn("Total: $15.00", text)
+        html = er.summary_html(summary)
+        self.assertIn("-$25.00 credit", html)
+
+    def test_credit_shares_and_fuel_gallons_are_negative_only_when_entered(self):
+        fields = {"date": "2026-11-18", "amount": "30", "purpose": "returned fuel", "credit": True}
+        rec = er.build_receipt_record(
+            "A", fields, "Equipment",
+            equipment_shares=[("Ram", 20), ("PW", 10)], equipment_purpose="Diesel Fuel",
+            ifta_state="WA", ifta_gallons="18.2",
+        )
+        self.assertEqual(rec["Equipment Shares"], "Ram=-20.00; PW=-10.00")
+        self.assertEqual(
+            er.equipment_share_remaining(rec["Amount"], er.parse_equipment_shares(rec["Equipment Shares"])),
+            0.0,
+        )
+        self.assertEqual(rec["IFTA Gallons"], "-18.2")
+        blank = er.build_receipt_record(
+            "A", fields, "Equipment",
+            equipment_shares=[("Ram", 30)], equipment_purpose="Parts",
+        )
+        self.assertEqual(blank["IFTA Gallons"], "")
+        charge = er.build_receipt_record(
+            "A", {"date": "2026-11-18", "amount": "40", "purpose": "fuel"}, "Fuel",
+            subcategory="Diesel", ifta_state="WA", ifta_gallons="20",
+        )
+        self.assertEqual(er.ifta_gallons_by_state([charge, rec])["WA"], 1.8)
 
 
 
