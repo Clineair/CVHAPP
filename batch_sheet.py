@@ -497,7 +497,7 @@ def plan_job(job, truck_name, max_load_gal, dry_note_already=False):
     return plan, dry_note_already
 
 
-def render_batch_sheet_html(mixtruck, aircraft, batch_number, jobs, logo_src="flaglogo.png", driver=""):
+def render_batch_sheet_html(mixtruck, aircraft, batch_number, jobs, logo_src="flaglogo.png", driver="", revised_at=""):
     """Approved one-page mix sheet. logo_src '' omits the image."""
     tail = tail_number(aircraft)
     max_load = max_load_for(aircraft)
@@ -530,6 +530,9 @@ def render_batch_sheet_html(mixtruck, aircraft, batch_number, jobs, logo_src="fl
     driver_name = str(driver or "").strip()
     if driver_name:
         lines.append(f'  <div class="meta">Driver: {escape(driver_name)}</div>')
+    revised = str(revised_at or "").strip()
+    if revised:
+        lines.append(f'  <div class="alert">Revised {escape(revised)}</div>')
     lines.extend([
         "</div>",
         _jobs_table(jobs, plans),

@@ -123,6 +123,10 @@ LOADED_COLUMNS = (
     "File hash",
     "Loaded at",
     "Jobs summary",
+    "Job status",
+    "GPA",
+    "Fields",
+    "Released usage",
 )
 SPRAY_TRUCKS = ("Heli2", "Heli3", "Heli4")
 
@@ -886,6 +890,12 @@ def snapshot_jobs(jobs, batch_number=""):
                 "provided_by": str(job.get("provided_by") or "").strip(),
                 "file_hash": str(job.get("file_hash") or "").strip(),
                 "loaded_at": str(job.get("loaded_at") or "").strip(),
+                "gpa": str(job.get("gpa") or "").strip(),
+                "fields_text": str(job.get("fields_text") or "").strip(),
+                "crop": str(job.get("crop") or "").strip(),
+                "pest": str(job.get("pest") or "").strip(),
+                "status": str(job.get("status") or "Active").strip() or "Active",
+                "released_usage_ids": list(job.get("released_usage_ids") or []),
             })
             continue
         parts = []
@@ -917,7 +927,10 @@ def sprayed_job_numbers(usages):
 
 def pending_jobs(jobs, usages):
     done = sprayed_job_numbers(usages)
-    return [job for job in jobs or [] if str(job.get("job_number") or "") not in done]
+    return [
+        job for job in jobs or []
+        if str(job.get("job_number") or "") not in done and not job_is_cancelled(job)
+    ]
 
 
 def last_spray_group(usages):
@@ -1713,6 +1726,15 @@ def _products_json(products):
     return json.dumps(_snapshot_products(products), separators=(",", ":"))
 
 
+def job_status(job):
+    text = str((job or {}).get("status") or "Active").strip()
+    return text or "Active"
+
+
+def job_is_cancelled(job):
+    return job_status(job).casefold() == "cancelled"
+
+
 def loaded_job_record(job, file_hash="", loaded_at=""):
     return {
         "Record": "job",
@@ -1727,6 +1749,10 @@ def loaded_job_record(job, file_hash="", loaded_at=""):
         "File hash": str(file_hash or job.get("file_hash") or "").strip(),
         "Loaded at": str(loaded_at or job.get("loaded_at") or "").strip(),
         "Jobs summary": "",
+        "Job status": job_status(job),
+        "GPA": str(job.get("gpa") or "").strip(),
+        "Fields": str(job.get("fields_text") or "").strip(),
+        "Released usage": ",".join(str(item) for item in (job.get("released_usage_ids") or []) if str(item).strip()),
     }
 
 
@@ -1794,8 +1820,403 @@ def jobs_from_loaded_records(records):
             "provided_by": str(record.get("Provided by") or "").strip(),
             "file_hash": str(record.get("File hash") or "").strip(),
             "loaded_at": str(record.get("Loaded at") or "").strip(),
+            "gpa": str(record.get("GPA") or "").strip(),
+            "fields_text": str(record.get("Fields") or "").strip(),
+            "status": str(record.get("Job status") or "Active").strip() or "Active",
+            "released_usage_ids": [
+                part.strip() for part in str(record.get("Released usage") or "").split(",") if part.strip()
+            ],
         })
     return unique_jobs(jobs)
+
+
+AUDIT_SHEET = "Inventory_Job_Audit"
+AUDIT_COLUMNS = (
+    "Entry ID",
+    "Timestamp",
+    "Who",
+    "Action",
+    "Batch #",
+    "Job #",
+    "Before",
+    "After",
+    "Inventory delta",
+)
+JOB_CHANGE_NOTE = (
+    "A sprayed job is what inventory subtracted. Cancelling it marks that spray undone, "
+    "so the product is on hand again at the mix site. A job that was delivered but not sprayed "
+    "was never subtracted, so the product stays on hand and is not added a second time."
+)
+
+
+def _find_loaded_job(jobs, job_number, batch_number=""):
+    number = str(job_number or "").strip()
+    batch = str(batch_number or "").strip()
+    for job in jobs or []:
+        if str(job.get("job_number") or "").strip() != number:
+            continue
+        if batch and str(job.get("batch_number") or "").strip() != batch:
+            continue
+        return job
+    return None
+
+
+def job_amount_text(job):
+    lines = products_needed(job)
+    if not lines:
+        return "none"
+    return "; ".join(item["product"] + " " + item["label"] for item in lines)
+
+
+def _usage_phrase(record):
+    return (
+        str(record.get("Product") or "").strip()
+        + " "
+        + str(record.get("Quantity") or "").strip()
+        + " "
+        + str(record.get("Unit") or "").strip()
+    ).strip()
+
+
+def active_usage_for_job(usages, job_number):
+    number = str(job_number or "").strip()
+    return [
+        record for record in usages or []
+        if usage_is_active(record) and str(record.get("Job #") or "").strip() == number
+    ]
+
+
+def on_hand_lines(deliveries, usages, pickups=None):
+    lines = []
+    for row in on_hand(deliveries, usages, pickups):
+        place = row.get("location") or ""
+        lines.append(row["vendor"] + " " + row["product"] + ": " + row["summary"] + ((" at " + place) if place else ""))
+    return lines
+
+
+def set_usage_status(spreadsheet, entry_ids, status):
+    """Set Status on these usage rows only. Returns the rows that changed."""
+    wanted = {str(item).strip() for item in (entry_ids or []) if str(item).strip()}
+    if not wanted:
+        return []
+    cached = _prepare_sheet(spreadsheet, USAGE_SHEET, USAGE_COLUMNS, 1)
+    ws = cached["ws"]
+
+    changed = []
+
+    def attempt():
+        values = _read_values(ws)
+        if not values:
+            return
+        header = [str(cell).strip() for cell in values[0]]
+        if "Status" not in header or "Entry ID" not in header:
+            raise RuntimeError("Inventory_Usage is missing Status or Entry ID.")
+        status_col = header.index("Status") + 1
+        id_index = header.index("Entry ID")
+        blocks = []
+        for row_number, row in enumerate(values[1:], start=2):
+            entry_id = row[id_index] if id_index < len(row) else ""
+            if str(entry_id).strip() not in wanted:
+                continue
+            record = {name: "" for name in USAGE_COLUMNS}
+            for index, name in enumerate(header):
+                if name:
+                    record[name] = str(row[index]).strip() if index < len(row) else ""
+            record["Status"] = status
+            changed.append(record)
+            blocks.append((row_number, status_col, [[status]]))
+        _write_blocks(ws, blocks)
+
+    sheets_io(attempt)
+    return changed
+
+
+def update_loaded_job(spreadsheet, job):
+    """Rewrite one loaded-job row in place. The row is kept."""
+    ensure_inventory_worksheet(spreadsheet, LOADED_SHEET, LOADED_COLUMNS)
+    cached = _prepare_sheet(spreadsheet, LOADED_SHEET, LOADED_COLUMNS, 1)
+    ws = cached["ws"]
+    number = str(job.get("job_number") or "").strip()
+    batch = str(job.get("batch_number") or "").strip()
+    record = loaded_job_record(job)
+    found = None
+
+    def attempt():
+        nonlocal found
+        values = _read_values(ws)
+        if not values:
+            return
+        header = [str(cell).strip() for cell in values[0]]
+        missing = [name for name in LOADED_COLUMNS if name not in header]
+        if missing:
+            header = list(header) + missing
+            _write_blocks(ws, [(1, 1, [header])])
+        job_at = header.index("Job #") if "Job #" in header else None
+        batch_at = header.index("Batch #") if "Batch #" in header else None
+        record_at = header.index("Record") if "Record" in header else None
+        if job_at is None:
+            return
+        for row_number, row in enumerate(values[1:], start=2):
+            kind = row[record_at] if record_at is not None and record_at < len(row) else "job"
+            if str(kind).strip() not in ("", "job"):
+                continue
+            if job_at >= len(row) or str(row[job_at]).strip() != number:
+                continue
+            if batch and batch_at is not None and batch_at < len(row) and str(row[batch_at]).strip() not in ("", batch):
+                continue
+            found = row_number
+        if found is not None:
+            _write_blocks(ws, [(found, 1, [_record_line(header, record)])])
+
+    sheets_io(attempt)
+    if found is None:
+        _commit_records(spreadsheet, LOADED_SHEET, LOADED_COLUMNS, [record])
+    return record
+
+
+def _audit_record(action, who, job, before, after, delta, when=None):
+    when = when or datetime.now(PACIFIC)
+    if not str(who or "").strip():
+        raise ValueError("Sign in with your PIN before changing a job.")
+    return {
+        "Entry ID": "AUD-" + uuid.uuid4().hex[:12],
+        "Timestamp": format_timestamp(when),
+        "Who": str(who).strip(),
+        "Action": action,
+        "Batch #": str(job.get("batch_number") or "").strip(),
+        "Job #": str(job.get("job_number") or "").strip(),
+        "Before": before,
+        "After": after,
+        "Inventory delta": delta,
+    }
+
+
+def save_job_audit(record, spreadsheet):
+    _commit_records(spreadsheet, AUDIT_SHEET, AUDIT_COLUMNS, [record])
+    return record
+
+
+def load_job_audit(spreadsheet):
+    return _load_tab(spreadsheet, AUDIT_SHEET, AUDIT_COLUMNS)
+
+
+def _sync_job_products(job, products, acres):
+    """Replace planned products. Stored gallons are cleared so the amount is rate times acres."""
+    rows = []
+    for product in products or []:
+        name = str(product.get("name") or "").strip()
+        if not name:
+            continue
+        rows.append({
+            "name": name,
+            "rate": str(product.get("rate") or "").strip(),
+            "unit": str(product.get("unit") or "").strip(),
+            "total_volume": "",
+            "total_unit": "",
+            "gallons": "",
+        })
+    if not rows:
+        raise ValueError("A job needs at least one product.")
+    if acres is not None and str(acres).strip() != "":
+        try:
+            acres_d = Decimal(str(acres))
+        except Exception as exc:
+            raise ValueError("Acres must be a number.") from exc
+        if acres_d <= 0:
+            raise ValueError("Acres must be greater than zero.")
+        job["acres"] = format_quantity(acres_d)
+    job["products"] = rows
+    parts = []
+    for product in rows:
+        if product["rate"] and product["unit"]:
+            parts.append(product["name"] + " (" + product["rate"] + " " + product["unit"] + ")")
+        else:
+            parts.append(product["name"])
+    job["products_text"] = "; ".join(parts)
+    return job
+
+
+def product_dicts_from_job(job):
+    products = _snapshot_products((job or {}).get("products"))
+    if products:
+        return products
+    import batch_sheet
+
+    rows = []
+    for product in batch_sheet.parse_products((job or {}).get("products_text") or ""):
+        rate = "" if product.rate_per_acre is None else format_quantity(product.rate_per_acre)
+        rows.append({
+            "name": product.name,
+            "rate": rate,
+            "unit": product.unit,
+            "total_volume": "",
+            "total_unit": "",
+            "gallons": "",
+        })
+    return rows
+
+
+def cancel_loaded_job(jobs, job_number, who, spreadsheet, batch_number="", when=None):
+    """Keep the job row and mark it cancelled.
+
+    Active spray rows for that job are marked Undone, which puts that product
+    back on hand. A job with no spray is not credited again.
+    """
+    job = _find_loaded_job(jobs, job_number, batch_number)
+    if job is None:
+        raise ValueError("Job " + str(job_number) + " is not on a loaded batch.")
+    if job_is_cancelled(job):
+        raise ValueError("Job " + str(job.get("job_number")) + " is already cancelled.")
+    when = when or datetime.now(PACIFIC)
+    before = job_amount_text(job)
+    usages = load_usage(spreadsheet)
+    active = active_usage_for_job(usages, job.get("job_number"))
+    released = set_usage_status(spreadsheet, [record.get("Entry ID") for record in active], "Undone")
+    job["status"] = "Cancelled"
+    job["released_usage_ids"] = [str(record.get("Entry ID") or "") for record in released if record.get("Entry ID")]
+    if released:
+        delta = "Returned to on hand: " + "; ".join(_usage_phrase(record) for record in released)
+    else:
+        delta = "No spray was on this job. Delivered product stays on hand."
+    update_loaded_job(spreadsheet, job)
+    audit = _audit_record("Cancel", who, job, before, "Cancelled. " + before, delta, when)
+    save_job_audit(audit, spreadsheet)
+    deliveries = load_deliveries(spreadsheet)
+    pickups = load_pickups(spreadsheet)
+    return {
+        "job": job,
+        "audit": audit,
+        "on_hand": on_hand_lines(deliveries, load_usage(spreadsheet), pickups),
+        "delta": delta,
+    }
+
+
+def undo_cancel_loaded_job(jobs, job_number, who, spreadsheet, batch_number="", when=None):
+    """Put a cancelled job back. Spray rows this cancel released become active again."""
+    job = _find_loaded_job(jobs, job_number, batch_number)
+    if job is None:
+        raise ValueError("Job " + str(job_number) + " is not on a loaded batch.")
+    if not job_is_cancelled(job):
+        raise ValueError("Job " + str(job.get("job_number")) + " is not cancelled.")
+    when = when or datetime.now(PACIFIC)
+    before = "Cancelled. " + job_amount_text(job)
+    ids = list(job.get("released_usage_ids") or [])
+    restored = set_usage_status(spreadsheet, ids, "Active")
+    job["status"] = "Active"
+    job["released_usage_ids"] = []
+    if restored:
+        delta = "Deducted again: " + "; ".join(_usage_phrase(record) for record in restored)
+    else:
+        delta = "No spray was restored."
+    update_loaded_job(spreadsheet, job)
+    audit = _audit_record("Undo cancel", who, job, before, job_amount_text(job), delta, when)
+    save_job_audit(audit, spreadsheet)
+    deliveries = load_deliveries(spreadsheet)
+    pickups = load_pickups(spreadsheet)
+    return {
+        "job": job,
+        "audit": audit,
+        "on_hand": on_hand_lines(deliveries, load_usage(spreadsheet), pickups),
+        "delta": delta,
+        "warnings": negative_warnings(deliveries, load_usage(spreadsheet), [], pickups) if restored else [],
+    }
+
+
+def edit_loaded_job(jobs, job_number, who, spreadsheet, acres=None, products=None, batch_number="", when=None):
+    """Change products, rate, or acres. Sprayed inventory moves by the difference only."""
+    job = _find_loaded_job(jobs, job_number, batch_number)
+    if job is None:
+        raise ValueError("Job " + str(job_number) + " is not on a loaded batch.")
+    if job_is_cancelled(job):
+        raise ValueError("Undo the cancel before editing job " + str(job.get("job_number")) + ".")
+    when = when or datetime.now(PACIFIC)
+    before = job_amount_text(job)
+    _sync_job_products(job, products if products is not None else product_dicts_from_job(job), acres)
+    after = job_amount_text(job)
+    usages = load_usage(spreadsheet)
+    active = active_usage_for_job(usages, job.get("job_number"))
+    warnings = []
+    if active:
+        vendors = {}
+        for record in active:
+            vendors[record.get("Product") or ""] = record.get("Vendor") or ""
+        fallback = next((record.get("Vendor") for record in active if record.get("Vendor")), "")
+        truck = active[0].get("Truck") or ""
+        driver = active[0].get("Driver") or ""
+        chosen = {}
+        for item in spray_amounts(job.get("products_text"), job.get("acres") or "0"):
+            chosen[item["product"]] = vendors.get(item["product"]) or fallback
+        new_rows = spray_usage_rows(
+            job, job.get("acres") or "0", truck, driver, vendors=chosen, when=when,
+        )
+        deliveries = load_deliveries(spreadsheet)
+        pickups = load_pickups(spreadsheet)
+        remaining = [record for record in usages if record not in active and usage_is_active(record)]
+        warnings = negative_warnings(deliveries, remaining, new_rows, pickups)
+        set_usage_status(spreadsheet, [record.get("Entry ID") for record in active], "Undone")
+        save_usage_rows(new_rows, spreadsheet)
+        delta = (
+            "Returned: " + "; ".join(_usage_phrase(record) for record in active)
+            + ". Deducted: " + "; ".join(_usage_phrase(record) for record in new_rows)
+        )
+    else:
+        delta = "No spray was on this job. On hand was not changed. Planned amounts are now " + after + "."
+    update_loaded_job(spreadsheet, job)
+    audit = _audit_record("Edit", who, job, before, after, delta, when)
+    save_job_audit(audit, spreadsheet)
+    deliveries = load_deliveries(spreadsheet)
+    pickups = load_pickups(spreadsheet)
+    return {
+        "job": job,
+        "audit": audit,
+        "on_hand": on_hand_lines(deliveries, load_usage(spreadsheet), pickups),
+        "delta": delta,
+        "warnings": warnings,
+    }
+
+
+def revised_batch_html(jobs, batch_number, mixtruck, aircraft, driver="", when=None):
+    """Approved batch-sheet layout for the jobs still active, marked Revised."""
+    import batch_sheet
+
+    batch = str(batch_number or "").strip()
+    when = when or datetime.now(PACIFIC)
+    stamp = format_timestamp(when)
+    chosen = []
+    for job in jobs or []:
+        if str(job.get("batch_number") or "").strip() != batch:
+            continue
+        if job_is_cancelled(job):
+            continue
+        chosen.append(job)
+    if not chosen:
+        raise ValueError("Batch " + batch + " has no jobs left to print.")
+    inputs = []
+    for job in chosen:
+        gpa = str(job.get("gpa") or "").strip()
+        if not gpa:
+            raise ValueError("Job " + str(job.get("job_number")) + " has no GPA, so the revised sheet cannot plan loads.")
+        products = []
+        for product in product_dicts_from_job(job):
+            if not product.get("rate") or not product.get("unit"):
+                continue
+            products.append({"name": product["name"], "rate": product["rate"], "unit": product["unit"]})
+        if not products:
+            raise ValueError("Job " + str(job.get("job_number")) + " has no rate per acre.")
+        inputs.append(batch_sheet.job_input_from_form({
+            "job_number": job.get("job_number") or "",
+            "customer": job.get("grower") or job.get("customer") or "",
+            "acres": job.get("acres") or "0",
+            "gpa": gpa,
+            "fields_text": job.get("fields_text") or "",
+            "crop": job.get("crop") or "",
+            "pest": job.get("pest") or "",
+            "products": products,
+        }))
+    html = batch_sheet.render_batch_sheet_html(
+        mixtruck, aircraft, batch, inputs, logo_src="", driver=driver, revised_at=stamp,
+    )
+    return html, stamp
 
 
 def last_sheet_from_records(records):
@@ -1948,7 +2369,8 @@ INVENTORY_MODE_HELP = (
     "Job sprayed: subtract what a finished job used. "
     "Residual product: product left in the mix tank or aircraft after a job. "
     "It stays on hand until the vendor's person picks it up. "
-    "Adjust / correct: add or subtract when a ticket photo was read wrong."
+    "Adjust / correct: add or subtract when a ticket photo was read wrong. "
+    "Batch jobs: cancel or edit one job on a loaded batch."
 )
 INVENTORY_HOW_TO = (
     "Upload the FPO Loading Sheets PDF. Those jobs show up under Log delivery and Job sprayed.",
@@ -1958,6 +2380,7 @@ INVENTORY_HOW_TO = (
     "After the job is sprayed, open Job sprayed. Set the acres, the vendor, the truck, and the driver, then tap Mark sprayed. That stock goes down.",
     "Leftovers are under Residual product, listed by vendor. Tap Picked up when the vendor's person takes product back.",
     "Open On hand any time to see what is still in stock.",
+    "To cancel or change one job, open Batch jobs. Cancel keeps the row. Sprayed product goes back on hand. A job that was only delivered stays on hand.",
 )
 
 HELP = {
@@ -2026,6 +2449,233 @@ def _show_inventory_help():
             st.markdown(line)
 
 
+def _batch_groups(jobs):
+    groups = []
+    index = {}
+    for job in jobs or []:
+        batch = str(job.get("batch_number") or "").strip() or "No batch number"
+        if batch not in index:
+            index[batch] = []
+            groups.append(batch)
+        index[batch].append(job)
+    return [(batch, index[batch]) for batch in groups]
+
+
+def _pin_user():
+    import streamlit as st
+
+    return str(st.session_state.get("timesheet_pin_employee") or "").strip()
+
+
+def _render_batch_jobs(drivers, spreadsheet_fn):
+    import streamlit as st
+
+    st.caption(JOB_CHANGE_NOTE)
+    if st.session_state.get("inventory_job_saved"):
+        st.success(st.session_state.pop("inventory_job_saved"))
+    if st.session_state.get("inventory_job_warning"):
+        st.warning(st.session_state.pop("inventory_job_warning"))
+    who = _pin_user()
+    if not who:
+        st.info("Sign in with your time-sheet PIN before cancelling or editing a job. The list below is only a preview until then.")
+    jobs = list(st.session_state.get("inventory_pending_jobs") or [])
+    if not jobs:
+        st.info("No batch is loaded. Upload a Loading Sheets PDF under Job sprayed or Log delivery.")
+        return
+    try:
+        spreadsheet = _sheet_call(spreadsheet_fn)
+    except Exception as exc:
+        st.error(_sheet_message(exc))
+        return
+    for batch, batch_jobs in _batch_groups(jobs):
+        st.subheader("Batch " + batch)
+        for job in batch_jobs:
+            number = str(job.get("job_number") or "")
+            grower = job.get("grower") or job.get("customer") or "Job"
+            field_name = job.get("fields_text") or "—"
+            acres = job.get("acres") or "—"
+            status = job_status(job)
+            st.markdown("**Job " + number + " — " + grower + "**")
+            st.caption(
+                "Field " + field_name
+                + " · " + str(acres) + " acres · "
+                + job_amount_text(job)
+                + (" · Cancelled" if job_is_cancelled(job) else "")
+            )
+            key_base = "inv_job_" + batch.replace(" ", "_") + "_" + number
+            if job_is_cancelled(job):
+                if st.button("Undo cancel", key=key_base + "_undo", use_container_width=True):
+                    if not who:
+                        st.error("Sign in with your time-sheet PIN first.")
+                    else:
+                        try:
+                            result = undo_cancel_loaded_job(jobs, number, who, spreadsheet, batch_number=job.get("batch_number") or "")
+                        except Exception as exc:
+                            st.error(str(exc))
+                        else:
+                            st.session_state["inventory_pending_jobs"] = jobs
+                            note = "Restored job " + number + ". " + result["delta"]
+                            if result.get("on_hand"):
+                                note += " On hand: " + "; ".join(result["on_hand"])
+                            st.session_state["inventory_job_saved"] = note
+                            if result.get("warnings"):
+                                st.session_state["inventory_job_warning"] = " ".join(result["warnings"])
+                            st.rerun()
+                continue
+            cancel_col, edit_col = st.columns(2)
+            with cancel_col:
+                if st.button("Cancel job", key=key_base + "_cancel", use_container_width=True):
+                    st.session_state["inventory_cancel_target"] = key_base
+                    st.session_state.pop("inventory_edit_target", None)
+                    st.rerun()
+            with edit_col:
+                if st.button("Edit job", key=key_base + "_edit", use_container_width=True):
+                    st.session_state["inventory_edit_target"] = key_base
+                    st.session_state.pop("inventory_cancel_target", None)
+                    st.rerun()
+            if st.session_state.get("inventory_cancel_target") == key_base:
+                st.warning(
+                    "Cancel job " + number + "? The row stays on the batch. "
+                    "If it was marked sprayed, that product goes back on hand."
+                )
+                yes_col, no_col = st.columns(2)
+                with yes_col:
+                    if st.button("Confirm cancel", key=key_base + "_yes", type="primary", use_container_width=True):
+                        if not who:
+                            st.error("Sign in with your time-sheet PIN first.")
+                        else:
+                            try:
+                                result = cancel_loaded_job(jobs, number, who, spreadsheet, batch_number=job.get("batch_number") or "")
+                            except Exception as exc:
+                                st.error(str(exc))
+                            else:
+                                st.session_state["inventory_pending_jobs"] = jobs
+                                st.session_state.pop("inventory_cancel_target", None)
+                                note = "Cancelled job " + number + ". " + result["delta"]
+                                if result.get("on_hand"):
+                                    note += " On hand: " + "; ".join(result["on_hand"])
+                                st.session_state["inventory_job_saved"] = note
+                                st.rerun()
+                with no_col:
+                    if st.button("Keep job", key=key_base + "_no", use_container_width=True):
+                        st.session_state.pop("inventory_cancel_target", None)
+                        st.rerun()
+            if st.session_state.get("inventory_edit_target") == key_base:
+                _edit_job_form(job, jobs, who, spreadsheet, key_base)
+        _revised_sheet_form(batch, batch_jobs, drivers, key_base if batch_jobs else batch)
+
+    st.subheader("Audit log")
+    try:
+        rows = load_job_audit(spreadsheet)
+    except Exception as exc:
+        st.error(_sheet_message(exc))
+        return
+    if not rows:
+        st.caption("No cancels or edits yet.")
+        return
+    for record in reversed(rows):
+        st.markdown(
+            "**" + (record.get("Timestamp") or "") + "** — "
+            + (record.get("Who") or "") + " — " + (record.get("Action") or "")
+            + " — job " + (record.get("Job #") or "")
+        )
+        st.caption(
+            "Before: " + (record.get("Before") or "—")
+            + "  \nAfter: " + (record.get("After") or "—")
+            + "  \nInventory: " + (record.get("Inventory delta") or "—")
+        )
+
+
+def _edit_job_form(job, jobs, who, spreadsheet, key_base):
+    import streamlit as st
+
+    products = product_dicts_from_job(job)
+    acres_key = key_base + "_acres"
+    if acres_key not in st.session_state:
+        try:
+            st.session_state[acres_key] = float(job.get("acres") or 0)
+        except (TypeError, ValueError):
+            st.session_state[acres_key] = 0.0
+    acres = st.number_input("Acres", min_value=0.0, step=0.25, key=acres_key)
+    edited = []
+    for index, product in enumerate(products):
+        st.markdown("**Product " + str(index + 1) + "**")
+        name_key = key_base + "_name_" + str(index)
+        rate_key = key_base + "_rate_" + str(index)
+        unit_key = key_base + "_unit_" + str(index)
+        if name_key not in st.session_state:
+            st.session_state[name_key] = product.get("name") or ""
+        if rate_key not in st.session_state:
+            st.session_state[rate_key] = product.get("rate") or ""
+        if unit_key not in st.session_state:
+            st.session_state[unit_key] = product.get("unit") or ""
+        name = st.text_input("Product", key=name_key)
+        rate = st.text_input("Rate per acre", key=rate_key)
+        unit = st.text_input("Rate unit", key=unit_key)
+        edited.append({"name": name, "rate": rate, "unit": unit})
+    if st.button("Save edit", key=key_base + "_save_edit", type="primary", use_container_width=True):
+        if not who:
+            st.error("Sign in with your time-sheet PIN first.")
+            return
+        try:
+            result = edit_loaded_job(
+                jobs, job.get("job_number"), who, spreadsheet,
+                acres=acres, products=edited, batch_number=job.get("batch_number") or "",
+            )
+        except Exception as exc:
+            st.error(str(exc))
+            return
+        st.session_state["inventory_pending_jobs"] = jobs
+        st.session_state.pop("inventory_edit_target", None)
+        note = "Edited job " + str(job.get("job_number")) + ". " + result["delta"]
+        if result.get("on_hand"):
+            note += " On hand: " + "; ".join(result["on_hand"])
+        st.session_state["inventory_job_saved"] = note
+        if result.get("warnings"):
+            st.session_state["inventory_job_warning"] = "Short in inventory. " + " ".join(result["warnings"])
+        st.rerun()
+
+
+def _revised_sheet_form(batch, batch_jobs, drivers, key_base):
+    import streamlit as st
+
+    active = [job for job in batch_jobs if not job_is_cancelled(job)]
+    st.caption("Revised sheet for batch " + batch + " uses the jobs that are not cancelled.")
+    truck = st.selectbox("Mixtruck", list(SPRAY_TRUCKS), key=key_base + "_truck")
+    aircraft = st.text_input("Aircraft", value="N893PC", key=key_base + "_tail")
+    driver = st.selectbox("Driver", list(drivers or ["Ron Cline"]), key=key_base + "_driver")
+    if st.button("Build revised sheet", key=key_base + "_revised", use_container_width=True):
+        try:
+            html, stamp = revised_batch_html(batch_jobs, batch if batch != "No batch number" else "", truck, aircraft, driver)
+        except Exception as exc:
+            st.error(str(exc))
+            return
+        st.session_state["inventory_revised_html"] = html
+        st.session_state["inventory_revised_stamp"] = stamp
+        st.session_state["inventory_revised_batch"] = batch
+    if st.session_state.get("inventory_revised_batch") == batch and st.session_state.get("inventory_revised_html"):
+        stamp = st.session_state.get("inventory_revised_stamp") or ""
+        html = st.session_state.get("inventory_revised_html") or ""
+        st.markdown("**Revised " + stamp + "**")
+        st.caption("Jobs on this sheet: " + ", ".join(str(job.get("job_number")) for job in active))
+        st.download_button(
+            "Download revised HTML",
+            data=html.encode("utf-8"),
+            file_name="Batch_" + batch + "_revised.html",
+            mime="text/html",
+            key=key_base + "_html",
+            use_container_width=True,
+        )
+        try:
+            import batch_sheet
+            pdf = batch_sheet.html_to_pdf(html)
+        except Exception as exc:
+            st.caption("PDF was not built: " + str(exc)[:200])
+        else:
+            import pdf_open
+            pdf_open.show_pdf_download(pdf, "Batch_" + batch + "_revised.pdf", label="Open revised PDF", preview=False)
+
+
 def render_inventory(drivers, spreadsheet_fn):
     """Log a delivery or show what is on hand. Button rows, no dropdowns."""
     import streamlit as st
@@ -2038,7 +2688,7 @@ def render_inventory(drivers, spreadsheet_fn):
     _show_inventory_help()
     mode = st.segmented_control(
         "Inventory",
-        ["Log delivery", "On hand", "Job sprayed", "Residual product", "Adjust / correct"],
+        ["Log delivery", "On hand", "Job sprayed", "Residual product", "Adjust / correct", "Batch jobs"],
         default="Log delivery",
         key="inventory_mode",
         help=INVENTORY_MODE_HELP,
@@ -2056,6 +2706,9 @@ def render_inventory(drivers, spreadsheet_fn):
         return
     if mode == "Adjust / correct":
         _render_adjust(spreadsheet_fn)
+        return
+    if mode == "Batch jobs":
+        _render_batch_jobs(drivers, spreadsheet_fn)
         return
     _render_log_form(drivers, spreadsheet_fn)
 
