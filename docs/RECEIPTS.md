@@ -24,6 +24,13 @@ opens only that employee's receipts.
    period, last pay period, or all time: for each job, one line per expense
    type, then a job subtotal, then an all-jobs total.
 
+## Subscriptions
+
+**Subscriptions** is a receipt category for software and online services
+(ForeFlight, Grok Bot, and the like). It sits just before Other. A saved row
+uses Category `Subscriptions`, Job `CVH`, and Expense Type `Subscriptions`.
+No extra submenu. Purpose is the only description required, same as Dues.
+
 ## Aircraft on an equipment receipt
 
 The Equipment category lists **Aircraft** first, then **Ground equipment**.

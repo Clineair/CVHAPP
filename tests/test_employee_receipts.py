@@ -550,6 +550,12 @@ class TotalsAndPeriodTests(unittest.TestCase):
         self.assertIn("Licenses & Permits", er.RECEIPT_CATEGORIES)
         self.assertIn("Equipment", er.RECEIPT_CATEGORIES)
         self.assertNotIn("Repairs for Equipment", er.RECEIPT_CATEGORIES)
+        self.assertIn("Subscriptions", er.RECEIPT_CATEGORIES)
+        self.assertLess(
+            er.RECEIPT_CATEGORIES.index("Subscriptions"),
+            er.RECEIPT_CATEGORIES.index("Other"),
+        )
+        self.assertEqual(er.RECEIPT_CATEGORIES[-1], "Other")
         self.assertEqual(er.RECEIPT_BUILDINGS, (
             "Hangar House", "Enstrom Hangar", "TS", "R44 Hangar", "Other",
         ))
@@ -884,6 +890,24 @@ class CategoryAndIftaTests(unittest.TestCase):
         self.assertEqual(rec["Equipment Purpose"], "Parts")
         self.assertEqual(rec["Memo"], "filter")
         self.assertEqual((rec["Job"], rec["Expense Type"]), ("CVH", "Parts"))
+
+    def test_subscriptions_is_a_cvh_category_with_no_extra_menu(self):
+        fields = {"date": "2026-11-18", "amount": "30", "purpose": "ForeFlight"}
+        self.assertEqual(er.validate_receipt_allocation(fields, "Subscriptions"), [])
+        rec = er.build_receipt_record("A", fields, "Subscriptions", memo="Grok Bot")
+        self.assertEqual(rec["Category"], "Subscriptions")
+        self.assertEqual(rec["Subcategory"], "")
+        self.assertEqual((rec["Job"], rec["Expense Type"]), ("CVH", "Subscriptions"))
+        self.assertEqual(rec["Memo"], "Grok Bot")
+        totals = er.category_totals([rec])
+        self.assertEqual(totals["Subscriptions"]["total"], 30.0)
+        self.assertEqual(totals["Subscriptions"]["details"], {})
+        shown = er.filter_receipts(
+            [dict(rec, **{"Saved At": "2026-11-18 09:00:00 PST"})],
+            date(2026, 11, 1), date(2026, 11, 30), category="Subscriptions",
+        )
+        self.assertEqual(len(shown), 1)
+        self.assertEqual(er.derived_job_and_expense("Dues"), ("CVH", "Dues"))
 
     def test_other_and_building_other_need_a_comment(self):
         f = {"date": "2026-11-18", "amount": "5", "purpose": ""}
