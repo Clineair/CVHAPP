@@ -70,6 +70,7 @@ CATEGORY_BNSF = "BNSF"
 CATEGORY_FORESTRY = "Forestry"
 CATEGORY_FUEL = "Fuel"
 CATEGORY_TRAVEL = "Travel"
+CATEGORY_SUBSCRIPTIONS = "Subscriptions"
 CATEGORY_OTHER = "Other"
 RECEIPT_CATEGORIES = (
     CATEGORY_DUES,
@@ -83,6 +84,7 @@ RECEIPT_CATEGORIES = (
     CATEGORY_FORESTRY,
     CATEGORY_FUEL,
     CATEGORY_TRAVEL,
+    CATEGORY_SUBSCRIPTIONS,
     CATEGORY_OTHER,
 )
 # Buildings dropdown. Add names here when a new building should appear.
@@ -1292,6 +1294,8 @@ def derived_job_and_expense(category, subcategory="", equipment_purpose=""):
         return "CVH", "Other"
     if category in (CATEGORY_OFFICE, CATEGORY_SHOP):
         return "CVH", "Supplies"
+    # Dues, Licenses, Heliport, Subscriptions, and the rest: Job is CVH and
+    # Expense Type is the category name. Other stays the catch-all.
     return "CVH", category or "Other"
 
 
