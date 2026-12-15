@@ -46,5 +46,5 @@ Aircraft max load defaults to 64 gal. N893PC is 64 gal.
 5. GPA and each product rate should be filled in from Flight Plan Online. Crop and pest fill in when the job page has them. Fix anything that is blank.
 6. Generate the sheet. The PDF link opens in a new tab so an iPhone Home Screen icon is not replaced by the PDF viewer. Swipe or tap Done to come back. The batch stays on the page, and Home does not clear it. The HTML download still works if the PDF step fails.
 7. On a known job, check loads, gallons per load, batch gallons, the pull, and the top-off against the mix you would actually fly.
-8. Mixing order starts with water at least half full, dry products before liquids, and InterLock last. Water is in gallons, never ounces. Dry products say weight ounces.
+8. Mixing order starts with water at least half full, dry products before liquids, and InterLock last. Water is in gallons, never ounces. Dry products say weight ounces. Each product's rate per acre from the loading sheet is printed beside that product's batch amount.
 9. REI lists the products that are not adjuvants. Preference, InterLock, Crosshair, and Whetstone have no REI. An unknown product leaves the REI box empty so you can type the hours.

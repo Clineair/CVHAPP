@@ -228,6 +228,9 @@ class LayoutTests(unittest.TestCase):
             "Heli4", "N893PC", "85", batch_85_jobs(), logo_src="flaglogo.png", driver="Ron Cline"
         )
         self.assertEqual(html, APPROVED.read_text(encoding="utf-8"))
+        self.assertIn("10.549 fl oz/ac", html)
+        self.assertIn("0.1 oz/ac", html)
+        self.assertIn("2.813 fl oz/ac", html)
         self.assertIn(bs.SHEET_CSS, html)
         self.assertIn(bs.SHEET_FOOTER, html)
         self.assertNotIn("add products first", html.casefold())

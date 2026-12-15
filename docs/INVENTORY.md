@@ -93,7 +93,7 @@ Edit changes a product name, its rate per acre, or the acres. The job's amount i
 
 Every cancel, undo, and edit is an `Inventory_Job_Audit` row: the PIN user, Pacific time, the job, the amounts before and after, and the inventory change. The log is on the Batch jobs screen.
 
-**Build revised sheet** reprints that batch in the approved batch-sheet layout, without cancelled jobs and with the edits. Loads are planned again. The sheet says **Revised** with the date and time. Total product plus the initial mixtank water still has to fit the batch tank. Each product still shows its rate per acre, and liquid amounts are gallons plus leftover ounces.
+**Build revised sheet** reprints that batch in the approved batch-sheet layout, without cancelled jobs and with the edits. Loads are planned again. The sheet says **Revised** with the date and time. Total product plus the initial mixtank water still has to fit the batch tank. Each product shows its rate per acre beside the batch amount, and liquid amounts are gallons plus leftover ounces.
 
 Sign in with the time-sheet PIN first. The name on the audit row is that PIN user.
 

@@ -83,25 +83,26 @@ _UNIT_ALIASES = {
 }
 
 SHEET_CSS = """@page { size: letter landscape; margin: 0.15in 0.25in; }
-body { font-family: Arial Narrow, Arial, Helvetica, sans-serif; color: #111; margin: 0; font-size: 12pt; line-height: 1.04; }
-.hd { display: flex; align-items: center; border-bottom: 2px solid #1f3a68; padding-bottom: 2px; margin-bottom: 4px; }
-.hd img { height: 30px; margin-right: 8px; }
-.hd .n { font-size: 16pt; font-weight: bold; color: #1f3a68; }
-.meta { font-size: 14pt; margin: 0; font-weight: bold; display: inline-block; margin-right: 30px; }
-table.jobs { border-collapse: collapse; width: 100%; margin: 3px 0 4px; font-size: 12pt; }
-table.jobs th, table.jobs td { border: 1px solid #555; padding: 0 3px; text-align: center; vertical-align: middle; }
-table.jobs th { background: #e8e8e8; font-weight: bold; font-size: 12pt; }
+body { font-family: Arial Narrow, Arial, Helvetica, sans-serif; color: #111; margin: 0; font-size: 11pt; line-height: 1.02; }
+.hd { display: flex; align-items: center; border-bottom: 2px solid #1f3a68; padding-bottom: 2px; margin-bottom: 3px; }
+.hd img { height: 28px; margin-right: 8px; }
+.hd .n { font-size: 15pt; font-weight: bold; color: #1f3a68; }
+.meta { font-size: 13pt; margin: 0; font-weight: bold; display: inline-block; margin-right: 24px; }
+table.jobs { border-collapse: collapse; width: 100%; margin: 2px 0 3px; font-size: 11pt; }
+table.jobs th, table.jobs td { border: 1px solid #555; padding: 0 2px; text-align: center; vertical-align: middle; }
+table.jobs th { background: #e8e8e8; font-weight: bold; font-size: 10.5pt; }
 table.jobs td:nth-child(2), table.jobs th:nth-child(2),
 table.jobs td:nth-child(5), table.jobs th:nth-child(5) { text-align: left; }
 .b { font-weight: bold; }
-h2 { font-size: 13pt; margin: 3px 0 0; border-bottom: 1.5px solid #333; padding-bottom: 0; }
-table.mix { border-collapse: collapse; width: 100%; margin-bottom: 1px; font-size: 12pt; }
-table.mix th, table.mix td { border: 1px solid #888; padding: 0 3px; text-align: center; }
-table.mix th { background: #e8e8e8; font-weight: bold; }
+h2 { font-size: 12pt; margin: 2px 0 0; border-bottom: 1.5px solid #333; padding-bottom: 0; }
+table.mix { border-collapse: collapse; width: 100%; margin-bottom: 1px; font-size: 10.5pt; }
+table.mix th, table.mix td { border: 1px solid #888; padding: 0 2px; text-align: center; }
+table.mix th { background: #e8e8e8; font-weight: bold; line-height: 1.05; }
+table.mix .rate { font-weight: normal; font-size: 8pt; white-space: nowrap; }
 table.mix td:first-child, table.mix th:first-child { text-align: left; }
 .mix, .load, .rei, .note, .alert { margin: 1px 0; }
 .alert { font-weight: bold; }
-.foot { margin-top: 3px; }"""
+.foot { margin-top: 1px; }"""
 
 SHEET_FOOTER = """<div class="foot">
 <div class="note"><b>Mixtruck site:</b> clear of obstructions to flight path. Position mixtruck level (≤ 6°, 9:1). Mixtruck platform tipped downslope is better than tipped back.</div>
@@ -1331,12 +1332,37 @@ def _job_section(plan):
     return "\n".join(lines)
 
 
+def _short_rate_unit(unit):
+    canonical = normalize_unit(str(unit or ""))
+    return {
+        "floz": "fl oz",
+        "ounce": "oz",
+        "pint": "pt",
+        "quart": "qt",
+        "gallon": "gal",
+        "lb": "lb",
+    }.get(canonical, str(unit or "").strip())
+
+
+def rate_per_acre_label(product):
+    """Rate from the loading sheet, shown beside that product's batch amount."""
+    if product is None or product.rate_per_acre is None or not str(product.unit or "").strip():
+        return ""
+    unit = _short_rate_unit(product.unit)
+    if not unit:
+        return ""
+    return _rate_text(product.rate_per_acre) + " " + unit + "/ac"
+
+
 def _mix_table(plan):
     lines = ['<table class="mix">', "  <tr>", "    <th></th>"]
     for product in plan.ordered:
         label = escape(product.name)
         if product.kind == "dry":
             label += " (dry oz)"
+        rate = rate_per_acre_label(product)
+        if rate:
+            label += ' <span class="rate">' + escape(rate) + "</span>"
         lines.append(f"    <th>{label}</th>")
     lines.extend(["    <th>Mixtank</th>", "    <th>Mixed</th>", "  </tr>"])
     for portion in plan.batches:
