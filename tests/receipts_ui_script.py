@@ -203,6 +203,7 @@ ns = {
     "timesheet_access_message": lambda state: "locked",
     "timesheet_pin": timesheet_pin,
     "receipts_equipment_choices": lambda: ["Heli1", "Ram", "PW", "F250"],
+    "receipts_aircraft_choices": lambda: ["N893PC", "N480ML", "N480MT"],
     "is_active_equipment": lambda rec: True,
     "OFFICIAL_EQUIPMENT_NAMES": ["Heli1", "Ram", "PW", "F250"],
     "load_equipment_records_readonly": lambda spreadsheet=None: [],

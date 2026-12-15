@@ -2677,6 +2677,19 @@ def receipts_equipment_choices():
     )
 
 
+def receipts_aircraft_choices():
+    """Tails a receipt can be charged to.
+
+    flight_time.FLIGHT_AIRCRAFT is the list of tails a pilot can pick.
+    Weight-and-balance registrations are added when they are not already
+    there. A tail removed from both lists, such as N911WF, is not offered.
+    """
+    names = list(flight_time.FLIGHT_AIRCRAFT)
+    for data in AIRCRAFT_DATA.values():
+        names.append(data.get("registration"))
+    return employee_receipts.receipt_aircraft_names(names)
+
+
 def load_squawk_records(spreadsheet=None):
     return load_records_with_ensure(SQUAWKS_SHEET_TITLE, SQUAWK_COLUMNS, ensure_squawks_worksheet, spreadsheet)
 
@@ -10202,18 +10215,27 @@ def show_receipt_entry(employee, p, secrets, existing=None, editor="", office=Fa
     other_comment = ""
     share_warning = ""
     if category == employee_receipts.CATEGORY_EQUIPMENT:
-        names = receipts_equipment_choices()
+        extra_shares = []
         if existing:
-            for eq_name, _amount in employee_receipts.parse_equipment_shares(existing.get("Equipment Shares")):
-                if eq_name and eq_name not in names:
-                    names.append(eq_name)
-        if not names:
+            extra_shares = employee_receipts.parse_equipment_shares(existing.get("Equipment Shares"))
+        aircraft_names, ground_names = employee_receipts.group_receipt_equipment(
+            receipts_equipment_choices(), receipts_aircraft_choices(), extra_shares,
+        )
+        if not aircraft_names and not ground_names:
             st.warning("The equipment list could not be loaded. Tell the office.")
-        for eq_name in names:
+
+        def _equipment_share_box(eq_name):
             checked = st.checkbox(eq_name, key=w + "eq_" + eq_name)
             if checked:
                 st.text_input("Share for " + eq_name + " ($)", key=w + "eqshare_" + eq_name, placeholder="0.00")
                 equipment_shares.append((eq_name, st.session_state.get(w + "eqshare_" + eq_name)))
+
+        st.markdown("**Aircraft**")
+        for eq_name in aircraft_names:
+            _equipment_share_box(eq_name)
+        st.markdown("**Ground equipment**")
+        for eq_name in ground_names:
+            _equipment_share_box(eq_name)
         leftover = employee_receipts.equipment_share_remaining(fields.get("amount"), equipment_shares)
         if leftover == 0 and equipment_shares:
             st.caption("Remaining amount: $0.00")

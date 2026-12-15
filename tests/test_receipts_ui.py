@@ -297,6 +297,33 @@ class ReceiptsUiTests(unittest.TestCase):
         rec = dict(zip(*at.session_state["store"]["Receipts"][:2]))
         self.assertEqual(rec["Category"], "Equipment")
         self.assertEqual(rec["Equipment Shares"], "Ram=20.00; PW=10.00")
+
+    def test_equipment_category_lists_active_aircraft_above_ground_equipment(self):
+        at = _run()
+        _button(at, "🧾 Add a receipt").click().run()
+        at.session_state["give_photo"] = True
+        at.run()
+        [t for t in at.text_input if t.label == "Purpose"][0].input("Oil for N480ML")
+        at.run()
+        _select(at, "Category").select("Equipment").run()
+        self.assertFalse(at.exception)
+        labels = [c.label for c in at.checkbox]
+        for tail in ("N893PC", "N480ML", "N480MT"):
+            self.assertIn(tail, labels)
+        self.assertLess(labels.index("N480ML"), labels.index("Ram"))
+        self.assertTrue(any(m.value == "**Aircraft**" for m in at.markdown))
+        self.assertTrue(any(m.value == "**Ground equipment**" for m in at.markdown))
+        self.assertNotIn("N911WF", labels)
+        self.assertNotIn("N8619A", labels)
+        self.assertNotIn("N877DR", labels)
+        [c for c in at.checkbox if c.label == "N480ML"][0].check().run()
+        [t for t in at.text_input if t.label == "Share for N480ML ($)"][0].input("33.44")
+        at.run()
+        _select(at, "Purpose").select("Parts").run()
+        _button(at, "Save receipt").click().run()
+        self.assertFalse(at.exception)
+        rec = dict(zip(*at.session_state["store"]["Receipts"][:2]))
+        self.assertEqual(rec["Equipment Shares"], "N480ML=33.44")
         self.assertEqual(rec["Equipment Purpose"], "Parts")
         self.assertTrue(any("Saved $61.12 to Equipment" in s.value for s in at.success))
         self.assertTrue(any("still left" in w.value for w in at.warning))
