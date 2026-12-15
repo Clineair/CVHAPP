@@ -102,7 +102,7 @@ def run(args, spreadsheet=None, secrets=None, smtp_send=None, out=print):
                                  smtp_send=smtp_send)
         if result["status"] == er.STATUS_SENT:
             out("TEST SENT " + summary["label"] + " to " + result["to"] + " (" + str(summary["count"])
-                + " receipts, " + er.format_money(summary["total"]) + "); not logged")
+                + " receipts, " + er.format_receipt_amount(summary["total"]) + "); not logged")
             return 0
         out("ERROR: " + (result.get("error") or result["status"]))
         return 1
@@ -114,7 +114,7 @@ def run(args, spreadsheet=None, secrets=None, smtp_send=None, out=print):
         out("Due today: " + ("yes" if er.summary_due_on(today) else "no")
             + ("; next send day " + nxt.isoformat() if nxt else ""))
         out("Period: " + summary["label"] + " (" + str(summary["count"]) + " receipts, "
-            + er.format_money(summary["total"]) + ")")
+            + er.format_receipt_amount(summary["total"]) + ")")
         out("To: " + er.recipient(secrets) + "   From: " + company_mail.mailbox_address(secrets))
         out("Mailbox ready: " + ("yes" if er.mail_ready(secrets) else "no"))
         out("Subject: " + er.summary_subject(summary))

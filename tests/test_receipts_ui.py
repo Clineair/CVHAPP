@@ -484,6 +484,34 @@ class ReceiptsUiTests(unittest.TestCase):
         receipts = [df for df in frames if "Photo" in df.columns and "Date" in df.columns][0]
         self.assertEqual(list(receipts["Photo"]), ["No photo"])
 
+    def test_credit_checkbox_saves_a_negative_amount_and_lists_it_as_a_credit(self):
+        at = _run()
+        _button(at, "🧾 Add a receipt").click().run()
+        _radio_with_option(at, "No receipt copy").set_value("No receipt copy").run()
+        box = [c for c in at.checkbox if c.label == "This is a credit / refund"]
+        self.assertEqual(len(box), 1)
+        box[0].check().run()
+        self.assertTrue(any("saved as a credit" in (c.value or "") for c in at.caption))
+        [t for t in at.text_input if t.label == "Amount ($)"][0].input("25.00")
+        at.run()
+        [t for t in at.text_input if t.label == "Purpose"][0].input("Returned filter")
+        at.run()
+        _select(at, "Vendor").select("Napa").run()
+        _select(at, "Category").select("Office Supplies").run()
+        [t for t in at.text_area if t.label == "Why is there no receipt copy?"][0].input("Store credit, no paper")
+        at.run()
+        _button(at, "Save receipt").click().run()
+        self.assertFalse(at.exception)
+        rec = dict(zip(*at.session_state["store"]["Receipts"][:2]))
+        self.assertEqual(rec["Amount"], "-25.00")
+        self.assertEqual(rec["Photo Link"], "")
+        self.assertTrue(any("Saved -$25.00 credit" in s.value for s in at.success))
+        frames = [df.value for df in at.dataframe]
+        receipts = [df for df in frames if "Amount" in getattr(df, "columns", []) and "Purpose" in df.columns][0]
+        self.assertIn("-$25.00 credit", list(receipts["Amount"]))
+        totals = [df for df in frames if "Total" in getattr(df, "columns", [])][0]
+        self.assertIn("-$25.00 credit", list(totals["Total"]))
+
     def test_no_receipt_copy_other_category_combines_notes(self):
         at = _run()
         _button(at, "🧾 Add a receipt").click().run()

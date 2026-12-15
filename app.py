@@ -9913,12 +9913,12 @@ def receipt_records_for_view(records, view, today=None):
 
 def receipt_totals_rows(records):
     """Category / Detail / Total rows: each category's sub-items, the category subtotal, then all categories."""
-    return [dict(row, Total=employee_receipts.format_money(row["Total"]))
+    return [dict(row, Total=employee_receipts.format_receipt_amount(row["Total"]))
             for row in employee_receipts.totals_rows(records)]
 
 
 def receipt_vendor_totals_rows(records):
-    return [dict(row, Total=employee_receipts.format_money(row["Total"]))
+    return [dict(row, Total=employee_receipts.format_receipt_amount(row["Total"]))
             for row in employee_receipts.vendor_totals_rows(records)]
 
 
@@ -9932,7 +9932,7 @@ def receipt_table_rows(records):
     for rec in records or []:
         rows.append({
             "Date": rec.get("Date", ""),
-            "Amount": employee_receipts.format_money(rec.get("Amount")),
+            "Amount": employee_receipts.format_receipt_amount(rec.get("Amount")),
             "Category": employee_receipts.receipt_category(rec),
             "Detail": employee_receipts.receipt_detail(rec),
             "Purpose": rec.get("Purpose", ""),
@@ -9985,7 +9985,12 @@ def apply_existing_receipt_to_session(session, w, record):
     day = employee_receipts.parse_receipt_date(record.get("Date"))
     if day:
         session[w + "date"] = day
-    session[w + "amount"] = employee_receipts.format_amount(record.get("Amount")) or _cell(record.get("Amount"))
+    amount_n = employee_receipts.parse_amount(record.get("Amount"))
+    session[w + "credit"] = amount_n is not None and amount_n < 0
+    if amount_n is not None:
+        session[w + "amount"] = employee_receipts.format_amount(abs(amount_n))
+    else:
+        session[w + "amount"] = _cell(record.get("Amount"))
     session[w + "number"] = _cell(record.get("Receipt Number"))
     choice, other = employee_receipts.vendor_choice_from_text(employee_receipts.receipt_vendor(record))
     if choice:
@@ -10014,16 +10019,19 @@ def apply_existing_receipt_to_session(session, w, record):
         session[w + "no_copy_reason"] = reason
     for name, amount in employee_receipts.parse_equipment_shares(record.get("Equipment Shares")):
         session[w + "eq_" + name] = True
-        session[w + "eqshare_" + name] = employee_receipts.format_amount(amount)
+        share_n = employee_receipts.parse_amount(amount)
+        session[w + "eqshare_" + name] = employee_receipts.format_amount(abs(share_n) if share_n is not None else amount)
     if _cell(record.get("Equipment Purpose")):
         session[w + "eq_purpose"] = _cell(record.get("Equipment Purpose"))
     session[w + "memo"] = employee_receipts.receipt_memo(record)
     state = employee_receipts.ifta_state(record)
     if state:
         session[w + "ifta_state"] = employee_receipts.ifta_jurisdiction_label(state)
-    gallons = employee_receipts.format_gallons(record.get("IFTA Gallons"))
-    if gallons:
-        session[w + "ifta_gallons"] = gallons
+    gallons_n = employee_receipts.parse_gallons(record.get("IFTA Gallons"))
+    if gallons_n is not None:
+        session[w + "ifta_gallons"] = employee_receipts.format_gallons(abs(gallons_n))
+    elif _cell(record.get("IFTA Gallons")):
+        session[w + "ifta_gallons"] = _cell(record.get("IFTA Gallons"))
     session[w + "complete"] = True
 
 
@@ -10138,6 +10146,9 @@ def show_receipt_entry(employee, p, secrets, existing=None, editor="", office=Fa
         st.session_state[w + "date"] = today
     st.date_input("Date", key=w + "date", format="YYYY-MM-DD")
     st.text_input("Amount ($)", key=w + "amount", placeholder="42.50")
+    st.checkbox("This is a credit / refund", key=w + "credit")
+    if st.session_state.get(w + "credit"):
+        st.caption("Type a positive amount. It is saved as a credit and subtracted from the totals.")
     st.text_input("Receipt or invoice number", key=w + "number")
     vendor_choice = st.selectbox(
         "Vendor",
@@ -10155,7 +10166,8 @@ def show_receipt_entry(employee, p, secrets, existing=None, editor="", office=Fa
     st.text_input("Purpose", key=w + "purpose", placeholder="What it was for (job, aircraft, truck...)")
     fields = {"date": st.session_state.get(w + "date"), "amount": st.session_state.get(w + "amount"),
               "number": st.session_state.get(w + "number"), "vendor": vendor,
-              "purpose": st.session_state.get(w + "purpose"), "memo": st.session_state.get(w + "memo")}
+              "purpose": st.session_state.get(w + "purpose"), "memo": st.session_state.get(w + "memo"),
+              "credit": bool(st.session_state.get(w + "credit"))}
 
     st.markdown("**Category**")
     category = st.selectbox(
@@ -10248,7 +10260,8 @@ def show_receipt_entry(employee, p, secrets, existing=None, editor="", office=Fa
         memo = st.text_area("Memo (optional)", key=w + "memo")
     fields = {"date": st.session_state.get(w + "date"), "amount": st.session_state.get(w + "amount"),
               "number": st.session_state.get(w + "number"), "vendor": vendor,
-              "purpose": st.session_state.get(w + "purpose"), "memo": st.session_state.get(w + "memo")}
+              "purpose": st.session_state.get(w + "purpose"), "memo": st.session_state.get(w + "memo"),
+              "credit": bool(st.session_state.get(w + "credit"))}
 
     save_label = "Save changes" if editing else "Save receipt"
     if st.button(save_label, key=w + "save", use_container_width=True, type="primary"):
@@ -10319,7 +10332,7 @@ def show_receipt_entry(employee, p, secrets, existing=None, editor="", office=Fa
         warnings = [msg for msg in (share_warning, ifta_warn) if msg]
         verb = "Updated " if editing else "Saved "
         st.session_state[p + "saved"] = (
-            verb + employee_receipts.format_money(record["Amount"]) + " to " + label + ".",
+            verb + employee_receipts.format_receipt_amount(record["Amount"]) + " to " + label + ".",
             notice,
             link,
             warnings,

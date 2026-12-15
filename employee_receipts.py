@@ -368,19 +368,23 @@ _AMOUNT_RE = re.compile(r"(?<![\d.])\$?\s*(\d{1,3}(?:,\d{3})+|\d+)[.,](\d{2})(?!
 
 
 def parse_amount(value):
-    """Return a float for "$1,234.56", "12.5", or 12; None for blank or bad input."""
+    """Return a float for "$1,234.56", "12.5", 12, or "-25.00". None for blank or bad input.
+
+    A stored credit is a negative amount. Zero is 0.0 so the form can still reject it.
+    """
     if isinstance(value, bool):
         return None
     if isinstance(value, (int, float)):
-        return round(float(value), 2) if value >= 0 else None
-    text = _cell(value).replace("$", "").replace(",", "").replace(" ", "")
-    if not text:
-        return None
-    try:
-        number = float(text)
-    except ValueError:
-        return None
-    if number < 0 or number != number or number > 1_000_000:
+        number = float(value)
+    else:
+        text = _cell(value).replace("$", "").replace(",", "").replace(" ", "")
+        if not text:
+            return None
+        try:
+            number = float(text)
+        except ValueError:
+            return None
+    if number != number or abs(number) > 1_000_000:
         return None
     return round(number, 2)
 
@@ -393,8 +397,40 @@ def format_amount(value):
 
 
 def format_money(value):
-    number = parse_amount(value) or 0.0
-    return "${:,.2f}".format(number)
+    """$25.00 for a charge, -$25.00 for a credit or a negative total."""
+    number = parse_amount(value)
+    if number is None:
+        number = 0.0
+    body = "${:,.2f}".format(abs(number))
+    if number < 0:
+        return "-" + body
+    return body
+
+
+def format_receipt_amount(value):
+    """Line-item amount. A credit reads '-$25.00 credit'."""
+    number = parse_amount(value)
+    if number is None:
+        return ""
+    text = format_money(number)
+    if number < 0:
+        return text + " credit"
+    return text
+
+
+def receipt_is_credit(record):
+    number = parse_amount((record or {}).get("Amount"))
+    return number is not None and number < 0
+
+
+def signed_receipt_amount(amount, credit=False):
+    """Positive typed amount. A credit is stored as the negative of that amount."""
+    number = parse_amount(amount)
+    if number is None or number <= 0:
+        return None
+    if credit:
+        return -number
+    return number
 
 
 _MONTHS = {
@@ -586,19 +622,23 @@ _GALLONS_LABEL_RE = re.compile(
 
 
 def parse_gallons(value):
-    """Return gallons as a float, or None for blank or bad input."""
+    """Return gallons as a float, or None for blank or bad input.
+
+    A fuel credit stores a negative gallon count when gallons were entered.
+    """
     if isinstance(value, bool):
         return None
     if isinstance(value, (int, float)):
-        return round(float(value), 3) if value >= 0 else None
-    text = _cell(value).replace(",", "").replace(" ", "")
-    if not text:
-        return None
-    try:
-        number = float(text)
-    except ValueError:
-        return None
-    if number < 0 or number != number or number > 100_000:
+        number = float(value)
+    else:
+        text = _cell(value).replace(",", "").replace(" ", "")
+        if not text:
+            return None
+        try:
+            number = float(text)
+        except ValueError:
+            return None
+    if number != number or abs(number) > 100_000:
         return None
     return round(number, 3)
 
@@ -1006,14 +1046,16 @@ def equipment_names_from_records(records, is_active=None, fallback=None):
     return names
 
 
-def format_equipment_shares(shares):
-    """Store allocations as 'Ram=20.00; PW=10.00'."""
+def format_equipment_shares(shares, credit=False):
+    """Store allocations as 'Ram=20.00; PW=10.00'. A credit stores negative shares."""
     parts = []
     for name, amount in shares or []:
         name = _cell(name)
         number = parse_amount(amount)
         if not name or number is None:
             continue
+        if credit and number > 0:
+            number = -number
         parts.append(name + "=" + format_amount(number))
     return "; ".join(parts)
 
@@ -1473,6 +1515,11 @@ def build_receipt_record(employee, fields, category, subcategory="", subcategory
         category, memo=memo, other_comment=other_comment, no_copy_reason=no_copy_reason,
     )
     job, expense_type = derived_job_and_expense(category, subcategory, equipment_purpose)
+    credit = bool(fields.get("credit"))
+    stored_amount = signed_receipt_amount(fields.get("amount"), credit=credit)
+    gallons_n = parse_gallons(ifta_gallons)
+    if credit and gallons_n is not None and gallons_n > 0:
+        gallons_n = -gallons_n
     receipt_date = parse_receipt_date(fields.get("date"))
     vendor = resolve_vendor(fields.get("vendor_choice"), fields.get("vendor_other"))
     if not vendor:
@@ -1488,7 +1535,7 @@ def build_receipt_record(employee, fields, category, subcategory="", subcategory
         "Entry ID": entry_id or new_entry_id(when),
         "Employee": _cell(employee),
         "Date": receipt_date.isoformat() if receipt_date else "",
-        "Amount": format_amount(fields.get("amount")),
+        "Amount": format_amount(stored_amount),
         "Receipt Number": _cell(fields.get("number")),
         "Vendor": listed or vendor,
         "Purpose": _cell(fields.get("purpose")),
@@ -1500,11 +1547,11 @@ def build_receipt_record(employee, fields, category, subcategory="", subcategory
         "Category": category,
         "Subcategory": subcategory,
         "Subcategory Detail": subcategory_detail,
-        "Equipment Shares": format_equipment_shares(equipment_shares),
+        "Equipment Shares": format_equipment_shares(equipment_shares, credit=credit),
         "Equipment Purpose": equipment_purpose,
         "Memo": memo,
         "IFTA State": ifta_jurisdiction_code(ifta_state),
-        "IFTA Gallons": format_gallons(ifta_gallons) if parse_gallons(ifta_gallons) is not None else _cell(ifta_gallons),
+        "IFTA Gallons": format_gallons(gallons_n) if gallons_n is not None else _cell(ifta_gallons),
         "Statement Account": account,
     }
 
@@ -1690,7 +1737,7 @@ def receipt_picker_label(record, include_employee=False):
     if include_employee:
         parts.append(_cell(record.get("Employee")) or "Unknown")
     parts.append(_cell(record.get("Date")) or "no date")
-    parts.append(format_money(record.get("Amount")))
+    parts.append(format_receipt_amount(record.get("Amount")))
     category = receipt_category(record)
     detail = receipt_detail(record)
     parts.append(category + ((" / " + detail) if detail else ""))
@@ -1757,7 +1804,7 @@ def receipt_delete_preview(record):
         "Employee": _cell(record.get("Employee")) or "Unknown",
         "Date": _cell(record.get("Date")) or "no date",
         "Vendor": _cell(record.get("Vendor")) or "(no vendor)",
-        "Amount": format_money(record.get("Amount")),
+        "Amount": format_receipt_amount(record.get("Amount")),
     }
 
 
@@ -2381,7 +2428,7 @@ def office_table_rows(records):
             "Receipt #": _cell(rec.get("Receipt Number")),
             "Category": receipt_category(rec),
             "Detail": receipt_detail(rec),
-            "Amount": format_money(rec.get("Amount")),
+            "Amount": format_receipt_amount(rec.get("Amount")),
             "Photo": receipt_photo_display(rec),
         })
     return rows
@@ -2468,7 +2515,7 @@ def summary_intro(summary):
 def summary_text(summary):
     lines = [
         summary_intro(summary),
-        "Receipts: " + str(summary["count"]) + "   Total: " + format_money(summary["total"]),
+        "Receipts: " + str(summary["count"]) + "   Total: " + format_receipt_amount(summary["total"]),
     ]
     filters = summary_filters_label(summary)
     if filters:
@@ -2477,18 +2524,18 @@ def summary_text(summary):
     if not summary["employees"]:
         lines.append("No receipts were saved in this range.")
     for person in summary["employees"]:
-        lines.append(person["employee"] + " – " + format_money(person["total"]))
+        lines.append(person["employee"] + " – " + format_receipt_amount(person["total"]))
         for category, info in person["categories"].items():
-            lines.append("  " + category + ": " + format_money(info["total"]))
+            lines.append("  " + category + ": " + format_receipt_amount(info["total"]))
             for kind, amount in info["details"].items():
-                lines.append("    " + kind + ": " + format_money(amount))
+                lines.append("    " + kind + ": " + format_receipt_amount(amount))
         lines.append("  By category: " + ", ".join(
-            category + " " + format_money(info["total"]) for category, info in person["categories"].items()))
+            category + " " + format_receipt_amount(info["total"]) for category, info in person["categories"].items()))
         lines.append("  Receipts:")
         for rec in person["items"]:
             bits = [
                 rec.get("Date") or "no date",
-                format_money(rec.get("Amount")),
+                format_receipt_amount(rec.get("Amount")),
                 receipt_category(rec) + ((" / " + receipt_detail(rec)) if receipt_detail(rec) else ""),
                 rec.get("Purpose") or "",
             ]
@@ -2507,7 +2554,7 @@ def summary_text(summary):
 def summary_html(summary):
     out = [
         "<p>" + escape(summary_intro(summary)) + "<br>",
-        "Receipts: " + str(summary["count"]) + " &nbsp; Total: <b>" + escape(format_money(summary["total"])) + "</b>",
+        "Receipts: " + str(summary["count"]) + " &nbsp; Total: <b>" + escape(format_receipt_amount(summary["total"])) + "</b>",
     ]
     filters = summary_filters_label(summary)
     if filters:
@@ -2517,18 +2564,18 @@ def summary_html(summary):
         out.append("<p>No receipts were saved in this range.</p>")
     cell = 'style="border:1px solid #ccc;padding:4px 6px;text-align:left"'
     for person in summary["employees"]:
-        out.append("<h3>" + escape(person["employee"]) + " – " + escape(format_money(person["total"])) + "</h3>")
+        out.append("<h3>" + escape(person["employee"]) + " – " + escape(format_receipt_amount(person["total"])) + "</h3>")
         out.append('<table style="border-collapse:collapse"><tr><th ' + cell + ">Category</th><th " + cell
                    + ">Detail</th><th " + cell + ">Total</th></tr>")
         for category, info in person["categories"].items():
             for kind, amount in info["details"].items():
                 out.append("<tr><td " + cell + ">" + escape(category) + "</td><td " + cell + ">" + escape(kind) + "</td><td "
-                           + cell + ">" + escape(format_money(amount)) + "</td></tr>")
+                           + cell + ">" + escape(format_receipt_amount(amount)) + "</td></tr>")
             out.append("<tr><td " + cell + "><b>" + escape(category) + " total</b></td><td " + cell + "></td><td " + cell
-                       + "><b>" + escape(format_money(info["total"])) + "</b></td></tr>")
+                       + "><b>" + escape(format_receipt_amount(info["total"])) + "</b></td></tr>")
         out.append("</table>")
         out.append("<p>By category: " + escape(", ".join(
-            category + " " + format_money(info["total"]) for category, info in person["categories"].items())) + "</p>")
+            category + " " + format_receipt_amount(info["total"]) for category, info in person["categories"].items())) + "</p>")
         out.append('<table style="border-collapse:collapse"><tr>' + "".join(
             "<th " + cell + ">" + h + "</th>" for h in ("Date", "Amount", "Category", "Detail", "Purpose", "Vendor", "Receipt #", "Photo")
         ) + "</tr>")
@@ -2537,7 +2584,7 @@ def summary_html(summary):
             photo = ('<a href="' + escape(link, quote=True) + '">Open photo</a>') if link.startswith("http") else escape(
                 NO_RECEIPT_COPY_PHOTO_LABEL)
             out.append("<tr>" + "".join("<td " + cell + ">" + v + "</td>" for v in (
-                escape(rec.get("Date") or ""), escape(format_money(rec.get("Amount"))), escape(receipt_category(rec)),
+                escape(rec.get("Date") or ""), escape(format_receipt_amount(rec.get("Amount"))), escape(receipt_category(rec)),
                 escape(receipt_detail(rec)),
                 escape(rec.get("Purpose") or ""), escape(receipt_vendor(rec)), escape(rec.get("Receipt Number") or ""),
                 photo,
@@ -2616,7 +2663,7 @@ def ifta_table_rows(records):
             "Detail": receipt_detail(rec),
             "State": ifta_state(rec),
             "Gallons": format_gallons(rec.get("IFTA Gallons")) if parse_gallons(rec.get("IFTA Gallons")) is not None else "",
-            "Amount": format_money(rec.get("Amount")),
+            "Amount": format_receipt_amount(rec.get("Amount")),
             "Photo": receipt_photo_display(rec),
         })
     return rows
