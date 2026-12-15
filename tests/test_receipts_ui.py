@@ -512,6 +512,31 @@ class ReceiptsUiTests(unittest.TestCase):
         totals = [df for df in frames if "Total" in getattr(df, "columns", [])][0]
         self.assertIn("-$25.00 credit", list(totals["Total"]))
 
+    def test_reloaded_address_opens_the_receipt_draft(self):
+        os.environ["RECEIPTS_UI_EMPLOYEE"] = "Robert Rackley"
+        at = AppTest.from_file(SCRIPT, default_timeout=30)
+        at.query_params["page"] = "employees"
+        at.query_params["who"] = "Robert Rackley"
+        at.query_params["section"] = "receipts"
+        at.query_params["rc"] = "entry"
+        at.query_params["da"] = "42.50"
+        at.query_params["dp"] = "Fuel for the truck"
+        at.query_params["dc"] = "1"
+        at.query_params["ds"] = "No receipt copy"
+        at.query_params["dr"] = "Typed on the phone"
+        at.query_params["dv"] = "Napa"
+        at.run()
+        self.assertFalse(at.exception)
+        values = {t.label: t.value for t in at.text_input}
+        self.assertEqual(values["Amount ($)"], "42.50")
+        self.assertEqual(values["Purpose"], "Fuel for the truck")
+        credit = [c for c in at.checkbox if c.label == "This is a credit / refund"][0]
+        self.assertTrue(credit.value)
+        self.assertEqual(_select(at, "Vendor").value, "Napa")
+        self.assertTrue(any("without a photo" in (c.value or "") for c in at.caption))
+        self.assertFalse(any("photo of the receipt first" in (i.value or "") for i in at.info))
+        self.assertTrue(any(t.value == "Typed on the phone" for t in at.text_area))
+
     def test_no_receipt_copy_other_category_combines_notes(self):
         at = _run()
         _button(at, "🧾 Add a receipt").click().run()
