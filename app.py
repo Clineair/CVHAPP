@@ -12,6 +12,7 @@ import timesheet_mail
 import timesheet_company_mail
 import timesheet_pin
 import employee_receipts
+import page_place
 import bnsf_weather
 import bnsf_daily_report
 import bnsf_notice
@@ -34,6 +35,7 @@ _LOCAL_HELPER_MODULES = (
     "timesheet_company_mail",
     "timesheet_pin",
     "employee_receipts",
+    "page_place",
     "bnsf_weather",
     "bnsf_daily_report",
     "bnsf_notice",
@@ -468,6 +470,19 @@ st.markdown("""
 </style>
 """, unsafe_allow_html=True)
 
+# A new session (phone reload, keyboard, or camera) has no current_mode and
+# would open the Pilot calculator. The address still has the page from the
+# last run, so come back to that page. A visit with no ?page= stays on the
+# calculator, which is the weight-and-balance start screen.
+if not st.session_state.get("_cvh_place_restored"):
+    st.session_state["_cvh_place_restored"] = True
+    try:
+        _restored_mode = page_place.mode_from_params(st.query_params)
+    except Exception:
+        _restored_mode = None
+    if _restored_mode:
+        st.session_state.current_mode = _restored_mode
+
 if "current_mode" not in st.session_state:
     st.session_state.current_mode = "Pilot"
 
@@ -497,14 +512,14 @@ with header_right:
     # those buttons. Log a BL2 check sits in the same header, under that grid.
     r1c1, r1c2, r1c3 = st.columns(3)
     with r1c1:
-        if st.button("🚁 Pilot", use_container_width=True, type="primary"):
+        if st.button("🚁 Pilot", key="nav_pilot", use_container_width=True, type="primary"):
             st.session_state.current_mode = "Pilot"
             st.session_state.selected_heli = None
     with r1c2:
-        if st.button("🚚 Driver", use_container_width=True, type="secondary"):
+        if st.button("🚚 Driver", key="nav_driver", use_container_width=True, type="secondary"):
             st.session_state.current_mode = "Driver"
     with r1c3:
-        if st.button("🚨 Emergency", use_container_width=True, type="tertiary"):
+        if st.button("🚨 Emergency", key="nav_emergency", use_container_width=True, type="tertiary"):
             st.session_state.current_mode = "Emergency"
     r2c1, r2c2, r2c3 = st.columns(3)
     with r2c1:
@@ -10097,9 +10112,12 @@ def show_receipt_entry(employee, p, secrets, existing=None, editor="", office=Fa
         else:
             _reset_receipt_entry(p)
         st.rerun()
-    if shot is None and not editing and not no_copy:
+    draft_started = page_place.receipt_draft_started(st.session_state, w)
+    if page_place.form_needs_photo_first(shot is not None, editing, no_copy, draft_started):
         st.info("Take or choose a photo of the receipt first.")
         return
+    if shot is None and not editing and not no_copy and draft_started:
+        st.info("The phone reloaded, so choose the photo again. What you already typed is still here.")
     data = shot.getvalue() if (shot is not None and hasattr(shot, "getvalue")) else b""
     name = _cell(getattr(shot, "name", "")) or "receipt.jpg" if shot is not None else ""
     fp = employee_receipts.fingerprint(data) if data else ""
@@ -11191,8 +11209,22 @@ def show_employee_section_switch(selected):
     return section
 
 
+def _restore_employee_place_once():
+    """On a new session, reopen the employee and receipt draft stored in the address."""
+    if st.session_state.get("_cvh_employee_place_restored"):
+        return
+    st.session_state["_cvh_employee_place_restored"] = True
+    if st.session_state.get("current_mode") != "EMPLOYEES":
+        return
+    try:
+        page_place.apply_employee_place(st.session_state, st.query_params, EMPLOYEES)
+    except Exception:
+        return
+
+
 def show_employees_page():
     """Employee buttons at the top, Calendar below, and per-person pages."""
+    _restore_employee_place_once()
     timesheet_verified_pin_employee()
     show_timesheet_switch_control(key_prefix="employees_pin")
     selected = _cell(st.session_state.get("employees_selected"))
@@ -14476,6 +14508,15 @@ elif st.session_state.current_mode == "Emergency":
     st.markdown("- **Poison Control**: **1-800-222-1222**")
     st.markdown("[Call 911 (Emergency)](tel:911)", unsafe_allow_html=True)
     st.info("Quick-reference only. Follow your company Emergency Response Plan.")
+
+# Keep the open page in the address after every rerun, including a field edit
+# on a receipt. The next reload or websocket reconnect reads it back.
+try:
+    page_place.write_params(
+        st.query_params, page_place.params_for_state(st.session_state, EMPLOYEES),
+    )
+except Exception:
+    pass
 
 st.markdown(
     '<div style="color:rgba(49,51,63,0.6);font-size:0.875rem;">'

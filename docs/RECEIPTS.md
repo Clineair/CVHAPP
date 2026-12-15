@@ -24,6 +24,15 @@ opens only that employee's receipts.
    period, last pay period, or all time: for each job, one line per expense
    type, then a job subtotal, then an all-jobs total.
 
+## If the phone reloads
+
+The open page is kept in the address (`?page=employees&who=...&section=receipts`).
+A new visit with no page in the address still opens the Pilot calculator, because
+that is the weight-and-balance start screen. If the phone reloads or reconnects
+while a receipt is open, it comes back to Receipts for that employee. Amount,
+purpose, and the other typed fields come back with it. The photo does not fit
+in the address, so it has to be chosen again. The form stays on screen and says so.
+
 ## Credits and refunds
 
 Check **This is a credit / refund** and type the amount as a positive number,

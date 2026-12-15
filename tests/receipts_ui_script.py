@@ -14,6 +14,7 @@ import streamlit as st
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 import employee_receipts  # noqa: E402
+import page_place  # noqa: E402
 import timesheet_company_mail  # noqa: E402
 import timesheet_pin  # noqa: E402
 from datetime import datetime, date, timedelta  # noqa: E402
@@ -190,7 +191,8 @@ class FixedDateTime(datetime):
 
 ns = {
     "st": proxy, "pd": pd, "time_module": time, "datetime": FixedDateTime, "date": date, "timedelta": timedelta,
-    "ZoneInfo": ZoneInfo, "employee_receipts": mod_proxy, "timesheet_company_mail": timesheet_company_mail,
+    "ZoneInfo": ZoneInfo, "employee_receipts": mod_proxy, "page_place": page_place,
+    "timesheet_company_mail": timesheet_company_mail,
     "_mail_runtime_secrets": lambda: secrets,
     "_receipts_spreadsheet": lambda: FakeBook(store),
     "show_timesheet_pin_gate": lambda employee, key: os.environ.get("RECEIPTS_UI_PIN", "1") == "1",
@@ -206,6 +208,11 @@ ns = {
     "load_equipment_records_readonly": lambda spreadsheet=None: [],
 }
 exec(compile(ast.Module(body=nodes, type_ignores=[]), "app", "exec"), ns)
+if not st.session_state.get("_cvh_place_restored"):
+    st.session_state["_cvh_place_restored"] = True
+    if page_place.mode_from_params(st.query_params) == "EMPLOYEES":
+        page_place.apply_employee_place(st.session_state, st.query_params, [EMPLOYEE])
+
 if os.environ.get("RECEIPTS_UI_PAGE") == "summary":
     ns["show_receipts_summary_page"]()
 else:
