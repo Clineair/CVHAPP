@@ -37,6 +37,8 @@ Cloudflare sometimes answers the app with a challenge instead of the login page.
 
 Aircraft max load defaults to 64 gal. N893PC is 64 gal.
 
+When every job in the batch is Washington Bulb (the grower or customer name contains "Washington Bulb" or "Wa Bulb") and every job has the same products, rates, and GPA, the acres are planned as one pool at 5 GPA. N893PC's max load for that pool is 65 gal. Any other aircraft keeps its normal max load. Each field stays on its own row. One bold combined row and one mixing section cover the pool. If a job is a different customer, or the products or rates differ, each job is planned on its own, and N893PC stays at 64 gal.
+
 ## Checklist before the first real batch
 
 1. Put `FPO_USERNAME` and `FPO_PASSWORD` at the top of the CVHAPP app secrets, above any `[bracket]` line. Save, then click **Try FPO again**. A reboot is only needed if that still does not see them.

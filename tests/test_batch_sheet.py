@@ -421,5 +421,89 @@ class AppHookTests(unittest.TestCase):
         self.assertFalse(any(getattr(widget, "label", "") == "Product delivered from" for widget in at.segmented_control))
 
 
+def _bulb_job(number, acres, rate="2", gpa="5", customer="Washington Bulb Co.", fields=None):
+    return bs.JobInput(
+        job_number=number,
+        customer=customer,
+        acres=Decimal(str(acres)),
+        gpa=Decimal(str(gpa)),
+        products=[product("Stinger", rate, "flozs"), product("Preference", "2", "flozs")],
+        crop="Tulips",
+        pest="Weeds",
+        fields=fields or [number],
+        days_to_harvest="14",
+        application_window="Mar 1–5",
+    )
+
+
+class WashingtonBulbTests(unittest.TestCase):
+    def test_name_matches_washington_bulb_or_wa_bulb(self):
+        self.assertTrue(bs.is_washington_bulb("Washington Bulb Co."))
+        self.assertTrue(bs.is_washington_bulb("Sample Farm - WASHINGTON BULB co."))
+        self.assertTrue(bs.is_washington_bulb("Wa Bulb"))
+        self.assertFalse(bs.is_washington_bulb("Washington Farms"))
+        self.assertFalse(bs.is_washington_bulb("Bulb Growers"))
+
+    def test_same_products_pool_at_5_gpa_and_n893pc_uses_65(self):
+        jobs = [_bulb_job("1", 8, fields=["North"]), _bulb_job("2", 5, fields=["South"])]
+        self.assertTrue(bs.washington_bulb_combined(jobs))
+        self.assertEqual(bs.max_load_for_batch("N893PC", jobs), 65)
+        self.assertEqual(bs.max_load_for("N893PC"), 64)
+        html = bs.render_batch_sheet_html("Heli2", "N893PC", "WB", jobs, logo_src="", driver="Ron Cline")
+        self.assertIn("Combined (Washington Bulb, same products and rates)", html)
+        self.assertIn("N893PC max load 65 gal", html)
+        self.assertIn("one pool at 5 GPA", html)
+        self.assertEqual(html.count("<h2>"), 1)
+        self.assertIn("<td>1</td>", html)
+        self.assertIn("<td>2</td>", html)
+        self.assertIn("North", html)
+        self.assertIn("South", html)
+        self.assertIn(bs.SHEET_FOOTER, html)
+        self.assertIn("2. RECONNAISSANCE", html)
+        self.assertIn("2 fl oz/ac", html)
+        plan, _said = bs.plan_job(bs.pooled_washington_bulb_job(jobs), "Heli2", 65)
+        self.assertEqual(plan.loads, 1)
+        self.assertEqual(plan.gal_per_load, 65)
+        self.assertEqual(plan.acres_text, "13")
+        self.assertEqual(plan.phrase, "1 batch total, 1 load per batch")
+        self.assertIn(">65<", html)
+        note = bs.washington_bulb_note(jobs, "Heli2", "N893PC")
+        self.assertIn("65 gal", note)
+        self.assertIn("5 GPA", note)
+
+    def test_another_aircraft_pools_at_5_gpa_with_its_normal_max_load(self):
+        jobs = [_bulb_job("1", 8), _bulb_job("2", 5)]
+        self.assertEqual(bs.max_load_for_batch("N480ML", jobs), 64)
+        plan, _said = bs.plan_job(bs.pooled_washington_bulb_job(jobs), "Heli4", 64)
+        self.assertEqual(plan.loads, 2)
+        self.assertEqual(plan.gal_per_load, 33)
+        html = bs.render_batch_sheet_html("Heli4", "N480ML", "WB", jobs, logo_src="")
+        self.assertIn("N480ML max load 64 gal", html)
+        self.assertNotIn("65 gal", html)
+        self.assertEqual(html.count("<h2>"), 1)
+
+    def test_a_different_customer_keeps_each_job_separate(self):
+        jobs = [
+            _bulb_job("1", 8),
+            _bulb_job("2", 5, customer="Other Grower"),
+        ]
+        self.assertFalse(bs.washington_bulb_combined(jobs))
+        self.assertEqual(bs.max_load_for_batch("N893PC", jobs), 64)
+        self.assertEqual(bs.washington_bulb_note(jobs, "Heli2", "N893PC"), "")
+        html = bs.render_batch_sheet_html("Heli2", "N893PC", "WB", jobs, logo_src="")
+        self.assertNotIn("Combined (Washington Bulb", html)
+        self.assertEqual(html.count("<h2>"), 2)
+        self.assertNotIn("65 gal", html)
+
+    def test_different_rates_keep_each_job_separate(self):
+        jobs = [_bulb_job("1", 8, rate="2"), _bulb_job("2", 5, rate="3")]
+        self.assertFalse(bs.same_product_rates(jobs))
+        self.assertFalse(bs.washington_bulb_combined(jobs))
+        html = bs.render_batch_sheet_html("Heli2", "N893PC", "WB", jobs, logo_src="")
+        self.assertNotIn("Combined (Washington Bulb", html)
+        self.assertEqual(html.count("<h2>"), 2)
+        self.assertEqual(bs.max_load_for_batch("N893PC", jobs), 64)
+
+
 if __name__ == "__main__":
     unittest.main()

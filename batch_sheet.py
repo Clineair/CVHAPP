@@ -28,6 +28,11 @@ DRIVER_REQUIRED_PROMPT = "Select a driver before generating the batch sheet."
 # Per-aircraft hopper limit for one load. Unknown tails use the default.
 AIRCRAFT_MAX_LOAD_GAL = {"N893PC": 64}
 DEFAULT_MAX_LOAD_GAL = 64
+# Washington Bulb, same products and rates: N893PC carries 65 gal, and the
+# pooled acres are planned at 5 GPA. Other aircraft keep their normal max load.
+WA_BULB_GPA = Decimal(5)
+WA_BULB_N893PC_MAX_LOAD = 65
+WA_BULB_LABEL = "Combined (Washington Bulb, same products and rates)"
 
 # Confirmed REIs. Panoramic 2 SL is left out on purpose: 4 h is not confirmed,
 # so the form leaves that product blank and editable.
@@ -188,6 +193,95 @@ def pilot_menu_batch_sheet(aircraft, far_part, opened=False):
 def max_load_for(registration):
     tail = tail_number(registration)
     return AIRCRAFT_MAX_LOAD_GAL.get(tail, DEFAULT_MAX_LOAD_GAL)
+
+
+def is_washington_bulb(name):
+    """True when the grower or customer is Washington Bulb Co."""
+    text = " ".join(str(name or "").casefold().split())
+    return "washington bulb" in text or "wa bulb" in text
+
+
+def _rate_signature(job):
+    keys = []
+    for product in job.products or []:
+        keys.append((
+            " ".join(product.name.casefold().split()),
+            D(product.rate_per_acre),
+            normalize_unit(product.unit),
+        ))
+    return (D(job.gpa), tuple(sorted(keys)))
+
+
+def same_product_rates(jobs):
+    """True when every job lists the same products, rates, and GPA."""
+    if not jobs:
+        return False
+    first = _rate_signature(jobs[0])
+    return all(_rate_signature(job) == first for job in jobs[1:])
+
+
+def washington_bulb_combined(jobs):
+    """Pool the batch only when every job is Washington Bulb and the rates match."""
+    if not jobs:
+        return False
+    if not all(is_washington_bulb(job.customer) for job in jobs):
+        return False
+    return same_product_rates(jobs)
+
+
+def max_load_for_batch(registration, jobs):
+    """65 gal on N893PC for a combined Washington Bulb batch. Otherwise the normal limit."""
+    if washington_bulb_combined(jobs) and tail_number(registration) == "N893PC":
+        return WA_BULB_N893PC_MAX_LOAD
+    return max_load_for(registration)
+
+
+def _same_or_join(values):
+    items = []
+    for value in values:
+        text = str(value or "").strip()
+        if text and text not in items:
+            items.append(text)
+    return " / ".join(items)
+
+
+def pooled_washington_bulb_job(jobs):
+    """One job whose acres are the sum, planned at 5 GPA, with the shared products."""
+    notes = []
+    for job in jobs:
+        text = (job.note or "").strip()
+        if text and text not in notes:
+            notes.append(text)
+    return JobInput(
+        job_number="Combined",
+        customer="Washington Bulb Co.",
+        acres=sum((D(job.acres) for job in jobs), Decimal(0)),
+        gpa=WA_BULB_GPA,
+        products=list(jobs[0].products),
+        crop=_same_or_join(job.crop for job in jobs),
+        pest=_same_or_join(job.pest for job in jobs),
+        fields=[],
+        note=" ".join(notes),
+        days_to_harvest=_same_or_join(job.days_to_harvest for job in jobs),
+        application_window=_same_or_join(job.application_window for job in jobs),
+    )
+
+
+def washington_bulb_note(jobs, mixtruck, aircraft):
+    """Screen and sheet note when the Washington Bulb pool is used. Empty otherwise."""
+    if not washington_bulb_combined(jobs):
+        return ""
+    max_load = max_load_for_batch(aircraft, jobs)
+    pooled = pooled_washington_bulb_job(jobs)
+    plan, _said = plan_job(pooled, mixtruck, max_load)
+    tail = tail_number(aircraft) or "Aircraft"
+    load_word = "load" if plan.loads == 1 else "loads"
+    return (
+        "Washington Bulb: same products and rates, so all acres are one pool at 5 GPA. "
+        f"{tail} max load {max_load} gal. "
+        f"{plan.loads} {load_word}, {plan.acres_per_load_text} acres/load, "
+        f"{plan.gal_per_load} gal/load, {plan.gal_per_acre_text} gal/acre. {plan.phrase}."
+    )
 
 
 def tail_number(registration):
@@ -501,12 +595,23 @@ def plan_job(job, truck_name, max_load_gal, dry_note_already=False):
 def render_batch_sheet_html(mixtruck, aircraft, batch_number, jobs, logo_src="flaglogo.png", driver="", revised_at=""):
     """Approved one-page mix sheet. logo_src '' omits the image."""
     tail = tail_number(aircraft)
-    max_load = max_load_for(aircraft)
+    combined = washington_bulb_combined(jobs)
+    max_load = max_load_for_batch(aircraft, jobs)
     plans = []
     dry_said = False
-    for job in jobs:
-        plan, dry_said = plan_job(job, mixtruck, max_load, dry_said)
-        plans.append(plan)
+    combined_plan = None
+    if combined:
+        pooled = pooled_washington_bulb_job(jobs)
+        combined_plan, dry_said = plan_job(pooled, mixtruck, max_load, dry_said)
+        combined_plan.heading_inner = (
+            escape(WA_BULB_LABEL) + " — " + escape(combined_plan.acres_text)
+            + " acres — <b>" + escape(combined_plan.phrase) + "</b>"
+        )
+        plans = [combined_plan]
+    else:
+        for job in jobs:
+            plan, dry_said = plan_job(job, mixtruck, max_load, dry_said)
+            plans.append(plan)
     title = f"Mixtruck {mixtruck} — {tail} — Batch {batch_number}"
     lines = [
         "<!doctype html>",
@@ -536,7 +641,11 @@ def render_batch_sheet_html(mixtruck, aircraft, batch_number, jobs, logo_src="fl
         lines.append(f'  <div class="alert">Revised {escape(revised)}</div>')
     lines.extend([
         "</div>",
-        _jobs_table(jobs, plans),
+    ])
+    if combined:
+        lines.append(f'<div class="note"><b>{escape(washington_bulb_note(jobs, mixtruck, aircraft))}</b></div>')
+    lines.extend([
+        _jobs_table(jobs, plans, combined_plan),
         "",
     ])
     sections = [_job_section(plan) for plan in plans]
@@ -933,6 +1042,15 @@ def _job_forms(drive_name, registration, driver=""):
         form = _one_job_form(index, job, drive_name, registration)
         if form is not None:
             ready.append(form)
+    if len(ready) == len(jobs) and jobs:
+        try:
+            note = washington_bulb_note(
+                [job_input_from_form(item) for item in ready], drive_name, registration,
+            )
+        except (ValueError, ArithmeticError):
+            note = ""
+        if note:
+            st.info(note)
     if st.button("Generate batch sheet", key="batch_sheet_generate"):
         st.session_state["batch_sheet_show_output"] = True
     if not st.session_state.get("batch_sheet_show_output"):
@@ -1282,7 +1400,7 @@ def _rei_sort_key(product, mix_index):
     return (1, mix_index, 0)
 
 
-def _jobs_table(jobs, plans):
+def _jobs_table(jobs, plans, combined_plan=None):
     headers = [
         "Job #", "Customer", "Crop", "Pest", "Field #", "Total acres",
         "Loads", "Acres/load", "Gal/load", "Gal/acre", "Batches", "Loads/batch",
@@ -1291,27 +1409,57 @@ def _jobs_table(jobs, plans):
     lines.extend(f"      <th>{header}</th>" for header in headers)
     lines.extend(["    </tr>", "  </thead>", "  <tbody>"])
     bold_at = {6, 10, 11}
-    for job, plan in zip(jobs, plans):
-        values = [
-            escape(str(job.job_number)),
-            escape(job.customer),
-            escape(job.crop or ""),
-            escape(job.pest or ""),
-            escape(job.fields_text),
-            plan.acres_text,
-            str(plan.loads),
-            plan.acres_per_load_text,
-            str(plan.gal_per_load),
-            plan.gal_per_acre_text,
-            str(len(plan.split)),
-            plan.loads_per_batch_text,
-        ]
+    if combined_plan is None:
+        rows = zip(jobs, plans)
+    else:
+        rows = ((job, None) for job in jobs)
+    for job, plan in rows:
+        if plan is None:
+            values = [
+                escape(str(job.job_number)),
+                escape(job.customer),
+                escape(job.crop or ""),
+                escape(job.pest or ""),
+                escape(job.fields_text),
+                format_acres(job.acres),
+                "—", "—", "—", "—", "—", "—",
+            ]
+        else:
+            values = [
+                escape(str(job.job_number)),
+                escape(job.customer),
+                escape(job.crop or ""),
+                escape(job.pest or ""),
+                escape(job.fields_text),
+                plan.acres_text,
+                str(plan.loads),
+                plan.acres_per_load_text,
+                str(plan.gal_per_load),
+                plan.gal_per_acre_text,
+                str(len(plan.split)),
+                plan.loads_per_batch_text,
+            ]
         lines.append("    <tr>")
         for index, value in enumerate(values):
-            if index in bold_at:
+            if plan is not None and index in bold_at:
                 lines.append(f'      <td class="b">{value}</td>')
             else:
                 lines.append(f"      <td>{value}</td>")
+        lines.append("    </tr>")
+    if combined_plan is not None:
+        summary = [
+            combined_plan.acres_text,
+            str(combined_plan.loads),
+            combined_plan.acres_per_load_text,
+            str(combined_plan.gal_per_load),
+            combined_plan.gal_per_acre_text,
+            str(len(combined_plan.split)),
+            combined_plan.loads_per_batch_text,
+        ]
+        lines.append("    <tr>")
+        lines.append(f'      <td class="b" colspan="5">{escape(WA_BULB_LABEL)}</td>')
+        for value in summary:
+            lines.append(f'      <td class="b">{value}</td>')
         lines.append("    </tr>")
     lines.extend(["  </tbody>", "</table>"])
     return "\n".join(lines)
