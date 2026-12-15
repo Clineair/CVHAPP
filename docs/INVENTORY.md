@@ -97,6 +97,10 @@ Every cancel, undo, and edit is an `Inventory_Job_Audit` row: the PIN user, Paci
 
 Sign in with the time-sheet PIN first. The name on the audit row is that PIN user.
 
+## FPO job completed emails
+
+A routine outside the app appends one row per email to the **FPO_Completions** tab on the same spreadsheet as inventory (`frat_sheet_id`, or the sheet named in `frat_sheet_name`, otherwise CVH FRAT Log). Opening Inventory processes rows whose status is `new`. **Sync FPO completions** on Batch jobs does the same thing again. A matching FPO job number is marked sprayed with the job's planned amounts and the email's application date. The job then shows **Completed**, the date, and **via FPO email**. If the applied acres differ from the plan by more than 1 acre, it is still completed and the row is `mismatch`. A job number that is not loaded stays `unmatched`. The same job number and message id are not processed twice.
+
 ## Job sprayed
 
 Generating a batch sheet does not subtract anything. After a batch sheet is generated, or after the Loading Sheets PDF is uploaded under **Job sprayed**, each waiting job is a button (job number and grower).

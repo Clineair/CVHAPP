@@ -457,7 +457,7 @@ def spray_amounts(products_text, acres):
     return rows
 
 
-def spray_usage_rows(job, acres, truck, driver, vendors=None, when=None):
+def spray_usage_rows(job, acres, truck, driver, vendors=None, when=None, source="Job sprayed"):
     """Usage rows for one sprayed job. Quantity is rate times acres sprayed."""
     when = when or datetime.now(PACIFIC)
     chosen = {_canon_key(name): value for name, value in (vendors or {}).items()}
@@ -471,6 +471,7 @@ def spray_usage_rows(job, acres, truck, driver, vendors=None, when=None):
             driver=driver,
             vendor=chosen.get(_canon_key(item["product"]), ""),
             when=when,
+            source=source,
         ))
     return rows
 
@@ -2148,6 +2149,7 @@ def edit_loaded_job(jobs, job_number, who, spreadsheet, acres=None, products=Non
             chosen[item["product"]] = vendors.get(item["product"]) or fallback
         new_rows = spray_usage_rows(
             job, job.get("acres") or "0", truck, driver, vendors=chosen, when=when,
+            source=active[0].get("Source") or "Job sprayed",
         )
         deliveries = load_deliveries(spreadsheet)
         pickups = load_pickups(spreadsheet)
@@ -2276,7 +2278,7 @@ def save_usage_rows(rows, spreadsheet):
     return list(rows)
 
 
-def mark_job_sprayed(job, acres, truck, driver, spreadsheet, vendors=None, when=None):
+def mark_job_sprayed(job, acres, truck, driver, spreadsheet, vendors=None, when=None, source="Job sprayed"):
     """Write the spray and return (rows, warnings). Refuses a job that is already active."""
     deliveries = load_deliveries(spreadsheet)
     usages = load_usage(spreadsheet)
@@ -2288,10 +2290,103 @@ def mark_job_sprayed(job, acres, truck, driver, spreadsheet, vendors=None, when=
     if not chosen:
         for item in spray_amounts(job.get("products_text"), acres):
             chosen[item["product"]] = choose_vendor(item["product"], job, deliveries, usages, pickups)
-    rows = spray_usage_rows(job, acres, truck, driver, vendors=chosen, when=when)
+    rows = spray_usage_rows(job, acres, truck, driver, vendors=chosen, when=when, source=source)
     warnings = negative_warnings(deliveries, usages, rows, pickups)
     save_usage_rows(rows, spreadsheet)
     return rows, warnings
+
+
+def fpo_completion_mark(usages, job_number):
+    """Completed badge for a job. via_email is true when an FPO email wrote the spray."""
+    rows = active_usage_for_job(usages, job_number)
+    if not rows:
+        return None
+    import fpo_completions
+    via = any(str(record.get("Source") or "").strip() == fpo_completions.SOURCE for record in rows)
+    return {"date": str(rows[0].get("Date") or "").strip(), "via_email": via}
+
+
+def _completion_records_from_values(values):
+    import fpo_completions
+    if not values:
+        return [], []
+    header = [str(cell).strip() for cell in values[0]]
+    records = []
+    for row in values[1:]:
+        record = {column: "" for column in fpo_completions.COLUMNS}
+        if not any(str(cell).strip() for cell in row):
+            records.append(None)
+            continue
+        for index, name in enumerate(header):
+            if name:
+                record[name] = str(row[index]).strip() if index < len(row) else ""
+        records.append(record)
+    return header, records
+
+
+def process_fpo_completions(spreadsheet, jobs, create=False):
+    """Mark matching new FPO_Completions rows sprayed. A second call does not spray again.
+
+    The tab is created only when create is true (the Sync button). Opening
+    Inventory does not create it.
+    """
+    import fpo_completions
+
+    title = fpo_completions.SHEET_TITLE
+    ws = _worksheet(spreadsheet, title)
+    if ws is None:
+        if not create:
+            return {"missing": True, "unmatched": [], "mismatch": [], "acted": []}
+        ensure_inventory_worksheet(spreadsheet, title, fpo_completions.COLUMNS)
+        return {"missing": False, "unmatched": [], "mismatch": [], "acted": []}
+    values = _read_values(ws)
+    header, records = _completion_records_from_values(values)
+    if not header:
+        return {"missing": False, "unmatched": [], "mismatch": [], "acted": []}
+    live = [record for record in records if record]
+    actions = fpo_completions.plan_completion_actions(records, jobs, sprayed_job_numbers(load_usage(spreadsheet)))
+    acted = []
+    for action in actions:
+        record = records[action["index"]]
+        if action.get("spray"):
+            job = action["job"]
+            acres = action.get("acres") or job.get("acres") or "0"
+            if not spray_amounts(job.get("products_text"), acres):
+                action = dict(action)
+                action["spray"] = False
+                action["status"] = fpo_completions.STATUS_MISMATCH
+                action["note"] = "Job has no planned product amounts, so it was not marked sprayed."
+            else:
+                when = action.get("when") or datetime.now(PACIFIC)
+                try:
+                    mark_job_sprayed(
+                        job, acres, "", "FPO email", spreadsheet,
+                        when=when, source=fpo_completions.SOURCE,
+                    )
+                except ValueError:
+                    action = dict(action)
+                    action["spray"] = False
+                    action["note"] = (action.get("note") or "Already completed.") + " No second usage was written."
+        row_number = action["index"] + 2
+        blocks = []
+        if "status" in header:
+            blocks.append((row_number, header.index("status") + 1, [[action["status"]]]))
+        if "note" in header:
+            blocks.append((row_number, header.index("note") + 1, [[action.get("note") or ""]]))
+        if blocks:
+            _write_blocks(ws, blocks)
+        if record is not None:
+            record["status"] = action["status"]
+            record["note"] = action.get("note") or ""
+        acted.append(action)
+    fresh = [record for record in records if record]
+    return {
+        "missing": False,
+        "unmatched": [record for record in fresh if str(record.get("status") or "").strip() == fpo_completions.STATUS_UNMATCHED],
+        "mismatch": [record for record in fresh if str(record.get("status") or "").strip() == fpo_completions.STATUS_MISMATCH],
+        "acted": acted,
+        "records": fresh or live,
+    }
 
 
 def undo_last_spray(spreadsheet):
@@ -2467,6 +2562,63 @@ def _pin_user():
     return str(st.session_state.get("timesheet_pin_employee") or "").strip()
 
 
+def _sync_fpo_on_load(spreadsheet_fn):
+    """Process new FPO completion rows when Inventory opens. Missing tab is left alone."""
+    import streamlit as st
+
+    try:
+        spreadsheet = _sheet_call(spreadsheet_fn)
+        jobs = list(st.session_state.get("inventory_pending_jobs") or [])
+        process_fpo_completions(spreadsheet, jobs, create=False)
+    except Exception:
+        return
+
+
+def _render_fpo_sync(spreadsheet, jobs):
+    import streamlit as st
+    import fpo_completions
+
+    if st.button("Sync FPO completions", key="inventory_sync_fpo", use_container_width=True):
+        try:
+            result = process_fpo_completions(spreadsheet, jobs, create=True)
+        except Exception as exc:
+            st.error(_sheet_message(exc))
+        else:
+            if result.get("missing"):
+                st.info("No FPO_Completions sheet yet.")
+            else:
+                st.session_state["inventory_job_saved"] = "Synced FPO completions."
+                st.rerun()
+    try:
+        ws = _worksheet(spreadsheet, fpo_completions.SHEET_TITLE)
+    except Exception:
+        ws = None
+    records = []
+    if ws is not None:
+        _header, rows = _completion_records_from_values(_read_values(ws))
+        records = [row for row in rows if row]
+    unmatched = [row for row in records if str(row.get("status") or "").strip() == fpo_completions.STATUS_UNMATCHED]
+    mismatch = [row for row in records if str(row.get("status") or "").strip() == fpo_completions.STATUS_MISMATCH]
+    st.subheader("FPO email completions")
+    if not records:
+        st.caption("No FPO completion rows yet. The mail routine appends them to FPO_Completions.")
+        return
+    if not unmatched and not mismatch:
+        st.caption("No unmatched or mismatch rows.")
+    if unmatched:
+        st.markdown("**Unmatched**")
+        for row in unmatched:
+            st.caption("Job " + (row.get("job_number") or "—") + " — " + (row.get("note") or "No loaded job."))
+    if mismatch:
+        st.markdown("**Mismatch**")
+        for row in mismatch:
+            st.caption(
+                "Job " + (row.get("job_number") or "—")
+                + " — applied " + (row.get("acres_applied") or "—")
+                + " acres. " + (row.get("note") or "")
+            )
+
+
 def _render_batch_jobs(drivers, spreadsheet_fn):
     import streamlit as st
 
@@ -2479,13 +2631,23 @@ def _render_batch_jobs(drivers, spreadsheet_fn):
     if not who:
         st.info("Sign in with your time-sheet PIN before cancelling or editing a job. The list below is only a preview until then.")
     jobs = list(st.session_state.get("inventory_pending_jobs") or [])
-    if not jobs:
-        st.info("No batch is loaded. Upload a Loading Sheets PDF under Job sprayed or Log delivery.")
-        return
     try:
         spreadsheet = _sheet_call(spreadsheet_fn)
     except Exception as exc:
         st.error(_sheet_message(exc))
+        return
+    usages = []
+    try:
+        usages = load_usage(spreadsheet)
+    except Exception:
+        usages = []
+    _render_fpo_sync(spreadsheet, jobs)
+    try:
+        usages = load_usage(spreadsheet)
+    except Exception:
+        pass
+    if not jobs:
+        st.info("No batch is loaded. Upload a Loading Sheets PDF under Job sprayed or Log delivery.")
         return
     for batch, batch_jobs in _batch_groups(jobs):
         st.subheader("Batch " + batch)
@@ -2496,6 +2658,12 @@ def _render_batch_jobs(drivers, spreadsheet_fn):
             acres = job.get("acres") or "—"
             status = job_status(job)
             st.markdown("**Job " + number + " — " + grower + "**")
+            mark = fpo_completion_mark(usages, number)
+            if mark:
+                badge = "Completed " + (mark["date"] or "")
+                if mark["via_email"]:
+                    badge += " · via FPO email"
+                st.markdown("**" + badge + "**")
             st.caption(
                 "Field " + field_name
                 + " · " + str(acres) + " acres · "
@@ -2681,6 +2849,7 @@ def render_inventory(drivers, spreadsheet_fn):
     import streamlit as st
 
     _hydrate_loaded_jobs(spreadsheet_fn)
+    _sync_fpo_on_load(spreadsheet_fn)
     if st.button("Back to Home", key="inventory_back_home", use_container_width=True):
         st.session_state.current_mode = "Pilot"
         st.session_state.selected_heli = None
