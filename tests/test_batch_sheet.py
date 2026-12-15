@@ -228,6 +228,9 @@ class LayoutTests(unittest.TestCase):
             "Heli4", "N893PC", "85", batch_85_jobs(), logo_src="flaglogo.png", driver="Ron Cline"
         )
         self.assertEqual(html, APPROVED.read_text(encoding="utf-8"))
+        self.assertIn("10.549 fl oz/ac", html)
+        self.assertIn("0.1 oz/ac", html)
+        self.assertIn("2.813 fl oz/ac", html)
         self.assertIn(bs.SHEET_CSS, html)
         self.assertIn(bs.SHEET_FOOTER, html)
         self.assertNotIn("add products first", html.casefold())
@@ -405,7 +408,9 @@ class AppHookTests(unittest.TestCase):
         self.assertTrue(any(getattr(widget, "label", "") == "How to use Inventory" for widget in at.expander))
         self.assertTrue(any(getattr(widget, "label", "") == "Back to Home" for widget in at.button))
         modes = next(widget for widget in at.segmented_control if widget.label == "Inventory")
-        self.assertEqual(list(modes.options), ["Log delivery", "On hand", "Job sprayed", "Residual product"])
+        self.assertEqual(list(modes.options), [
+            "Log delivery", "On hand", "Job sprayed", "Residual product", "Adjust / correct", "Batch jobs",
+        ])
         suppliers = next(widget for widget in at.segmented_control if widget.label == "Product delivered from")
         self.assertEqual([item for item in suppliers.options if item != "Clear"], list(inv.SUPPLIERS))
         self.assertFalse(any(getattr(widget, "label", "") == "Driver Name" for widget in at.segmented_control))

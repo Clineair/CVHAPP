@@ -83,6 +83,20 @@ On hand is delivered minus sprayed minus picked up, kept separate for each vendo
 
 Recent deliveries list the supplier on each row. An adjustment is labeled Adjustment. On hand shows Adjustment in the Note column when a correction is included in that product.
 
+## Batch jobs
+
+**Batch jobs** lists every job on a loaded batch: job number, customer, field, acres, and the product amounts. Each job has **Cancel job** and **Edit job**.
+
+Cancel asks you to confirm. The row stays. It is not deleted. If that job was marked sprayed, those usage rows are marked undone, which is the same subtraction in reverse, and the product is on hand again at the mix site. If the job was delivered but never sprayed, nothing was subtracted, so the product stays on hand and is not added a second time. **Undo cancel** puts the job back and, when a spray was released, deducts it again.
+
+Edit changes a product name, its rate per acre, or the acres. The job's amount is rate times acres. If the job was sprayed, the old spray is undone and the new amount is deducted, so inventory moves by the difference. A short product is still saved, with a warning. A job that was not sprayed only changes the plan. On hand does not move until it is sprayed.
+
+Every cancel, undo, and edit is an `Inventory_Job_Audit` row: the PIN user, Pacific time, the job, the amounts before and after, and the inventory change. The log is on the Batch jobs screen.
+
+**Build revised sheet** reprints that batch in the approved batch-sheet layout, without cancelled jobs and with the edits. Loads are planned again. The sheet says **Revised** with the date and time. Total product plus the initial mixtank water still has to fit the batch tank. Each product shows its rate per acre beside the batch amount, and liquid amounts are gallons plus leftover ounces.
+
+Sign in with the time-sheet PIN first. The name on the audit row is that PIN user.
+
 ## Job sprayed
 
 Generating a batch sheet does not subtract anything. After a batch sheet is generated, or after the Loading Sheets PDF is uploaded under **Job sprayed**, each waiting job is a button (job number and grower).

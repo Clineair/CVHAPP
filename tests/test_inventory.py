@@ -66,7 +66,7 @@ class HelpTests(unittest.TestCase):
     def test_how_to_follows_the_inventory_order(self):
         lines = inv.inventory_how_to_lines()
         text = " ".join(lines)
-        self.assertEqual(len(lines), 7)
+        self.assertEqual(len(lines), 8)
         self.assertLess(text.index("Save delivery once"), text.index("Adjust / correct"))
         self.assertLess(text.index("Adjust / correct"), text.index("open Job sprayed"))
         self.assertLess(text.index("Loading Sheets"), text.index("Log delivery"))
