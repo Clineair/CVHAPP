@@ -436,6 +436,80 @@ def _bulb_job(number, acres, rate="2", gpa="5", customer="Washington Bulb Co.", 
     )
 
 
+class ClearBatchTests(unittest.TestCase):
+    def test_clear_drops_the_loaded_batch_and_resets_the_uploader(self):
+        state = {
+            "current_mode": "Pilot",
+            "pilot_batch_sheet_open": True,
+            "batch_sheet_drive": "Heli4",
+            "batch_sheet_driver": "Ron Cline",
+            "batch_sheet_jobs": [{"job_number": "1"}],
+            "batch_sheet_active_number": "9",
+            "batch_sheet_form_number": "9",
+            "batch_sheet_show_output": True,
+            "batch_sheet_last_pdf": b"%PDF",
+            "batch_sheet_last_html": "<html>",
+            "batch_sheet_last_name": "sheet",
+            "batch_sheet_pdf_token": ("a.pdf", 10),
+            "batch_sheet_pdf_warnings": ["x"],
+            "batch_sheet_uploader_gen": 2,
+            "bs_9_1_acres": "10",
+            "fpo_session": {"cookie": "x"},
+            "inventory_pending_jobs": [{"job_number": "1"}],
+            "other": "keep",
+        }
+        bs.clear_batch_state(state)
+        self.assertNotIn("batch_sheet_jobs", state)
+        self.assertNotIn("batch_sheet_last_pdf", state)
+        self.assertNotIn("batch_sheet_last_html", state)
+        self.assertNotIn("batch_sheet_show_output", state)
+        self.assertNotIn("bs_9_1_acres", state)
+        self.assertNotIn("fpo_session", state)
+        self.assertNotIn("inventory_pending_jobs", state)
+        self.assertEqual(state["batch_sheet_drive"], "Heli4")
+        self.assertEqual(state["batch_sheet_driver"], "Ron Cline")
+        self.assertTrue(state["pilot_batch_sheet_open"])
+        self.assertEqual(state["other"], "keep")
+        self.assertEqual(state["batch_sheet_uploader_gen"], 3)
+        self.assertTrue(state["batch_sheet_just_cleared"])
+        self.assertEqual(bs.batch_uploader_key(state, "loading_pdf"), "batch_sheet_loading_pdf_3")
+
+    def test_clear_button_is_shown_only_while_a_batch_is_loaded(self):
+        from streamlit.testing.v1 import AppTest
+
+        at = AppTest.from_string(CLEAR_BATCH_APP, default_timeout=30).run()
+        self.assertFalse(list(at.exception), [str(item) for item in at.exception])
+        self.assertTrue(any(widget.label == "Clear batch" for widget in at.button))
+        self.assertTrue(any(widget.label == "Upload FPO Loading Sheets PDF" for widget in at.get("file_uploader")))
+        at.button(key="batch_sheet_clear").click().run()
+        self.assertFalse(list(at.exception), [str(item) for item in at.exception])
+        self.assertFalse(at.session_state.get("batch_sheet_jobs"))
+        self.assertIsNone(at.session_state.get("batch_sheet_last_pdf"))
+        self.assertEqual(at.session_state.get("batch_sheet_uploader_gen"), 1)
+        self.assertTrue(any(item.value == "Batch cleared" for item in at.success))
+        self.assertFalse(any(widget.label == "Clear batch" for widget in at.button))
+
+
+CLEAR_BATCH_APP = """
+import streamlit as st
+import batch_sheet as bs
+
+if not st.session_state.get("_clear_batch_seeded"):
+    st.session_state["batch_sheet_jobs"] = [{
+        "job_number": "1",
+        "display_name": "North Farm",
+        "acres": "10",
+        "gpa": "4",
+        "products_text": "Stinger (2 flozs)",
+        "fields_text": "North",
+    }]
+    st.session_state["batch_sheet_active_number"] = "1"
+    st.session_state["batch_sheet_last_pdf"] = b"%PDF"
+    st.session_state["_clear_batch_seeded"] = True
+bs.render_batch_sheet_panel("Heli4", "N893PC", "Ron Cline")
+"""
+
+
 class WashingtonBulbTests(unittest.TestCase):
     def test_name_matches_washington_bulb_or_wa_bulb(self):
         self.assertTrue(bs.is_washington_bulb("Washington Bulb Co."))
