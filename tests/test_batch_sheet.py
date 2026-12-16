@@ -482,7 +482,7 @@ class WashingtonBulbTests(unittest.TestCase):
         self.assertNotIn("65 gal", html)
         self.assertEqual(html.count("<h2>"), 1)
 
-    def test_a_different_customer_keeps_each_job_separate(self):
+    def test_a_different_customer_with_the_same_mix_pools_at_the_normal_max_load(self):
         jobs = [
             _bulb_job("1", 8),
             _bulb_job("2", 5, customer="Other Grower"),
@@ -491,9 +491,15 @@ class WashingtonBulbTests(unittest.TestCase):
         self.assertEqual(bs.max_load_for_batch("N893PC", jobs), 64)
         self.assertEqual(bs.washington_bulb_note(jobs, "Heli2", "N893PC"), "")
         html = bs.render_batch_sheet_html("Heli2", "N893PC", "WB", jobs, logo_src="")
+        self.assertIn(bs.GENERAL_POOL_LABEL, html)
         self.assertNotIn("Combined (Washington Bulb", html)
-        self.assertEqual(html.count("<h2>"), 2)
         self.assertNotIn("65 gal", html)
+        self.assertIn("these jobs are one pool at 5 GPA", html)
+        self.assertNotIn("Washington Bulb: same products", html)
+        self.assertEqual(html.count("<h2>"), 1)
+        plan = bs.plan_sheet_blocks(jobs, "Heli2", "N893PC")[0].plan
+        self.assertEqual(plan.loads, 2)
+        self.assertEqual(plan.gal_per_load, 33)
 
     def test_different_rates_keep_each_job_separate(self):
         jobs = [_bulb_job("1", 8, rate="2"), _bulb_job("2", 5, rate="3")]
@@ -503,6 +509,80 @@ class WashingtonBulbTests(unittest.TestCase):
         self.assertNotIn("Combined (Washington Bulb", html)
         self.assertEqual(html.count("<h2>"), 2)
         self.assertEqual(bs.max_load_for_batch("N893PC", jobs), 64)
+
+
+def _farm_job(number, acres, rate="2", gpa="4", customer="North Farm"):
+    return bs.JobInput(
+        job_number=number,
+        customer=customer,
+        acres=Decimal(str(acres)),
+        gpa=Decimal(str(gpa)),
+        products=[product("Stinger", rate, "flozs")],
+        crop="Wheat",
+        pest="Weeds",
+        fields=[number],
+    )
+
+
+class GeneralPoolTests(unittest.TestCase):
+    def test_any_customer_with_the_same_mix_is_one_pool_at_64_gal(self):
+        jobs = [
+            _farm_job("11", 40, customer="North Farm"),
+            _farm_job("12", 30, customer="South Farm"),
+        ]
+        self.assertFalse(bs.is_washington_bulb("North Farm"))
+        blocks = bs.plan_sheet_blocks(jobs, "Heli4", "N893PC")
+        self.assertEqual(len(blocks), 1)
+        self.assertTrue(blocks[0].pooled)
+        self.assertEqual(blocks[0].label, bs.GENERAL_POOL_LABEL)
+        self.assertEqual(blocks[0].plan.loads, 5)
+        self.assertEqual(blocks[0].plan.gal_per_load, 56)
+        self.assertEqual(blocks[0].plan.acres_text, "70")
+        self.assertEqual(blocks[0].plan.gal_per_acre_text, "4.00")
+        self.assertEqual(blocks[0].plan.split, [5])
+        html = bs.render_batch_sheet_html("Heli4", "N893PC", "G", jobs, logo_src="")
+        self.assertIn("one pool at 4 GPA", html)
+        self.assertIn("N893PC max load 64 gal", html)
+        self.assertNotIn("65 gal", html)
+        self.assertEqual(html.count("<h2>"), 1)
+        self.assertIn("<td>11</td>", html)
+        self.assertIn("<td>12</td>", html)
+        note = bs.pooling_note(jobs, "Heli4", "N893PC")
+        self.assertIn("4 GPA", note)
+        self.assertNotIn("5 GPA", note)
+
+    def test_one_pool_and_one_different_job_share_the_sheet(self):
+        jobs = [
+            _farm_job("11", 40, customer="North Farm"),
+            _farm_job("12", 30, customer="South Farm"),
+            _farm_job("13", 20, rate="3", customer="Other Farm"),
+        ]
+        blocks = bs.plan_sheet_blocks(jobs, "Heli4", "N893PC")
+        self.assertEqual(len(blocks), 2)
+        self.assertTrue(blocks[0].pooled)
+        self.assertEqual([job.job_number for job in blocks[0].jobs], ["11", "12"])
+        self.assertFalse(blocks[1].pooled)
+        self.assertEqual(blocks[1].jobs[0].job_number, "13")
+        self.assertEqual(blocks[1].plan.loads, 2)
+        html = bs.render_batch_sheet_html("Heli4", "N893PC", "G", jobs, logo_src="")
+        self.assertEqual(html.count("<h2>"), 2)
+        self.assertEqual(html.count(bs.GENERAL_POOL_LABEL), 2)
+        self.assertIn("Job # 13", html)
+        self.assertNotIn("65 gal", html)
+
+    def test_different_gpas_are_not_pooled(self):
+        jobs = [
+            _farm_job("11", 40, gpa="4"),
+            _farm_job("12", 30, gpa="5", customer="South Farm"),
+        ]
+        self.assertFalse(bs.same_product_rates(jobs))
+        blocks = bs.plan_sheet_blocks(jobs, "Heli4", "N893PC")
+        self.assertEqual(len(blocks), 2)
+        self.assertFalse(any(block.pooled for block in blocks))
+        html = bs.render_batch_sheet_html("Heli4", "N893PC", "G", jobs, logo_src="")
+        self.assertNotIn("Combined (", html)
+        self.assertEqual(html.count("<h2>"), 2)
+        self.assertEqual(bs.pooling_note(jobs, "Heli4", "N893PC"), "")
 
 
 if __name__ == "__main__":

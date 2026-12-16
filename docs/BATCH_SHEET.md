@@ -37,7 +37,9 @@ Cloudflare sometimes answers the app with a challenge instead of the login page.
 
 Aircraft max load defaults to 64 gal. N893PC is 64 gal.
 
-When every job in the batch is Washington Bulb (the grower or customer name contains "Washington Bulb" or "Wa Bulb") and every job has the same products, rates, and GPA, the acres are planned as one pool at 5 GPA. N893PC's max load for that pool is 65 gal. Any other aircraft keeps its normal max load. Each field stays on its own row. One bold combined row and one mixing section cover the pool. If a job is a different customer, or the products or rates differ, each job is planned on its own, and N893PC stays at 64 gal.
+Jobs in one batch that share the same products, the same rates per acre, and the same GPA are planned as one acre pool. The pool uses that GPA and the aircraft's normal max load (64 gal for N893PC). Each matching field keeps its own row. One bold combined row and one mixing section cover the pool. A job with different products, rates, or GPA stays on its own plan in the same sheet. The screen shows a note for each pool.
+
+Washington Bulb is the exception. When every job in a pool is Washington Bulb (the grower or customer name contains "Washington Bulb" or "Wa Bulb"), that pool is planned at 5 GPA, and N893PC's max load is 65 gal. Any other aircraft still uses 5 GPA and keeps its normal max load.
 
 ## Checklist before the first real batch
 
