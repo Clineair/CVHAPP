@@ -6,8 +6,9 @@ only places to edit who is asked and which tails they can pick.
 
 from __future__ import annotations
 
+import calendar
 import uuid
-from datetime import datetime, date
+from datetime import datetime, date, timedelta
 from decimal import Decimal, ROUND_HALF_UP
 from zoneinfo import ZoneInfo
 
@@ -29,9 +30,18 @@ FLIGHT_AIRCRAFT = (
     "N480MT",
 )
 
+# Engine for total time. N893PC is the Robinson R44 Raven II in the aircraft list, a piston ship.
+# N480ML and N480MT are Enstrom 480 turbines.
+FLIGHT_ENGINE = {
+    "N893PC": "piston",
+    "N480ML": "turbine",
+    "N480MT": "turbine",
+}
+
 FAR_PARTS = ("91", "133", "135", "137")
 
 FLIGHT_SHEET = "Flight Time"
+FLIGHT_TOTALS_SHEET = "Flight Time Totals"
 FLIGHT_COLUMNS = (
     "Entry ID",
     "Timestamp",
@@ -43,6 +53,17 @@ FLIGHT_COLUMNS = (
     "Clock Out",
     "Corrects",
     "Record Kind",
+)
+
+FLIGHT_TOTALS_COLUMNS = (
+    "Entry ID",
+    "Timestamp",
+    "Pilot",
+    "As Of",
+    "Turbine TT",
+    "Piston TT",
+    "Last 12 Months",
+    "Last 90 Days",
 )
 
 
@@ -310,6 +331,210 @@ def summarize_flights(records):
     return {"by_aircraft": by_aircraft, "by_part": by_part}
 
 
+def aircraft_tail(aircraft):
+    """Registration at the front of a label such as 'N893PC – Robinson R44'."""
+    text = str(aircraft or "").strip()
+    for sep in (" – ", " — ", " - ", "–", "—"):
+        if sep in text:
+            text = text.split(sep, 1)[0].strip()
+            break
+    return text
+
+
+def engine_type(aircraft):
+    """'turbine', 'piston', or '' when this tail is not on the engine map."""
+    return FLIGHT_ENGINE.get(aircraft_tail(aircraft), "")
+
+
+def shift_months(day, months):
+    """The same calendar day, months earlier. A short month keeps its last day."""
+    if isinstance(day, datetime):
+        day = day.date()
+    month_index = day.month - 1 - int(months)
+    year = day.year + month_index // 12
+    month = month_index % 12 + 1
+    last = calendar.monthrange(year, month)[1]
+    return date(year, month, min(day.day, last))
+
+
+def window_start(today, kind):
+    """First day of a last-12-months or last-90-days window, through today."""
+    if isinstance(today, datetime):
+        today = today.date()
+    if kind == "90":
+        return today - timedelta(days=90)
+    return shift_months(today, 12)
+
+
+def _tenths(value, label):
+    try:
+        text = format_hours(value if value not in (None, "") else 0)
+    except Exception as exc:
+        raise ValueError(label + " needs a number.") from exc
+    if Decimal(text) < 0:
+        raise ValueError(label + " cannot be negative.")
+    return text
+
+
+def _hours_value(value):
+    try:
+        return Decimal(format_hours(value if value not in (None, "") else 0))
+    except Exception:
+        return Decimal("0.0")
+
+
+def build_totals_record(pilot, as_of, turbine, piston, last_12, last_90, when=None):
+    """One starting-totals row. Hours are stored to a tenth. Rotorcraft is not stored."""
+    pilot = " ".join(str(pilot or "").split())
+    if pilot not in FLIGHT_PILOTS:
+        raise ValueError("Pick a pilot.")
+    if isinstance(as_of, datetime):
+        as_of = as_of.date()
+    if not isinstance(as_of, date):
+        as_of = _parse_date(as_of)
+    if as_of is None:
+        raise ValueError("Enter the as-of date.")
+    when = when or datetime.now(PACIFIC)
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=PACIFIC)
+    else:
+        when = when.astimezone(PACIFIC)
+    return {
+        "Entry ID": "FTT-" + uuid.uuid4().hex[:12],
+        "Timestamp": format_timestamp(when),
+        "Pilot": pilot,
+        "As Of": as_of.isoformat(),
+        "Turbine TT": _tenths(turbine, "Turbine TT"),
+        "Piston TT": _tenths(piston, "Piston TT"),
+        "Last 12 Months": _tenths(last_12, "Last 12 months"),
+        "Last 90 Days": _tenths(last_90, "Last 90 days"),
+    }
+
+
+def latest_pilot_total(records, pilot):
+    """The newest starting-totals row for this pilot. Later rows replace earlier ones."""
+    wanted = " ".join(str(pilot or "").split())
+    chosen = None
+    chosen_key = None
+    for index, record in enumerate(records or []):
+        if " ".join(str(record.get("Pilot") or "").split()) != wanted:
+            continue
+        key = (str(record.get("Timestamp") or ""), index)
+        if chosen is None or key >= chosen_key:
+            chosen = record
+            chosen_key = key
+    return chosen
+
+
+def _flight_hours(record):
+    return _hours_value(record.get("Hours"))
+
+
+def _logged_rotorcraft(flights, predicate):
+    """Turbine and piston hours whose flight date passes predicate. Other tails are skipped."""
+    turbine = Decimal("0.0")
+    piston = Decimal("0.0")
+    for record in flights or []:
+        day = _parse_date(record.get("Date"))
+        if day is None or not predicate(day):
+            continue
+        kind = engine_type(record.get("Aircraft"))
+        hours = _flight_hours(record)
+        if kind == "turbine":
+            turbine += hours
+        elif kind == "piston":
+            piston += hours
+    return turbine, piston
+
+
+def pilot_time_summary(flights, starting, today):
+    """Career and rolling totals for one pilot.
+
+    Flights dated on or before the as-of date stay inside the starting numbers.
+    Flights after that date are added. A rolling window that still reaches the
+    as-of date keeps that window's starting number. Once the window begins
+    after the as-of date, only logged flights are used.
+    """
+    if isinstance(today, datetime):
+        today = today.date()
+    as_of = _parse_date((starting or {}).get("As Of")) if starting else None
+    start_turbine = _hours_value((starting or {}).get("Turbine TT")) if starting else Decimal("0.0")
+    start_piston = _hours_value((starting or {}).get("Piston TT")) if starting else Decimal("0.0")
+
+    def after_start(day):
+        if as_of is None:
+            return day <= today
+        return as_of < day <= today
+
+    added_turbine, added_piston = _logged_rotorcraft(flights, after_start)
+    turbine = start_turbine + added_turbine
+    piston = start_piston + added_piston
+
+    def window_total(kind, start_field):
+        start = window_start(today, kind)
+        if starting and as_of is not None and start <= as_of:
+            added, _piston = _logged_rotorcraft(flights, lambda day: as_of < day <= today)
+            logged = added + _piston
+            return _hours_value((starting or {}).get(start_field)) + logged, True
+        logged_turbine, logged_piston = _logged_rotorcraft(
+            flights, lambda day: start <= day <= today,
+        )
+        return logged_turbine + logged_piston, False
+
+    last_12, uses_12 = window_total("12", "Last 12 Months")
+    last_90, uses_90 = window_total("90", "Last 90 Days")
+    note = ""
+    if as_of is not None:
+        note = "Includes the starting total as of " + as_of.isoformat() + "."
+    return {
+        "turbine": turbine,
+        "piston": piston,
+        "rotorcraft": turbine + piston,
+        "last_12_months": last_12,
+        "last_90_days": last_90,
+        "last_12_note": note if uses_12 else "",
+        "last_90_note": note if uses_90 else "",
+        "as_of": as_of,
+    }
+
+
+def flight_list_rows(records):
+    """Date, aircraft, FAR part, and hours, oldest first."""
+    rows = []
+    for record in records or []:
+        rows.append({
+            "Date": str(record.get("Date") or "")[:10],
+            "Aircraft": str(record.get("Aircraft") or "").strip(),
+            "FAR Part": str(record.get("FAR Part") or "").strip(),
+            "Hours": format_hours(record.get("Hours") or 0),
+        })
+    rows.sort(key=lambda row: (row["Date"], row["Aircraft"], row["FAR Part"]))
+    return rows
+
+
+def flight_list_csv(rows):
+    """CSV of the flight list plus a total row."""
+    import csv
+    import io
+
+    buffer = io.StringIO()
+    writer = csv.writer(buffer)
+    writer.writerow(["Date", "Aircraft", "FAR Part", "Hours"])
+    total = Decimal("0.0")
+    for row in rows or []:
+        writer.writerow([row["Date"], row["Aircraft"], row["FAR Part"], row["Hours"]])
+        total += Decimal(row["Hours"])
+    writer.writerow(["Total", "", "", format_hours(total)])
+    return buffer.getvalue()
+
+
+def flight_list_total(rows):
+    total = Decimal("0.0")
+    for row in rows or []:
+        total += Decimal(row["Hours"])
+    return total
+
+
 def _worksheet(spreadsheet, title):
     try:
         return spreadsheet.worksheet(title)
@@ -370,8 +595,7 @@ def save_flight_rows(records, spreadsheet):
     return list(records)
 
 
-def load_flight_records(spreadsheet):
-    ws = _worksheet(spreadsheet, FLIGHT_SHEET)
+def _records_from_sheet(ws, columns):
     if ws is None:
         return []
     values = ws.get_all_values() if hasattr(ws, "get_all_values") else []
@@ -382,12 +606,53 @@ def load_flight_records(spreadsheet):
     for row in values[1:]:
         if not any(str(cell).strip() for cell in row):
             continue
-        record = {column: "" for column in FLIGHT_COLUMNS}
+        record = {column: "" for column in columns}
         for index, name in enumerate(header):
             if name:
                 record[name] = str(row[index]).strip() if index < len(row) else ""
         records.append(record)
     return records
+
+
+def load_flight_records(spreadsheet):
+    return _records_from_sheet(_worksheet(spreadsheet, FLIGHT_SHEET), FLIGHT_COLUMNS)
+
+
+def ensure_totals_worksheet(spreadsheet):
+    ws = _worksheet(spreadsheet, FLIGHT_TOTALS_SHEET)
+    if ws is None:
+        ws = spreadsheet.add_worksheet(
+            title=FLIGHT_TOTALS_SHEET, rows=200, cols=max(len(FLIGHT_TOTALS_COLUMNS), 8),
+        )
+        ws.append_row(list(FLIGHT_TOTALS_COLUMNS), value_input_option="RAW")
+        return ws
+    header = _header_cells(ws)
+    if not any(header):
+        ws.append_row(list(FLIGHT_TOTALS_COLUMNS), value_input_option="RAW")
+        return ws
+    missing = [name for name in FLIGHT_TOTALS_COLUMNS if name not in header]
+    if missing:
+        updated = list(header) + missing
+        rows = getattr(ws, "rows", None)
+        if isinstance(rows, list) and not hasattr(ws, "update"):
+            rows[0] = updated
+        elif hasattr(ws, "update"):
+            ws.update("A1", [updated], value_input_option="RAW")
+    return ws
+
+
+def save_totals_row(record, spreadsheet):
+    """Append one starting-totals row. Older rows stay on the sheet."""
+    if not record:
+        return None
+    ws = ensure_totals_worksheet(spreadsheet)
+    header = _header_cells(ws) or list(FLIGHT_TOTALS_COLUMNS)
+    _append_rows(ws, [[record.get(column, "") for column in header]])
+    return record
+
+
+def load_totals_records(spreadsheet):
+    return _records_from_sheet(_worksheet(spreadsheet, FLIGHT_TOTALS_SHEET), FLIGHT_TOTALS_COLUMNS)
 
 
 def _row_count_key(key_prefix):
@@ -503,13 +768,120 @@ def render_clock_out_step(employee, entry_date, key_prefix):
     return None
 
 
+def _pilot_key(pilot):
+    return " ".join(str(pilot or "").split()).replace(" ", "_")
+
+
+def _show_time_summary(summary):
+    import streamlit as st
+
+    st.markdown("**Total time**")
+    lines = (
+        ("TT turbine rotorcraft", summary["turbine"]),
+        ("TT piston rotorcraft", summary["piston"]),
+        ("TT rotorcraft", summary["rotorcraft"]),
+        ("TT rotorcraft last 12 months", summary["last_12_months"]),
+        ("TT last 90 days", summary["last_90_days"]),
+    )
+    for label, hours in lines:
+        st.markdown(label + " — " + format_hours(hours))
+        if label == "TT rotorcraft last 12 months" and summary.get("last_12_note"):
+            st.caption(summary["last_12_note"])
+        if label == "TT last 90 days" and summary.get("last_90_note"):
+            st.caption(summary["last_90_note"])
+    if summary.get("as_of"):
+        st.caption(
+            "Career totals start from " + summary["as_of"].isoformat()
+            + " and add flights after that date."
+        )
+    else:
+        st.caption("No starting totals saved. These numbers are logged flights only.")
+
+
+def _starting_totals_form(pilot, latest, spreadsheet):
+    """Boxes for one pilot's starting hours. A later save appends a new row."""
+    import streamlit as st
+
+    prefix = "flight_start_" + _pilot_key(pilot) + "_"
+    saved_as_of = _parse_date((latest or {}).get("As Of")) if latest else None
+    defaults = {
+        "turbine": float(_hours_value((latest or {}).get("Turbine TT"))) if latest else 0.0,
+        "piston": float(_hours_value((latest or {}).get("Piston TT"))) if latest else 0.0,
+        "last12": float(_hours_value((latest or {}).get("Last 12 Months"))) if latest else 0.0,
+        "last90": float(_hours_value((latest or {}).get("Last 90 Days"))) if latest else 0.0,
+        "asof": saved_as_of or datetime.now(PACIFIC).date(),
+    }
+    for name, value in defaults.items():
+        key = prefix + name
+        if key not in st.session_state:
+            st.session_state[key] = value
+    with st.expander("Starting totals", expanded=latest is None):
+        st.caption("Hours to a tenth, as of this date. Saving again keeps the old row and uses the new one.")
+        as_of = st.date_input("As of", key=prefix + "asof")
+        turbine = st.number_input(
+            "TT turbine rotorcraft", min_value=0.0, step=0.1, format="%.1f", key=prefix + "turbine",
+        )
+        piston = st.number_input(
+            "TT piston rotorcraft", min_value=0.0, step=0.1, format="%.1f", key=prefix + "piston",
+        )
+        st.caption(
+            "TT rotorcraft — " + format_hours(_hours_value(turbine) + _hours_value(piston))
+            + ". Turbine plus piston. Not typed in."
+        )
+        last_12 = st.number_input(
+            "TT rotorcraft last 12 months", min_value=0.0, step=0.1, format="%.1f", key=prefix + "last12",
+        )
+        last_90 = st.number_input(
+            "TT last 90 days", min_value=0.0, step=0.1, format="%.1f", key=prefix + "last90",
+        )
+        if st.button("Save starting totals", key=prefix + "save", type="primary", use_container_width=True):
+            if spreadsheet is None:
+                st.error("Could not open flight time.")
+                return
+            try:
+                record = build_totals_record(pilot, as_of, turbine, piston, last_12, last_90)
+                save_totals_row(record, spreadsheet)
+            except ValueError as exc:
+                st.error(str(exc))
+            except Exception as exc:
+                st.error("Could not save starting totals. " + str(exc)[:200])
+            else:
+                st.session_state["flight_totals_saved"] = pilot
+                st.rerun()
+
+
+def _show_flight_list(pilot, rows, start, end):
+    import streamlit as st
+
+    st.markdown("**Flights**")
+    if not rows:
+        return
+    for row in rows:
+        st.markdown(
+            row["Date"] + " · " + row["Aircraft"] + " · FAR " + row["FAR Part"]
+            + " · " + row["Hours"]
+        )
+    st.markdown("**Flights total — " + format_hours(flight_list_total(rows)) + " hours**")
+    start_text = start.isoformat() if hasattr(start, "isoformat") else "all"
+    end_text = end.isoformat() if hasattr(end, "isoformat") else "all"
+    safe_pilot = _pilot_key(pilot)
+    st.download_button(
+        "Download CSV",
+        data=flight_list_csv(rows),
+        file_name="Flight_time_" + safe_pilot + "_" + start_text + "_" + end_text + ".csv",
+        mime="text/csv",
+        key="flight_totals_csv_" + safe_pilot,
+        use_container_width=True,
+    )
+
+
 def render_flight_totals(spreadsheet_fn):
-    """One pilot's hours, then the monthly Flight and Duty print for Ron and Anthony."""
+    """One pilot's total time, then hours by aircraft and FAR part, then the duty print."""
     import streamlit as st
     import duty_log
 
     st.subheader("Flight Time")
-    st.caption("Pick a pilot. Hours are by aircraft and by FAR part.")
+    st.caption("Pick a pilot. Total time is at the top. The dates below filter the flight list.")
     if st.session_state.get("flight_totals_pilot") not in FLIGHT_PILOTS:
         st.session_state["flight_totals_pilot"] = FLIGHT_PILOTS[0]
     pilot = st.segmented_control(
@@ -526,12 +898,22 @@ def render_flight_totals(spreadsheet_fn):
         end = st.date_input("Through", key="flight_totals_through")
     if not pilot:
         return
+    if st.session_state.pop("flight_totals_saved", None) == pilot:
+        st.success("Starting totals saved.")
     try:
         spreadsheet = spreadsheet_fn()
         records = load_flight_records(spreadsheet) if spreadsheet is not None else []
+        starting_rows = load_totals_records(spreadsheet) if spreadsheet is not None else []
     except Exception as exc:
         st.error("Could not open flight time. " + str(exc)[:200])
         return
+    summary = pilot_time_summary(
+        filter_flights(records, pilot),
+        latest_pilot_total(starting_rows, pilot),
+        datetime.now(PACIFIC).date(),
+    )
+    _show_time_summary(summary)
+    _starting_totals_form(pilot, latest_pilot_total(starting_rows, pilot), spreadsheet)
     chosen = filter_flights(records, pilot, start, end)
     if not chosen:
         st.info("No flight time in that range.")
@@ -545,6 +927,7 @@ def render_flight_totals(spreadsheet_fn):
         for part, hours in totals["by_part"].items():
             if hours:
                 st.markdown("FAR " + part + " — " + format_hours(hours) + " hours")
+        _show_flight_list(pilot, flight_list_rows(chosen), start, end)
     if duty_log.is_part135_pilot(pilot):
         import inspection_reports
         inspection_reports.render_flight_duty_print(spreadsheet_fn, pilot)
