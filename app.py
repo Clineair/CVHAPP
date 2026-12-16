@@ -22,6 +22,7 @@ import loading_sheet_pdf
 import inventory
 import batch_sheet
 import sms
+import aircraft_squawks
 import flight_time
 import duty_log
 import inspection_reports
@@ -12581,6 +12582,16 @@ def show_dom_annual_panel(aircraft_id):
         st.rerun()
 
 
+def _render_aircraft_squawks(aircraft_id, records, spreadsheet):
+    aircraft_squawks.render_ship(
+        aircraft_id,
+        records,
+        spreadsheet,
+        reporters=REPORTERS,
+        save=lambda record, book: _save_aircraft_squawk(record, book),
+    )
+
+
 def show_dom_page():
     """Phone-friendly DOM list: one section per aircraft, actions stacked underneath."""
     selected = _cell(st.session_state.get("dom_annual_aircraft"))
@@ -12592,14 +12603,32 @@ def show_dom_page():
         show_system_maint_page(selected_sys)
         return
     st.title("Aircraft")
+    spreadsheet = None
+    squawk_records = []
+    squawk_note = ""
     try:
-        statuses = dom_annual_statuses()
+        spreadsheet = _gsheets_spreadsheet()
+        statuses = dom_annual_statuses(spreadsheet)
     except Exception:
         statuses = None
+        if spreadsheet is None:
+            squawk_note = "Could not load squawks."
+    if spreadsheet is not None:
+        try:
+            squawk_records = load_records_readonly(
+                aircraft_squawks.SHEET_TITLE, aircraft_squawks.COLUMNS, spreadsheet=spreadsheet,
+            )
+        except Exception:
+            squawk_note = "Could not load squawks."
+    notice = st.session_state.pop("aircraft_squawk_saved", None)
+    if notice:
+        st.success(notice)
+    shown = set()
     for aircraft in DOM_AIRCRAFT:
         aid = _cell(aircraft.get("id") or aircraft.get("name"))
         if not aid:
             continue
+        shown.add(aid)
         name = _cell(aircraft.get("name")) or aid
         st.markdown("**" + name + "**")
         if statuses is None:
@@ -12612,6 +12641,15 @@ def show_dom_page():
         if st.button(DOM_ACTION_SYSTEM_MAINT, key="dom_sysmaint_" + aid, use_container_width=True):
             st.session_state.dom_system_maint_aircraft = aid
             st.rerun()
+        if aid in aircraft_squawks.AIRCRAFT and spreadsheet is not None:
+            _render_aircraft_squawks(aid, squawk_records, spreadsheet)
+    for aid in aircraft_squawks.AIRCRAFT:
+        if aid in shown or spreadsheet is None:
+            continue
+        st.markdown("**" + aid + "**")
+        _render_aircraft_squawks(aid, squawk_records, spreadsheet)
+    if squawk_note:
+        st.caption(squawk_note)
     if statuses is not None:
         apply_dom_annual_button_styles(statuses)
 
@@ -13993,6 +14031,25 @@ def compute_hover_ceiling(da_ft, weight_lbs, aircraft):
 apply_monthly_safety_header_style()
 
 
+def apply_aircraft_squawk_home_color():
+    """Color the home Aircraft button from open squawks. No open squawk leaves it blue."""
+    try:
+        if "gcp_service_account" not in st.secrets:
+            return
+        records = load_records_readonly(aircraft_squawks.SHEET_TITLE, aircraft_squawks.COLUMNS)
+    except Exception:
+        return
+    css = aircraft_squawks.home_button_css(records)
+    if css:
+        st.markdown(css, unsafe_allow_html=True)
+
+
+def _save_aircraft_squawk(record, spreadsheet):
+    aircraft_squawks.save_row(record, spreadsheet)
+    clear_sheet_records_cache(aircraft_squawks.SHEET_TITLE, spreadsheet=spreadsheet)
+    return record
+
+
 def _sms_reporting_employee():
     """Name already on this phone: time-sheet PIN, Employees selection, or sign-in."""
     pin = ""
@@ -14018,6 +14075,8 @@ def _sms_reporting_employee():
 # ────────────────────────────────────────────────
 # Pilot Mode
 # ────────────────────────────────────────────────
+apply_aircraft_squawk_home_color()
+
 if take_fix_clockout_link():
     st.session_state.current_mode = "Pilot"
 
