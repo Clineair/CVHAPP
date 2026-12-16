@@ -6382,6 +6382,27 @@ def _timesheet_sort_key(record):
     return (stamp_dt, _cell((record or {}).get("Entry ID")))
 
 
+TIMESHEET_SAVE_WEEK_REMINDER = (
+    "After entering or changing anything, press Save week. "
+    "Clock times and hours are not saved until you do."
+)
+TIMESHEET_WEEK_NOT_SAVED = "This week has not been saved yet."
+
+
+def timesheet_save_week_notices(saved, load_ok=True):
+    """Reminder text for the weekly sheet. The unsaved line only when this week has no row."""
+    notices = [TIMESHEET_SAVE_WEEK_REMINDER]
+    if load_ok and not saved:
+        notices.append(TIMESHEET_WEEK_NOT_SAVED)
+    return notices
+
+
+def show_timesheet_save_reminder(saved, load_ok=True):
+    """Yellow notices. Call near the top of the week and again beside Save week."""
+    for text in timesheet_save_week_notices(saved, load_ok):
+        st.warning(text)
+
+
 def latest_timesheet_record(records, employee, week_of, today=None):
     employee = _cell(employee)
     week = format_equipment_date(timesheet_week_start(week_of, today=today))
@@ -8984,6 +9005,7 @@ def show_anthony_timesheet(employee):
 
     if st.session_state.get("anthony_ts_saved_" + employee):
         st.success(st.session_state.pop("anthony_ts_saved_" + employee))
+    show_timesheet_save_reminder(saved, load_ok)
     timesheet_location_state(employee, week, saved)
     settle_timesheet_location_pending(employee, week, ANTHONY_TIMESHEET_SHEET_TITLE, today=today)
     flight_records = _timesheet_related_logs()
@@ -9090,6 +9112,7 @@ def show_anthony_timesheet(employee):
         else:
             st.info("Initial this week before email. Initials no longer count if the time sheet changes after you save.")
 
+    show_timesheet_save_reminder(saved, load_ok)
     if st.button("Save week", type="primary", key=prefix + "save", use_container_width=True):
         try:
             _timesheet_apply_clock_edits(employee, week, ANTHONY_TIMESHEET_DAYS, dates, prefix)
@@ -9189,6 +9212,7 @@ def show_employee_timesheet(employee):
 
     if st.session_state.get("timesheet_saved_" + employee):
         st.success(st.session_state.pop("timesheet_saved_" + employee))
+    show_timesheet_save_reminder(saved, load_ok)
     timesheet_location_state(employee, week, saved)
     settle_timesheet_location_pending(employee, week, TIMESHEET_SHEET_TITLE, today=today)
     flight_records = _timesheet_related_logs()
@@ -9643,6 +9667,7 @@ def show_employee_timesheet(employee):
         else:
             st.info("Initial this week before email. Initials no longer count if the time sheet changes after you save.")
 
+    show_timesheet_save_reminder(saved, load_ok)
     if st.button("Save week", type="primary", key=prefix + "save", use_container_width=True):
         try:
             _timesheet_apply_clock_edits(employee, week, TIMESHEET_DAYS, dates, prefix)

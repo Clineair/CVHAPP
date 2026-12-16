@@ -1,6 +1,7 @@
 """Time Sheets tabs keep one row per employee per week. No live Sheets."""
 import unittest
 from datetime import date, datetime
+from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from test_equipment_squawks import FakeSpreadsheet, FakeWorksheet, _exec_equipment_helpers
@@ -26,6 +27,25 @@ class UpdatingSpreadsheet(FakeSpreadsheet):
 
 def _when(text):
     return datetime.strptime(text, "%Y-%m-%d %H:%M:%S").replace(tzinfo=ZoneInfo("America/Los_Angeles"))
+
+
+class TimesheetSaveReminderTests(unittest.TestCase):
+    def setUp(self):
+        self.s = _exec_equipment_helpers()
+
+    def test_unsaved_week_adds_a_second_notice(self):
+        reminder = self.s["TIMESHEET_SAVE_WEEK_REMINDER"]
+        missing = self.s["TIMESHEET_WEEK_NOT_SAVED"]
+        self.assertIn("press Save week", reminder)
+        self.assertIn("Clock times and hours are not saved until you do.", reminder)
+        self.assertEqual(self.s["timesheet_save_week_notices"](None), [reminder, missing])
+        self.assertEqual(self.s["timesheet_save_week_notices"]({"Employee": "Ron Cline"}), [reminder])
+        self.assertEqual(self.s["timesheet_save_week_notices"](None, load_ok=False), [reminder])
+        source = (Path(__file__).resolve().parents[1] / "app.py").read_text(encoding="utf-8")
+        for name in ("def show_employee_timesheet", "def show_anthony_timesheet"):
+            start = source.index(name)
+            body = source[start:source.index("\ndef ", start + 1)]
+            self.assertEqual(body.count("show_timesheet_save_reminder("), 2)
 
 
 class TimesheetUpsertTests(unittest.TestCase):
