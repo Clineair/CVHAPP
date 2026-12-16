@@ -1136,6 +1136,39 @@ def _frame_from_upload(upload):
     return frame
 
 
+def load_pdf_open():
+    """pdf_open from this process, reloaded when a deploy left the old module cached.
+
+    Streamlit Cloud can rerun batch_sheet.py from the new file while sys.modules
+    still holds the pdf_open that was imported before pdf_matches_jobs existed.
+    Calling the missing name crashes the page. Reload reads the file on disk.
+    """
+    import importlib
+    import pdf_open
+
+    needed = ("pdf_matches_jobs", "show_sheet_pdf")
+    if all(hasattr(pdf_open, name) for name in needed):
+        return pdf_open
+    try:
+        pdf_open = importlib.reload(pdf_open)
+    except Exception:
+        return pdf_open
+    return pdf_open
+
+
+def sheet_pdf_ok(module, pdf_bytes, specs):
+    """Whether to offer the file. A missing or stale checker does not raise."""
+    if not pdf_bytes:
+        return False
+    check = getattr(module, "pdf_matches_jobs", None)
+    if not callable(check):
+        return True
+    try:
+        return bool(check(pdf_bytes, specs))
+    except AttributeError:
+        return True
+
+
 def _job_forms(drive_name, registration, driver=""):
     import streamlit as st
     jobs = st.session_state.get("batch_sheet_jobs") or []
@@ -1192,7 +1225,7 @@ def _job_forms(drive_name, registration, driver=""):
     st.session_state["batch_sheet_last_html"] = html
     st.session_state["batch_sheet_last_name"] = file_stem
     st.components.v1.html(html, height=720, scrolling=True)
-    import pdf_open
+    pdf_open = load_pdf_open()
     pdf_error = ""
     pdf_bytes = b""
     try:
@@ -1201,12 +1234,25 @@ def _job_forms(drive_name, registration, driver=""):
         pdf_error = exc.__class__.__name__
     # A data: URL paints a white page in Chrome and Safari even when these
     # bytes are a full sheet. Offer the file only when the jobs are on the page.
-    if pdf_bytes and pdf_open.pdf_matches_jobs(pdf_bytes, specs):
-        st.session_state["batch_sheet_last_pdf"] = pdf_bytes
-        pdf_open.show_sheet_pdf(
-            pdf_bytes, file_stem + ".pdf", key="batch_sheet_pdf", home=True, home_key="batch_sheet_home",
-        )
-    else:
+    # A hot reload can leave pdf_open stale; that must not take the page down.
+    offered = False
+    try:
+        if sheet_pdf_ok(pdf_open, pdf_bytes, specs):
+            st.session_state["batch_sheet_last_pdf"] = pdf_bytes
+            show = getattr(pdf_open, "show_sheet_pdf", None)
+            if callable(show):
+                show(
+                    pdf_bytes, file_stem + ".pdf", key="batch_sheet_pdf", home=True, home_key="batch_sheet_home",
+                )
+            else:
+                _download_sheet_pdf(pdf_bytes, file_stem)
+            offered = True
+    except AttributeError:
+        if pdf_bytes:
+            st.session_state["batch_sheet_last_pdf"] = pdf_bytes
+            _download_sheet_pdf(pdf_bytes, file_stem)
+            offered = True
+    if not offered:
         st.session_state.pop("batch_sheet_last_pdf", None)
         if pdf_bytes:
             st.error("The PDF came out blank, so it was not offered. Generate the sheet again.")
@@ -1219,6 +1265,22 @@ def _job_forms(drive_name, registration, driver=""):
         mime="text/html",
         key="batch_sheet_html",
     )
+
+
+def _download_sheet_pdf(pdf_bytes, file_stem):
+    """Save the PDF bytes when the sheet viewer itself is missing from a stale import."""
+    import streamlit as st
+
+    st.download_button(
+        "Download PDF",
+        data=pdf_bytes or b"",
+        file_name=file_stem + ".pdf",
+        mime="application/pdf",
+        key="batch_sheet_pdf",
+        use_container_width=True,
+        on_click="ignore",
+    )
+    st.caption("Saves the PDF file. Open it from your downloads.")
 
 
 def _one_job_form(index, job, drive_name, registration):

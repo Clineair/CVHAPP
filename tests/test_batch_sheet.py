@@ -687,6 +687,34 @@ class SheetPdfTests(unittest.TestCase):
     def test_single_job_pdf_is_not_blank(self):
         _assert_sheet_pdf(self, [_farm_job("21", 55)])
 
+    def test_stale_pdf_open_is_reloaded_instead_of_crashing(self):
+        import importlib
+        import pdf_open
+
+        self.assertTrue(callable(pdf_open.pdf_matches_jobs))
+        del pdf_open.pdf_matches_jobs
+        del pdf_open.show_sheet_pdf
+        try:
+            module = bs.load_pdf_open()
+            self.assertTrue(callable(module.pdf_matches_jobs))
+            self.assertTrue(callable(module.show_sheet_pdf))
+            self.assertIs(module, pdf_open)
+        finally:
+            importlib.reload(pdf_open)
+
+    def test_a_checker_that_is_still_missing_offers_the_file(self):
+        class Stale:
+            pass
+
+        class Raises:
+            def pdf_matches_jobs(self, data, jobs):
+                raise AttributeError("pdf_page_pngs")
+
+        self.assertTrue(bs.sheet_pdf_ok(Stale(), b"%PDF-1.4", [{"job_number": "1"}]))
+        self.assertFalse(bs.sheet_pdf_ok(Stale(), b"", [{"job_number": "1"}]))
+        self.assertTrue(bs.sheet_pdf_ok(Raises(), b"%PDF-1.4", [{"job_number": "1"}]))
+        self.assertFalse(bs.sheet_pdf_ok(pdf_open, b"", [{"job_number": "1"}]))
+
     def test_empty_jobs_are_not_a_sheet(self):
         html = bs.render_batch_sheet_html("Heli4", "N893PC", "86", [], logo_src="", driver="Barry Markham")
         pdf = bs.html_to_pdf(html)
@@ -711,7 +739,9 @@ class SheetPdfTests(unittest.TestCase):
         download = next(widget for widget in at.download_button if widget.label == "Download PDF")
         self.assertTrue(download.proto.url)
         sheet = (ROOT / "batch_sheet.py").read_text(encoding="utf-8")
-        self.assertIn("pdf_open.show_sheet_pdf", sheet)
+        self.assertIn("show_sheet_pdf", sheet)
+        self.assertIn("load_pdf_open", sheet)
+        self.assertNotIn("pdf_open.pdf_matches_jobs", sheet)
         self.assertNotIn("show_pdf_download", sheet)
         opener = (ROOT / "pdf_open.py").read_text(encoding="utf-8")
         self.assertIn('mime="application/pdf"', opener[opener.index("def show_sheet_pdf"):])
