@@ -8,4 +8,6 @@ libharfbuzz0b
 libgdk-pixbuf-2.0-0
 libffi-dev
 shared-mime-info
+libfontconfig1
 fonts-liberation
+fonts-dejavu-core
