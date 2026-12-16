@@ -6,6 +6,7 @@ import unittest
 
 import batch_sheet as bs
 import inventory as inv
+import pdf_open
 
 ROOT = Path(__file__).resolve().parents[1]
 APPROVED = Path(__file__).resolve().parent / "fixtures" / "batch_85_approved.html"
@@ -657,6 +658,100 @@ class GeneralPoolTests(unittest.TestCase):
         self.assertNotIn("Combined (", html)
         self.assertEqual(html.count("<h2>"), 2)
         self.assertEqual(bs.pooling_note(jobs, "Heli4", "N893PC"), "")
+
+
+def _assert_sheet_pdf(test, jobs):
+    html = bs.render_batch_sheet_html(
+        "Heli4", "N893PC", "86", jobs, logo_src="", driver="Barry Markham",
+    )
+    pdf = bs.html_to_pdf(html)
+    test.assertTrue(pdf.startswith(b"%PDF"))
+    test.assertTrue(pdf_open.pdf_matches_jobs(pdf, jobs))
+    text = pdf_open.pdf_text(pdf)
+    test.assertIn("Barry Markham", text)
+    test.assertIn("Heli4", text)
+    test.assertIn("N893PC", text)
+    test.assertGreater(len(text.strip()), 200)
+
+
+class SheetPdfTests(unittest.TestCase):
+    def test_washington_bulb_pool_pdf_is_not_blank(self):
+        _assert_sheet_pdf(self, [_bulb_job("1", 40), _bulb_job("2", 30)])
+
+    def test_general_pool_pdf_is_not_blank(self):
+        _assert_sheet_pdf(self, [
+            _farm_job("11", 40, customer="North Farm"),
+            _farm_job("12", 30, customer="South Farm"),
+        ])
+
+    def test_single_job_pdf_is_not_blank(self):
+        _assert_sheet_pdf(self, [_farm_job("21", 55)])
+
+    def test_empty_jobs_are_not_a_sheet(self):
+        html = bs.render_batch_sheet_html("Heli4", "N893PC", "86", [], logo_src="", driver="Barry Markham")
+        pdf = bs.html_to_pdf(html)
+        self.assertFalse(pdf_open.pdf_matches_jobs(pdf, []))
+
+    def test_generate_builds_the_pdf_from_the_loaded_jobs(self):
+        from streamlit.testing.v1 import AppTest
+
+        at = AppTest.from_string(GENERATE_PDF_APP, default_timeout=60).run()
+        self.assertFalse(list(at.exception), [str(item) for item in at.exception])
+        at.button(key="batch_sheet_generate").click().run()
+        self.assertFalse(list(at.exception), [str(item) for item in at.exception])
+        pdf = at.session_state.get("batch_sheet_last_pdf") or b""
+        self.assertTrue(pdf_open.pdf_matches_jobs(pdf, [
+            {"job_number": "1"},
+            {"job_number": "2"},
+        ]))
+        text = pdf_open.pdf_text(pdf)
+        self.assertIn("Washington Bulb", text)
+        self.assertIn("Barry Markham", text)
+        self.assertIn("70", text)
+        download = next(widget for widget in at.download_button if widget.label == "Download PDF")
+        self.assertTrue(download.proto.url)
+        sheet = (ROOT / "batch_sheet.py").read_text(encoding="utf-8")
+        self.assertIn("pdf_open.show_sheet_pdf", sheet)
+        self.assertNotIn("show_pdf_download", sheet)
+        opener = (ROOT / "pdf_open.py").read_text(encoding="utf-8")
+        self.assertIn('mime="application/pdf"', opener[opener.index("def show_sheet_pdf"):])
+        self.assertFalse(any("data:application/pdf" in (item.value or "") for item in at.markdown))
+
+
+GENERATE_PDF_APP = """
+import streamlit as st
+import batch_sheet as bs
+
+if not st.session_state.get("_pdf_seeded"):
+    st.session_state["batch_sheet_jobs"] = [
+        {
+            "job_number": "1",
+            "display_name": "Washington Bulb Co.",
+            "customer": "Washington Bulb Co.",
+            "acres": "40",
+            "gpa": "5",
+            "products_text": "Stinger (2 flozs); Preference (2 flozs)",
+            "fields_text": "1",
+            "crop": "Tulips",
+            "pest": "Weeds",
+        },
+        {
+            "job_number": "2",
+            "display_name": "Washington Bulb Co.",
+            "customer": "Washington Bulb Co.",
+            "acres": "30",
+            "gpa": "5",
+            "products_text": "Stinger (2 flozs); Preference (2 flozs)",
+            "fields_text": "2",
+            "crop": "Tulips",
+            "pest": "Weeds",
+        },
+    ]
+    st.session_state["batch_sheet_active_number"] = "86"
+    st.session_state["batch_sheet_form_number"] = "86"
+    st.session_state["_pdf_seeded"] = True
+bs.render_batch_sheet_panel("Heli4", "N893PC", "Barry Markham")
+"""
 
 
 if __name__ == "__main__":

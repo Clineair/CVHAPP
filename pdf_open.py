@@ -120,3 +120,98 @@ def show_pdf_download(data, filename, label="Download PDF", *, preview=True, hom
         with st.expander("View PDF"):
             st.caption("This preview stays in the app.")
             st.markdown(pdf_preview_markup(data), unsafe_allow_html=True)
+
+
+def pdf_text(data):
+    """Text WeasyPrint put in the PDF. Empty when the page has no text."""
+    import io
+
+    from pypdf import PdfReader
+
+    if not data:
+        return ""
+    reader = PdfReader(io.BytesIO(data))
+    return "\n".join((page.extract_text() or "") for page in reader.pages)
+
+
+def pdf_page_pngs(data, scale=1.25):
+    """PNG bytes for each page, drawn from the PDF itself."""
+    import io
+
+    import pypdfium2 as pdfium
+
+    if not data:
+        return []
+    document = pdfium.PdfDocument(data)
+    pages = []
+    try:
+        for index in range(len(document)):
+            page = document[index]
+            image = page.render(scale=scale).to_pil()
+            buffer = io.BytesIO()
+            image.save(buffer, format="PNG")
+            pages.append(buffer.getvalue())
+            page.close()
+    finally:
+        document.close()
+    return pages
+
+
+def pdf_page_has_ink(data):
+    """True when page 1 is not a white sheet."""
+    import io
+
+    from PIL import Image
+
+    pages = pdf_page_pngs(data, scale=0.4)
+    if not pages:
+        return False
+    darkest, _lightest = Image.open(io.BytesIO(pages[0])).convert("L").getextrema()
+    return darkest < 250
+
+
+def pdf_matches_jobs(data, jobs):
+    """The PDF names the company and every job, and page 1 is not white."""
+    text = pdf_text(data)
+    if "Central Valley Helicopters" not in text or not pdf_page_has_ink(data):
+        return False
+    if not jobs:
+        return False
+    for job in jobs:
+        if isinstance(job, dict):
+            number = str(job.get("job_number") or "").strip()
+        else:
+            number = str(getattr(job, "job_number", "") or "").strip()
+        if number and number not in text:
+            return False
+    return True
+
+
+def show_sheet_pdf(data, filename, *, key, home=False, home_key="pdf_open_home"):
+    """Save the PDF bytes and draw those pages.
+
+    A data:application/pdf link, and an iframe with that same URL, open as a
+    blank white page in Chrome and in Safari. The download is the byte string
+    from WeasyPrint, and the picture is a raster of that file.
+    """
+    import streamlit as st
+
+    st.download_button(
+        "Download PDF",
+        data=data or b"",
+        file_name=filename or "download.pdf",
+        mime="application/pdf",
+        key=key,
+        use_container_width=True,
+        on_click="ignore",
+    )
+    st.caption("Saves the PDF file. Open it from your downloads.")
+    if home and st.button("Home", key=home_key, use_container_width=True):
+        apply_home(st.session_state)
+        st.rerun()
+    pages = pdf_page_pngs(data)
+    if pages:
+        with st.expander("View PDF", expanded=True):
+            st.caption("This is the PDF file, drawn in the app.")
+            for image in pages:
+                st.image(image)
