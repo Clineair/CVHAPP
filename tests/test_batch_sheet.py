@@ -708,12 +708,26 @@ class SheetPdfTests(unittest.TestCase):
 
         class Raises:
             def pdf_matches_jobs(self, data, jobs):
-                raise AttributeError("pdf_page_pngs")
+                raise ImportError("pypdfium2")
 
         self.assertTrue(bs.sheet_pdf_ok(Stale(), b"%PDF-1.4", [{"job_number": "1"}]))
         self.assertFalse(bs.sheet_pdf_ok(Stale(), b"", [{"job_number": "1"}]))
         self.assertTrue(bs.sheet_pdf_ok(Raises(), b"%PDF-1.4", [{"job_number": "1"}]))
         self.assertFalse(bs.sheet_pdf_ok(pdf_open, b"", [{"job_number": "1"}]))
+
+    def test_unreadable_text_or_a_white_raster_does_not_hide_a_real_sheet(self):
+        html = bs.render_batch_sheet_html(
+            "Heli4", "N893PC", "86", [_bulb_job("3416597", 40), _bulb_job("3416598", 30)],
+            logo_src="", driver="Barry Markham",
+        )
+        pdf = bs.html_to_pdf(html)
+        self.assertIn("3416597", pdf_open.pdf_text(pdf))
+        with unittest.mock.patch.object(pdf_open, "pdf_page_has_ink", return_value=False):
+            self.assertTrue(pdf_open.pdf_matches_jobs(pdf, [{"job_number": "not-extracted"}]))
+        with unittest.mock.patch.object(pdf_open, "pdf_text", side_effect=OSError("pypdf")):
+            self.assertTrue(pdf_open.pdf_matches_jobs(pdf, [{"job_number": "3416597"}]))
+        blank = __import__("weasyprint").HTML(string="<html><body></body></html>").write_pdf()
+        self.assertFalse(pdf_open.pdf_matches_jobs(blank, [{"job_number": "3416597"}]))
 
     def test_empty_jobs_are_not_a_sheet(self):
         html = bs.render_batch_sheet_html("Heli4", "N893PC", "86", [], logo_src="", driver="Barry Markham")

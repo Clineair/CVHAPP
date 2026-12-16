@@ -171,20 +171,30 @@ def pdf_page_has_ink(data):
 
 
 def pdf_matches_jobs(data, jobs):
-    """The PDF names the company and every job, and page 1 is not white."""
-    text = pdf_text(data)
-    if "Central Valley Helicopters" not in text or not pdf_page_has_ink(data):
+    """Whether this file is a sheet we should offer.
+
+    A built PDF is withheld only when we can read it and it is a white page
+    with no sheet text. pypdf or pypdfium2 failing on Streamlit Cloud must not
+    hide the file. Job numbers are not required: a reader that splits digits
+    would otherwise call a real sheet blank.
+    """
+    if not data or not jobs:
         return False
-    if not jobs:
-        return False
-    for job in jobs:
-        if isinstance(job, dict):
-            number = str(job.get("job_number") or "").strip()
-        else:
-            number = str(getattr(job, "job_number", "") or "").strip()
-        if number and number not in text:
-            return False
-    return True
+    text = None
+    try:
+        text = pdf_text(data)
+    except Exception:
+        text = None
+    if text is not None and "Central Valley Helicopters" in text:
+        return True
+    try:
+        if pdf_page_has_ink(data):
+            return True
+    except Exception:
+        return True
+    if text is None:
+        return True
+    return False
 
 
 def show_sheet_pdf(data, filename, *, key, home=False, home_key="pdf_open_home"):
@@ -209,7 +219,10 @@ def show_sheet_pdf(data, filename, *, key, home=False, home_key="pdf_open_home")
     if home and st.button("Home", key=home_key, use_container_width=True):
         apply_home(st.session_state)
         st.rerun()
-    pages = pdf_page_pngs(data)
+    try:
+        pages = pdf_page_pngs(data)
+    except Exception:
+        pages = []
     if pages:
         with st.expander("View PDF", expanded=True):
             st.caption("This is the PDF file, drawn in the app.")

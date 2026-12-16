@@ -1157,7 +1157,7 @@ def load_pdf_open():
 
 
 def sheet_pdf_ok(module, pdf_bytes, specs):
-    """Whether to offer the file. A missing or stale checker does not raise."""
+    """Whether to offer the file. A checker that cannot run does not hide it."""
     if not pdf_bytes:
         return False
     check = getattr(module, "pdf_matches_jobs", None)
@@ -1165,7 +1165,7 @@ def sheet_pdf_ok(module, pdf_bytes, specs):
         return True
     try:
         return bool(check(pdf_bytes, specs))
-    except AttributeError:
+    except Exception:
         return True
 
 
@@ -1247,7 +1247,7 @@ def _job_forms(drive_name, registration, driver=""):
             else:
                 _download_sheet_pdf(pdf_bytes, file_stem)
             offered = True
-    except AttributeError:
+    except Exception:
         if pdf_bytes:
             st.session_state["batch_sheet_last_pdf"] = pdf_bytes
             _download_sheet_pdf(pdf_bytes, file_stem)
