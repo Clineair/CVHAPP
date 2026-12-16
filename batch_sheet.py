@@ -1170,6 +1170,8 @@ def _job_forms(drive_name, registration, driver=""):
         return
     try:
         specs = [job_input_from_form(item) for item in ready]
+        if not specs:
+            raise ValueError("Load a batch before generating the sheet.")
         logo = bundled_logo_src()
         html = render_batch_sheet_html(
             drive_name,
@@ -1190,20 +1192,26 @@ def _job_forms(drive_name, registration, driver=""):
     st.session_state["batch_sheet_last_html"] = html
     st.session_state["batch_sheet_last_name"] = file_stem
     st.components.v1.html(html, height=720, scrolling=True)
+    import pdf_open
     pdf_error = ""
     pdf_bytes = b""
     try:
         pdf_bytes = html_to_pdf(html)
     except Exception as exc:
         pdf_error = exc.__class__.__name__
-    if pdf_bytes:
+    # A data: URL paints a white page in Chrome and Safari even when these
+    # bytes are a full sheet. Offer the file only when the jobs are on the page.
+    if pdf_bytes and pdf_open.pdf_matches_jobs(pdf_bytes, specs):
         st.session_state["batch_sheet_last_pdf"] = pdf_bytes
-        import pdf_open
-        pdf_open.show_pdf_download(
-            pdf_bytes, file_stem + ".pdf", home=True, home_key="batch_sheet_home",
+        pdf_open.show_sheet_pdf(
+            pdf_bytes, file_stem + ".pdf", key="batch_sheet_pdf", home=True, home_key="batch_sheet_home",
         )
     else:
-        st.warning(f"PDF could not be built ({pdf_error}). Download the HTML instead.")
+        st.session_state.pop("batch_sheet_last_pdf", None)
+        if pdf_bytes:
+            st.error("The PDF came out blank, so it was not offered. Generate the sheet again.")
+        else:
+            st.warning(f"PDF could not be built ({pdf_error}). Download the HTML instead.")
     st.download_button(
         "Download HTML",
         data=html.encode("utf-8"),
