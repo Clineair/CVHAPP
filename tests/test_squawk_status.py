@@ -84,3 +84,24 @@ class SquawkStatusTests(unittest.TestCase):
         )
         self.assertEqual(saved["Risk"], "Blue")
         self.assertEqual(saved["Severity"], "Low")
+
+    def test_button_css_beats_the_global_primary_rule(self):
+        css = ss.button_css("nav_dom", ss.COLOR_CLEAR)
+        required = [
+            ".st-key-nav_dom button[data-baseweb='button'][kind='primary']",
+            ".st-key-nav_dom button[data-baseweb='button'][kind='secondary']",
+            ".st-key-nav_dom .stButton button[data-baseweb='button'][kind='primary']",
+            ".st-key-nav_dom .stButton button[data-baseweb='button'][kind='secondary']",
+            ".st-key-nav_dom .stButton button[data-testid='stBaseButton-primary']",
+            ".st-key-nav_dom .stButton button[data-testid='stBaseButton-secondary']",
+            ".st-key-nav_dom .stButton button",
+            ".st-key-nav_dom button[kind='primary']",
+        ]
+        for selector in required:
+            self.assertIn(selector, css)
+        self.assertIn(ss.COLOR_CLEAR, css)
+        # The nested .stButton selector is stronger than .stButton button[data-baseweb][kind].
+        self.assertLess(
+            css.find(".stButton button[data-baseweb='button'][kind='primary']"),
+            css.find("{"),
+        )

@@ -37,7 +37,7 @@ def _exec_equipment_helpers():
         "_cell", "parse_equipment_date", "format_equipment_date", "registration_due_date", "annual_maint_due_date",
         "date_flag", "date_flag_label", "date_status_markup", "tonnage_applies", "tonnage_due_date", "is_active_equipment",
         "is_open_squawk", "is_grounded_squawk", "squawks_for", "open_squawks_for",
-        "equipment_has_grounding", "equipment_has_info", "equipment_info_button_color", "equipment_squawk_button_color", "equipment_button_text_color", "streamlit_widget_key_css_class", "streamlit_button_color_rule", "equipment_info_button_styles_css", "apply_equipment_info_button_styles", "is_sheets_quota_error", "friendly_sheets_error_message", "sheets_retry", "_records_cache_store", "read_sheet_records_cache", "spreadsheet_is_cacheable", "clear_sheet_records_cache", "load_cached_sheet_records", "load_records_with_ensure", "load_records_readonly", "worksheet_map", "remember_worksheet", "begin_ensure_worksheet", "finish_ensure_worksheet", "sheet_all_values", "sheet_row_values", "records_from_values", "values_batch_get_sheets", "load_equipment_and_squawk_records", "clear_blt_checks_cache", "records_from_worksheet", "_worksheet_or_none", "blt_check_user_names", "blt_check_application_month", "format_blt_check_timestamp", "blt_check_pdf_filename", "blt_check_pdf_token", "blt_check_pdf_drive_filename", "blt_check_pdf_bytes", "blt_checks_apps_script_config", "_blt_check_response_looks_like_json", "_blt_check_apps_script_link", "upload_blt_check_pdf_via_apps_script", "store_blt_check_pdf", "build_blt_check_record", "ensure_blt_checks_worksheet", "save_blt_check_record", "load_blt_check_records_readonly", "_blt_check_sort_key", "sort_blt_check_records", "filter_blt_check_records", "blt_check_pdf_is_link", "blt_check_record_display_row", "blt_checks_table_rows", "read_blt_checks_cache", "extract_blt_bulletin_text", "parse_blt_bulletin_text", "parse_blt_bulletin_pdf", "blt_check_pdf_fingerprint", "apply_blt_bulletin_fields_to_session", "_blt_bulletin_canonical_month", "_blt_bulletin_header_block",
+        "equipment_has_grounding", "equipment_has_info", "equipment_info_button_color", "equipment_squawk_button_color", "equipment_button_text_color", "streamlit_widget_key_css_class", "streamlit_button_color_rule", "equipment_info_button_styles_css", "apply_equipment_info_button_styles", "apply_aircraft_squawk_home_color", "is_sheets_quota_error", "friendly_sheets_error_message", "sheets_retry", "_records_cache_store", "read_sheet_records_cache", "spreadsheet_is_cacheable", "clear_sheet_records_cache", "load_cached_sheet_records", "load_records_with_ensure", "load_records_readonly", "worksheet_map", "remember_worksheet", "begin_ensure_worksheet", "finish_ensure_worksheet", "sheet_all_values", "sheet_row_values", "records_from_values", "values_batch_get_sheets", "load_equipment_and_squawk_records", "clear_blt_checks_cache", "records_from_worksheet", "_worksheet_or_none", "blt_check_user_names", "blt_check_application_month", "format_blt_check_timestamp", "blt_check_pdf_filename", "blt_check_pdf_token", "blt_check_pdf_drive_filename", "blt_check_pdf_bytes", "blt_checks_apps_script_config", "_blt_check_response_looks_like_json", "_blt_check_apps_script_link", "upload_blt_check_pdf_via_apps_script", "store_blt_check_pdf", "build_blt_check_record", "ensure_blt_checks_worksheet", "save_blt_check_record", "load_blt_check_records_readonly", "_blt_check_sort_key", "sort_blt_check_records", "filter_blt_check_records", "blt_check_pdf_is_link", "blt_check_record_display_row", "blt_checks_table_rows", "read_blt_checks_cache", "extract_blt_bulletin_text", "parse_blt_bulletin_text", "parse_blt_bulletin_pdf", "blt_check_pdf_fingerprint", "apply_blt_bulletin_fields_to_session", "_blt_bulletin_canonical_month", "_blt_bulletin_header_block",
         "_write_equipment_rows", "ensure_equipment_worksheet", "ensure_equipment_info_columns",
         "ensure_squawks_worksheet", "_worksheet_column_count", "_ensure_worksheet_width", "load_equipment_records",
         "load_squawk_records", "build_squawk_record", "save_squawk_record", "resolve_squawk", "equipment_squawk_risk", "squawk_identity", "current_equipment_squawks", "equipment_open_squawk_level", "equipment_home_button_css", "equipment_squawk_badge", "_follow_up_squawk", "change_equipment_squawk_risk",
@@ -271,7 +271,7 @@ class PlaceholderAndLogicTests(unittest.TestCase):
         yellow = self.s["EQUIPMENT_BUTTON_YELLOW"]
         self.assertEqual(green, "#15803d")
         self.assertEqual(yellow, "#FFC107")
-        self.assertEqual(self.s["equipment_squawk_button_color"](), yellow)
+        self.assertEqual(self.s["equipment_squawk_button_color"](), green)
         self.assertEqual(self.s["equipment_button_text_color"](green), self.s["EQUIPMENT_BUTTON_LIGHT_TEXT"])
         self.assertEqual(self.s["equipment_button_text_color"](yellow), self.s["EQUIPMENT_BUTTON_DARK_TEXT"])
         self.assertEqual(
@@ -359,15 +359,97 @@ class PlaceholderAndLogicTests(unittest.TestCase):
         self.assertIn("color:" + dark, heli2)
         self.assertIn("background-color:" + yellow, truck)
         self.assertIn("color:" + dark, truck)
-        self.assertIn("background-color:" + yellow, squawk1)
-        self.assertIn("color:" + dark, squawk1)
-        self.assertIn("background-color:" + yellow, squawk2)
-        self.assertIn("background-color:" + yellow, squawk_truck)
+        self.assertIn("background-color:" + green, squawk1)
+        self.assertIn("color:" + white, squawk1)
+        self.assertNotIn("background-color:" + yellow, squawk1)
+        self.assertIn("background-color:" + green, squawk2)
+        self.assertIn("background-color:" + green, squawk_truck)
+        self.assertIn(".st-key-squawk_btn_Heli1 .stButton button[data-baseweb='button'][kind='primary']", css)
         self.assertNotIn("background-color:" + red, css)
         self.assertNotIn("ifta_btn_", css)
         self.assertNotIn("nav_equipment", css)
         self.assertEqual(css_fn([]), "<style></style>")
         self.assertEqual(css_fn([{"Unit ID": ""}]), "<style></style>")
+
+    def test_each_unit_squawk_button_follows_its_open_level(self):
+        css_fn = self.s["equipment_info_button_styles_css"]
+        color = self.s["equipment_squawk_button_color"]
+        units = [
+            {"Unit ID": "Heli1"},
+            {"Unit ID": "Heli2"},
+            {"Unit ID": "Heli3"},
+            {"Unit ID": "Heli4"},
+        ]
+        squawks = [
+            {"Unit ID": "Heli2", "Status": "Open", "Timestamp": "2026-12-01 08:00:00", "Risk": "Green", "Squawk ID": "g"},
+            {"Unit ID": "Heli3", "Status": "Open", "Timestamp": "2026-12-02 08:00:00", "Risk": "Yellow", "Squawk ID": "y"},
+            {"Unit ID": "Heli4", "Status": "Open", "Timestamp": "2026-12-03 08:00:00", "Severity": "Grounded-Do not use", "Squawk ID": "r"},
+        ]
+        self.assertEqual(color("Heli1", squawks), "#15803d")
+        self.assertEqual(color("Heli2", squawks), "#1d4ed8")
+        self.assertEqual(color("Heli3", squawks), "#FFC107")
+        self.assertEqual(color("Heli4", squawks), "#dc2626")
+        css = css_fn(units, squawks)
+
+        def fill(cls):
+            start = css.find("." + cls)
+            self.assertGreaterEqual(start, 0, cls)
+            end = css.find("}", start)
+            return css[start:end]
+
+        self.assertIn("#15803d", fill("st-key-squawk_btn_Heli1"))
+        self.assertIn("#1d4ed8", fill("st-key-squawk_btn_Heli2"))
+        self.assertIn("#FFC107", fill("st-key-squawk_btn_Heli3"))
+        self.assertIn("#dc2626", fill("st-key-squawk_btn_Heli4"))
+        self.assertIn(".stButton button[data-baseweb='button'][kind='primary']", fill("st-key-squawk_btn_Heli4"))
+        # INFO buttons stay on their own rule and are not painted from squawk level.
+        info = fill("st-key-info_btn_Heli4")
+        self.assertNotIn("#dc2626", info)
+
+    def test_home_aircraft_and_equipment_colors_are_independent(self):
+        paints = []
+
+        class FakeSecrets(dict):
+            def __contains__(self, key):
+                return key == "gcp_service_account"
+
+        class FakeSt:
+            secrets = FakeSecrets()
+
+            @staticmethod
+            def markdown(html, unsafe_allow_html=False):
+                paints.append(html)
+
+        def load(title, columns, spreadsheet=None):
+            if title == "Aircraft Squawks":
+                raise RuntimeError("aircraft sheet failed")
+            return [{
+                "Unit ID": "Heli1", "Status": "Open", "Timestamp": "2026-12-01 08:00:00",
+                "Risk": "Red", "Squawk ID": "1",
+            }]
+
+        scope = self.s
+        scope["st"] = FakeSt
+        scope["load_records_readonly"] = load
+        scope["apply_aircraft_squawk_home_color"]()
+        self.assertEqual(len(paints), 1)
+        self.assertIn("st-key-nav_equipment", paints[0])
+        self.assertIn("#dc2626", paints[0])
+        self.assertNotIn("st-key-nav_dom", paints[0])
+
+        paints.clear()
+
+        def load_equipment_fails(title, columns, spreadsheet=None):
+            if title != "Aircraft Squawks":
+                raise RuntimeError("equipment sheet failed")
+            return []
+
+        scope["load_records_readonly"] = load_equipment_fails
+        scope["apply_aircraft_squawk_home_color"]()
+        self.assertEqual(len(paints), 1)
+        self.assertIn("st-key-nav_dom", paints[0])
+        self.assertIn("#15803d", paints[0])
+        self.assertNotIn("st-key-nav_equipment", paints[0])
 
     def test_registration_and_annual_maint_flags(self):
         from datetime import date

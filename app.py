@@ -1747,9 +1747,9 @@ def equipment_info_button_color(unit):
     return DATE_STATUS_COLORS["ok"] if equipment_has_info(unit) else EQUIPMENT_BUTTON_YELLOW
 
 
-def equipment_squawk_button_color():
-    """Every Equipment Squawk button is yellow."""
-    return EQUIPMENT_BUTTON_YELLOW
+def equipment_squawk_button_color(unit_id="", squawks=None):
+    """Fill for one unit's Squawk button. No open squawk on that unit is green."""
+    return squawk_status.button_fill(equipment_open_squawk_level(squawks or [], unit_id))
 
 
 def equipment_button_text_color(background):
@@ -1789,25 +1789,28 @@ def streamlit_button_color_rule(css_class, background, text=None):
     )
 
 
-def equipment_info_button_styles_css(units):
+def equipment_info_button_styles_css(units, squawks=None):
     """CSS that colors each Equipment INFO and Squawk button without touching other buttons."""
     css = ["<style>"]
+    squawk_blocks = []
     for unit in units or []:
         unit_id = _cell(unit.get("Unit ID"))
         if not unit_id:
             continue
         color = equipment_info_button_color(unit)
         info_cls = streamlit_widget_key_css_class("info_btn_" + unit_id)
-        squawk_cls = streamlit_widget_key_css_class("squawk_btn_" + unit_id)
         css.append(streamlit_button_color_rule(info_cls, color))
-        css.append(streamlit_button_color_rule(squawk_cls, equipment_squawk_button_color()))
+        squawk_blocks.append(squawk_status.button_css(
+            "squawk_btn_" + unit_id,
+            equipment_squawk_button_color(unit_id, squawks),
+        ))
     css.append("</style>")
-    return "".join(css)
+    return "".join(css) + "".join(squawk_blocks)
 
 
-def apply_equipment_info_button_styles(units):
-    """Color each Equipment INFO button green or yellow, and every Squawk button yellow."""
-    st.markdown(equipment_info_button_styles_css(units), unsafe_allow_html=True)
+def apply_equipment_info_button_styles(units, squawks=None):
+    """Color each INFO button from its info, and each Squawk button from that unit's open squawks."""
+    st.markdown(equipment_info_button_styles_css(units, squawks), unsafe_allow_html=True)
     return units
 
 
@@ -13944,7 +13947,7 @@ def show_equipment_page():
     show_equipment_squawk_menu(units, squawks, spreadsheet)
     st.markdown("---")
     st.markdown("**Equipment**")
-    apply_equipment_info_button_styles(units)
+    apply_equipment_info_button_styles(units, squawks)
     info_id = st.session_state.get("info_unit_id")
     for unit in units:
         unit_id = _cell(unit.get("Unit ID"))
@@ -14285,25 +14288,24 @@ apply_monthly_safety_header_style()
 
 
 def apply_aircraft_squawk_home_color():
-    """Color the home Aircraft button from open squawks. No open squawk leaves it blue."""
-    try:
-        if "gcp_service_account" not in st.secrets:
+    """Color the home Aircraft and Equipment buttons. No open squawk is green.
+
+    Each sheet is loaded on its own. A failure on Aircraft Squawks still colors
+    Equipment, and the other way around.
+    """
+    def _paint(title, columns, css_fn):
+        try:
+            if "gcp_service_account" not in st.secrets:
+                return
+            rows = load_records_readonly(title, columns)
+            css = css_fn(rows)
+            if css:
+                st.markdown(css, unsafe_allow_html=True)
+        except Exception:
             return
-        records = load_records_readonly(aircraft_squawks.SHEET_TITLE, aircraft_squawks.COLUMNS)
-    except Exception:
-        return
-    css = aircraft_squawks.home_button_css(records)
-    if css:
-        st.markdown(css, unsafe_allow_html=True)
-    try:
-        if "gcp_service_account" not in st.secrets:
-            return
-        equipment_rows = load_records_readonly(SQUAWKS_SHEET_TITLE, SQUAWK_COLUMNS)
-    except Exception:
-        return
-    equipment_css = equipment_home_button_css(equipment_rows)
-    if equipment_css:
-        st.markdown(equipment_css, unsafe_allow_html=True)
+
+    _paint(aircraft_squawks.SHEET_TITLE, aircraft_squawks.COLUMNS, aircraft_squawks.home_button_css)
+    _paint(SQUAWKS_SHEET_TITLE, SQUAWK_COLUMNS, equipment_home_button_css)
 
 
 def _save_aircraft_squawk(record, spreadsheet):
