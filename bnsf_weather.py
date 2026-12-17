@@ -1165,8 +1165,34 @@ def ensure_bnsf_weather_worksheet(spreadsheet):
             missing = [col for col in columns if col not in header]
             if missing:
                 new_header = header + missing
+                _ensure_width(worksheet, len(new_header))
                 _write_header_row(worksheet, new_header)
     return worksheet, created
+
+
+def _ensure_width(ws, columns_needed):
+    """Widen the grid before a header write past columnCount."""
+    columns_needed = int(columns_needed or 0)
+    if columns_needed <= 0 or ws is None:
+        return
+    current = getattr(ws, "col_count", None)
+    if not isinstance(current, int) or current <= 0:
+        try:
+            current = len(ws.row_values(1) or [])
+        except Exception:
+            current = 0
+    if current >= columns_needed:
+        return
+    grow = columns_needed - current
+    if hasattr(ws, "add_cols"):
+        ws.add_cols(grow)
+        return
+    if hasattr(ws, "resize"):
+        rows = getattr(ws, "row_count", None)
+        if isinstance(rows, int) and rows > 0:
+            ws.resize(rows=rows, cols=columns_needed)
+        else:
+            ws.resize(cols=columns_needed)
 
 
 def _write_header_row(worksheet, header):
