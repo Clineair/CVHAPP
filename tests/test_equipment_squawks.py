@@ -18,7 +18,7 @@ def _exec_equipment_helpers():
         "EQUIPMENT_SHEET_TITLE", "SQUAWKS_SHEET_TITLE", "SAFETY_MEETINGS_SHEET_TITLE", "SAFETY_MEETING_ITEMS", "SAFETY_MEETING_ATTENDEES", "SAFETY_MEETING_VIEW", "SAFETY_MEETING_RECORD", "AIRCRAFT_MAINT_SHEET_TITLE", "AIRCRAFT_MAINT_COLUMNS", "AIRCRAFT_MAINT_PROFILES",
         "GREASE_CHECKPOINT_OFFSETS", "GREASE_AMBER_HOURS", "N480ML_MAINT_SHEET_TITLE",
         "EQUIPMENT_INFO_COLUMNS", "EQUIPMENT_INFO_ENTRY_COLUMNS", "EQUIPMENT_COLUMNS", "EQUIPMENT_EDIT_COLUMNS", "SQUAWK_COLUMNS", "EQUIPMENT_TYPES",
-        "SQUAWK_CATEGORIES", "SQUAWK_SEVERITIES", "SEVERITY_GROUNDED", "STATUS_OPEN",
+        "SQUAWK_CATEGORIES", "SQUAWK_SEVERITIES", "SQUAWK_RISKS", "SQUAWK_SEVERITY_RISK", "SQUAWK_RISK_SEVERITY", "SEVERITY_GROUNDED", "STATUS_OPEN",
         "STATUS_RESOLVED", "REPORTERS", "ACTIVE_VALUES", "HEADER_PAGES", "BLT_LABEL", "BLT_URL", "BLT_HELP", "BLT_COLOR", "BLT_CHECKS_SHEET_TITLE", "BLT_CHECKS_COLUMNS", "BLT_CHECK_RESULTS", "BLT_CHECK_MONTHS", "BLT_CHECK_PDF_NOTE", "BLT_CHECK_PDF_FALLBACK_NOTE", "BLT_CHECK_PDF_UPLOAD_FAILED_NOTE", "BLT_CHECK_PDF_MAX_BYTES", "BLT_CHECKS_CACHE_TTL_SECONDS", "BLT_CHECK_TABLE_COLUMNS", "SHEETS_DATA_TTL_SECONDS", "SHEETS_RETRY_ATTEMPTS", "SHEETS_RETRY_DELAYS", "SHEETS_BUSY_MESSAGE", "FRAT_CACHE_KEY",
         "OFFICIAL_EQUIPMENT_NAMES", "REGISTRATION_EXPIRE_COL", "ANNUAL_MAINT_COL",
         "TONNAGE_APPLIES_COL", "TONNAGE_EXPIRE_COL", "TONNAGE_DEFAULT_UNITS", "DATE_STATUS_COLORS", "EQUIPMENT_BUTTON_YELLOW", "EQUIPMENT_BUTTON_DARK_TEXT", "EQUIPMENT_BUTTON_LIGHT_TEXT",
@@ -40,7 +40,7 @@ def _exec_equipment_helpers():
         "equipment_has_grounding", "equipment_has_info", "equipment_info_button_color", "equipment_squawk_button_color", "equipment_button_text_color", "streamlit_widget_key_css_class", "streamlit_button_color_rule", "equipment_info_button_styles_css", "apply_equipment_info_button_styles", "is_sheets_quota_error", "friendly_sheets_error_message", "sheets_retry", "_records_cache_store", "read_sheet_records_cache", "spreadsheet_is_cacheable", "clear_sheet_records_cache", "load_cached_sheet_records", "load_records_with_ensure", "load_records_readonly", "worksheet_map", "remember_worksheet", "begin_ensure_worksheet", "finish_ensure_worksheet", "sheet_all_values", "sheet_row_values", "records_from_values", "values_batch_get_sheets", "load_equipment_and_squawk_records", "clear_blt_checks_cache", "records_from_worksheet", "_worksheet_or_none", "blt_check_user_names", "blt_check_application_month", "format_blt_check_timestamp", "blt_check_pdf_filename", "blt_check_pdf_token", "blt_check_pdf_drive_filename", "blt_check_pdf_bytes", "blt_checks_apps_script_config", "_blt_check_response_looks_like_json", "_blt_check_apps_script_link", "upload_blt_check_pdf_via_apps_script", "store_blt_check_pdf", "build_blt_check_record", "ensure_blt_checks_worksheet", "save_blt_check_record", "load_blt_check_records_readonly", "_blt_check_sort_key", "sort_blt_check_records", "filter_blt_check_records", "blt_check_pdf_is_link", "blt_check_record_display_row", "blt_checks_table_rows", "read_blt_checks_cache", "extract_blt_bulletin_text", "parse_blt_bulletin_text", "parse_blt_bulletin_pdf", "blt_check_pdf_fingerprint", "apply_blt_bulletin_fields_to_session", "_blt_bulletin_canonical_month", "_blt_bulletin_header_block",
         "_write_equipment_rows", "ensure_equipment_worksheet", "ensure_equipment_info_columns",
         "ensure_squawks_worksheet", "load_equipment_records",
-        "load_squawk_records", "build_squawk_record", "save_squawk_record", "resolve_squawk",
+        "load_squawk_records", "build_squawk_record", "save_squawk_record", "resolve_squawk", "equipment_squawk_risk", "squawk_identity", "current_equipment_squawks", "equipment_open_squawk_level", "equipment_home_button_css", "equipment_squawk_badge", "_follow_up_squawk", "change_equipment_squawk_risk",
         "update_equipment_record",
         "safety_meeting_columns", "format_safety_meeting_attendees", "_safety_item_key", "ensure_safety_meetings_worksheet",
         "load_safety_meeting_records", "build_safety_meeting_record", "save_safety_meeting_record",
@@ -151,7 +151,8 @@ def _exec_equipment_helpers():
     import timesheet_mail
     import timesheet_company_mail
     import timesheet_pin
-    scope = {"datetime": datetime, "date": date, "dt_time": dt_time, "timedelta": timedelta, "ZoneInfo": ZoneInfo, "uuid": uuid, "timesheet_mail": timesheet_mail, "timesheet_company_mail": timesheet_company_mail, "timesheet_pin": timesheet_pin, "__file__": str(APP)}
+    import aircraft_squawks
+    scope = {"datetime": datetime, "date": date, "dt_time": dt_time, "timedelta": timedelta, "ZoneInfo": ZoneInfo, "uuid": uuid, "timesheet_mail": timesheet_mail, "timesheet_company_mail": timesheet_company_mail, "timesheet_pin": timesheet_pin, "aircraft_squawks": aircraft_squawks, "__file__": str(APP)}
     exec(compile(ast.Module(body=nodes, type_ignores=[]), str(APP), "exec"), scope)
     return scope
 
@@ -3368,13 +3369,56 @@ class FakeSheetBehaviorTests(unittest.TestCase):
             _pacific("2026-11-10 09:00:00"), self.book,
         )
         rows = self.s["load_squawk_records"](self.book)
-        self.assertEqual(rows[0]["Status"], "Resolved")
-        self.assertEqual(rows[0]["Resolved By"], "Anthony Root")
-        self.assertEqual(rows[0]["Resolved Date"], "2026-11-10 09:00:00")
-        self.assertEqual(rows[0]["Notes"], "Bulb replaced")
+        self.assertEqual(rows[0]["Status"], "Open")
         self.assertEqual(rows[1]["Status"], "Open")
-        self.assertEqual(rows[1]["Resolved By"], "")
+        current = self.s["current_equipment_squawks"](rows)
+        closed = [row for row in current if row["Description"] == "Radio display dim"][0]
+        still_open = [row for row in current if row["Description"] == "Dented bumper"][0]
+        self.assertEqual(closed["Status"], "Resolved")
+        self.assertEqual(closed["Resolved By"], "Anthony Root")
+        self.assertEqual(closed["Resolved Date"], "2026-11-10 09:00:00")
+        self.assertEqual(closed["Notes"], "Bulb replaced")
+        self.assertEqual(still_open["Status"], "Open")
+        self.assertEqual(still_open["Resolved By"], "")
+        self.assertEqual(len(rows), 3)
         self._assert_frat_untouched()
+
+    def test_legacy_severity_colors_the_equipment_button_and_a_new_risk_appends(self):
+        legacy = [
+            "Timestamp", "Unit ID", "Equipment Name", "Type", "Reported By", "Category",
+            "Severity", "Description", "Odometer/Hours", "Status", "Resolved Date",
+            "Resolved By", "Notes",
+        ]
+        self.book.sheets["Squawks"] = FakeWorksheet("Squawks", [
+            legacy,
+            ["2026-11-10 08:00:00", "Heli2", "Heli2", "Truck", "Ron Cline", "Mechanical",
+             "Low", "Small leak", "", "Open", "", "", ""],
+            ["2026-11-10 08:05:00", "Heli3", "Heli3", "Truck", "Ron Cline", "Body",
+             "Grounded-Do not use", "No brakes", "", "Open", "", "", ""],
+        ])
+        self.s["ensure_squawks_worksheet"](self.book)
+        header = self.book.sheets["Squawks"].row_values(1)
+        self.assertIn("Risk", header)
+        self.assertEqual(header[:len(legacy)], legacy)
+        rows = self.s["load_squawk_records"](self.book)
+        self.assertEqual(self.s["equipment_squawk_risk"](rows[0]), "Green")
+        self.assertEqual(self.s["equipment_squawk_risk"](rows[1]), "Red")
+        self.assertEqual(self.s["equipment_open_squawk_level"](rows), "Red")
+        css = self.s["equipment_home_button_css"](rows)
+        self.assertIn("st-key-nav_equipment", css)
+        self.assertIn("#dc2626", css)
+        self.assertEqual(self.s["equipment_home_button_css"]([]), "")
+        changed = self.s["change_equipment_squawk_risk"](
+            rows[1], "Yellow", _pacific("2026-11-10 09:30:00"), self.book,
+        )
+        loaded = self.s["load_squawk_records"](self.book)
+        self.assertEqual(loaded[1]["Severity"], "Grounded-Do not use")
+        current = self.s["current_equipment_squawks"](loaded)
+        heli3 = [row for row in current if row["Unit ID"] == "Heli3"][0]
+        self.assertEqual(heli3["Risk"], "Yellow")
+        self.assertEqual(heli3["Squawk ID"], changed["Squawk ID"])
+        self.assertEqual(self.s["equipment_open_squawk_level"](loaded), "Yellow")
+        self.assertEqual(self.s["equipment_open_squawk_level"](loaded, "Heli2"), "Green")
 
     def test_resolve_requires_name(self):
         self.s["ensure_squawks_worksheet"](self.book)
@@ -4865,17 +4909,18 @@ class HeaderAndEquipmentPageTests(unittest.TestCase):
         at.button(key="nav_equipment").click().run()
         self.assertFalse(list(at.exception))
         self.assertTrue(any("Equipment Squawks" in (t.value or "") for t in at.title))
-        squawk_buttons = [b for b in at.button if b.label == "Squawk"]
+        self.assertFalse(any(b.label == "Squawk" for b in at.button))
         info_buttons = [b for b in at.button if b.label == "INFO"]
-        self.assertEqual(len(squawk_buttons), 30)
         self.assertEqual(len(info_buttons), 30)
         ifta_buttons = [b for b in at.button if b.label == "IFTA"]
         self.assertEqual(len(ifta_buttons), 1)
         action_labels = [b.label for b in at.button if b.label in {"INFO", "IFTA", "Squawk"}]
-        heli2_start = action_labels.index("INFO") + 2  # Heli1 INFO, Heli1 Squawk, then Heli2 INFO
-        self.assertEqual(action_labels[0:2], ["INFO", "Squawk"])
-        self.assertEqual(action_labels[2:5], ["INFO", "IFTA", "Squawk"])
-        self.assertEqual(action_labels[5:7], ["INFO", "Squawk"])
+        self.assertEqual(action_labels[0:1], ["INFO"])
+        self.assertEqual(action_labels[1:3], ["INFO", "IFTA"])
+        self.assertEqual(action_labels[3:4], ["INFO"])
+        self.assertTrue(any(b.label == "Green" for b in at.button))
+        self.assertTrue(any(b.label == "Yellow" for b in at.button))
+        self.assertTrue(any(b.label == "Red" for b in at.button))
         names = [m.value for m in at.markdown if m.value and m.value.startswith("**") and m.value.endswith("**")]
         official = [
             "Heli1", "Heli2", "Heli3", "Heli4", "F250", "F350", "PW", "Ram", "FS Truck",
@@ -4902,22 +4947,12 @@ class HeaderAndEquipmentPageTests(unittest.TestCase):
         info_md = " ".join(m.value or "" for m in at.markdown)
         self.assertIn("Tonnage Wt Expire Date", info_md)
         self.assertIn("Not set", info_md)
-        squawk_buttons = [b for b in at.button if b.label == "Squawk"]
-        squawk_buttons[0].click().run()
-        self.assertFalse(list(at.exception))
-        self.assertTrue(any(t.value and t.value.startswith("New squawk —") for t in at.subheader))
-        at.selectbox(key="Reported by") if False else None
-        reporter = next(s for s in at.selectbox if s.label == "Reported by")
-        reporter.select("Ronald A Cline")
-        category = next(s for s in at.selectbox if s.label == "Category")
-        category.select("Mechanical")
-        severity = next(s for s in at.selectbox if s.label == "Severity")
-        severity.select("Low")
-        desc = next(t for t in at.text_area if t.label == "Description")
-        desc.set_value("Oil leak at filter housing")
-        at.button(key="FormSubmitter:equipment_squawk_form-Save squawk") if False else None
-        save = next(b for b in at.button if b.label == "Save squawk")
-        save.click().run()
+        self.assertTrue(any(item.label == "New squawk" for item in at.expander))
+        at.selectbox(key="eq_new_unit").select("Heli1").run()
+        next(s for s in at.selectbox if s.label == "Reported by").select("Ronald A Cline").run()
+        next(t for t in at.text_area if t.label == "Description").set_value("Oil leak at filter housing").run()
+        at.button(key="eq_new_risk_Green").click().run()
+        at.button(key="eq_new_save").click().run()
         self.assertFalse(list(at.exception))
         self.assertTrue(any("Saved squawk" in (s.value or "") for s in at.success))
         self.assertTrue(any("1 open squawk" in (w.value or "") for w in at.warning))
@@ -4934,9 +4969,9 @@ class HeaderAndEquipmentPageTests(unittest.TestCase):
         self.assertIn(".st-key-info_btn_Heli1", md)
         self.assertIn(".st-key-info_btn_Heli2", md)
         self.assertIn(".st-key-info_btn_FS-Truck", md)
-        self.assertIn(".st-key-squawk_btn_Heli1", md)
-        self.assertIn(".st-key-squawk_btn_Heli2", md)
-        self.assertIn(".st-key-squawk_btn_FS-Truck", md)
+        self.assertIn("#15803d", md)
+        self.assertIn("#FFC107", md)
+        self.assertIn("#dc2626", md)
         # Official seed leaves info blank; Tonnage Applies Yes on Heli2 still counts as no entry.
         # The always-on BL2 button is blue; exclude that scoped rule here.
         compact = css_without_blt_rule(md).replace(" ", "")
@@ -4955,20 +4990,17 @@ class HeaderAndEquipmentPageTests(unittest.TestCase):
             self.assertTrue(parts, cls)
             return "".join(parts).replace(" ", "")
         info_heli2 = rules_for("st-key-info_btn_Heli2")
-        squawk_heli1 = rules_for("st-key-squawk_btn_Heli1")
         self.assertIn("background-color:#FFC107", info_heli2)
         self.assertIn("color:#111111", info_heli2)
-        self.assertIn("background-color:#FFC107", squawk_heli1)
-        self.assertIn("color:#111111", squawk_heli1)
         self.assertIn("button[data-testid='stBaseButton-secondary']", info_heli2)
-        self.assertNotIn("background-color:#15803d", compact)
+        self.assertNotIn("background-color:#15803d", rules_for("st-key-info_btn_Heli1").replace(" ", ""))
         self.assertNotIn("background-color:#b91c1c", rules_for("st-key-info_btn_Heli1"))
         self.assertIn("background-color:#1d4ed8", md.replace(" ", ""))
         self.assertIn(".st-key-nav_blt", md)
         self.assertNotIn(".st-key-ifta_btn_", md)
         # The injected CSS should not recolor IFTA or header buttons.
         self.assertTrue(any(b.label == "IFTA" for b in at.button))
-        self.assertTrue(any(b.label == "Squawk" for b in at.button))
+        self.assertTrue(any(b.label == "Save squawk" for b in at.button))
 
     def test_header_placeholders_and_frat_still_reachable(self):
         from streamlit.testing.v1 import AppTest
