@@ -256,6 +256,31 @@ def _header_cells(ws):
     return header
 
 
+def _ensure_width(ws, columns_needed):
+    """Widen the grid before a write past columnCount. Sheets rejects that with APIError 400."""
+    columns_needed = int(columns_needed or 0)
+    if columns_needed <= 0 or ws is None:
+        return
+    current = getattr(ws, "col_count", None)
+    if not isinstance(current, int) or current <= 0:
+        try:
+            current = len(ws.row_values(1) or [])
+        except Exception:
+            current = 0
+    if current >= columns_needed:
+        return
+    grow = columns_needed - current
+    if hasattr(ws, "add_cols"):
+        ws.add_cols(grow)
+        return
+    if hasattr(ws, "resize"):
+        rows = getattr(ws, "row_count", None)
+        if isinstance(rows, int) and rows > 0:
+            ws.resize(rows=rows, cols=columns_needed)
+        else:
+            ws.resize(cols=columns_needed)
+
+
 def ensure_worksheet(spreadsheet):
     """Create the tab with a header when it is missing. Do not rewrite an existing header."""
     ws = _worksheet(spreadsheet, SHEET_TITLE)
@@ -265,6 +290,7 @@ def ensure_worksheet(spreadsheet):
         return ws
     header = _header_cells(ws)
     if not any(header):
+        _ensure_width(ws, len(COLUMNS))
         ws.append_row(list(COLUMNS), value_input_option="RAW")
     return ws
 
@@ -276,6 +302,7 @@ def save_row(record, spreadsheet):
     ws = ensure_worksheet(spreadsheet)
     header = _header_cells(ws) or list(COLUMNS)
     row = [record.get(column, "") for column in header]
+    _ensure_width(ws, len(row))
     if hasattr(ws, "append_rows"):
         ws.append_rows([row], value_input_option="RAW")
     else:

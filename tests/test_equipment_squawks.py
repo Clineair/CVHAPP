@@ -39,7 +39,7 @@ def _exec_equipment_helpers():
         "is_open_squawk", "is_grounded_squawk", "squawks_for", "open_squawks_for",
         "equipment_has_grounding", "equipment_has_info", "equipment_info_button_color", "equipment_squawk_button_color", "equipment_button_text_color", "streamlit_widget_key_css_class", "streamlit_button_color_rule", "equipment_info_button_styles_css", "apply_equipment_info_button_styles", "is_sheets_quota_error", "friendly_sheets_error_message", "sheets_retry", "_records_cache_store", "read_sheet_records_cache", "spreadsheet_is_cacheable", "clear_sheet_records_cache", "load_cached_sheet_records", "load_records_with_ensure", "load_records_readonly", "worksheet_map", "remember_worksheet", "begin_ensure_worksheet", "finish_ensure_worksheet", "sheet_all_values", "sheet_row_values", "records_from_values", "values_batch_get_sheets", "load_equipment_and_squawk_records", "clear_blt_checks_cache", "records_from_worksheet", "_worksheet_or_none", "blt_check_user_names", "blt_check_application_month", "format_blt_check_timestamp", "blt_check_pdf_filename", "blt_check_pdf_token", "blt_check_pdf_drive_filename", "blt_check_pdf_bytes", "blt_checks_apps_script_config", "_blt_check_response_looks_like_json", "_blt_check_apps_script_link", "upload_blt_check_pdf_via_apps_script", "store_blt_check_pdf", "build_blt_check_record", "ensure_blt_checks_worksheet", "save_blt_check_record", "load_blt_check_records_readonly", "_blt_check_sort_key", "sort_blt_check_records", "filter_blt_check_records", "blt_check_pdf_is_link", "blt_check_record_display_row", "blt_checks_table_rows", "read_blt_checks_cache", "extract_blt_bulletin_text", "parse_blt_bulletin_text", "parse_blt_bulletin_pdf", "blt_check_pdf_fingerprint", "apply_blt_bulletin_fields_to_session", "_blt_bulletin_canonical_month", "_blt_bulletin_header_block",
         "_write_equipment_rows", "ensure_equipment_worksheet", "ensure_equipment_info_columns",
-        "ensure_squawks_worksheet", "load_equipment_records",
+        "ensure_squawks_worksheet", "_worksheet_column_count", "_ensure_worksheet_width", "load_equipment_records",
         "load_squawk_records", "build_squawk_record", "save_squawk_record", "resolve_squawk", "equipment_squawk_risk", "squawk_identity", "current_equipment_squawks", "equipment_open_squawk_level", "equipment_home_button_css", "equipment_squawk_badge", "_follow_up_squawk", "change_equipment_squawk_risk",
         "update_equipment_record",
         "safety_meeting_columns", "format_safety_meeting_attendees", "_safety_item_key", "ensure_safety_meetings_worksheet",
@@ -3350,6 +3350,56 @@ class FakeSheetBehaviorTests(unittest.TestCase):
         self.assertEqual(len(self.s["load_squawk_records"](self.book)), 1)
         self._assert_frat_untouched()
         self.assertNotIn("Sheet1", self.book.added)
+
+    def test_squawk_header_widens_a_13_column_grid_before_column_n(self):
+        class APIError(Exception):
+            def __init__(self, code, message):
+                super().__init__(message)
+                self.code = code
+
+        class NarrowWorksheet(FakeWorksheet):
+            def __init__(self, title, rows):
+                super().__init__(title, rows)
+                self.col_count = 13
+                self.row_count = 200
+
+            def update_cell(self, row, col, value):
+                if col > self.col_count or row > self.row_count:
+                    raise APIError(
+                        400,
+                        "Range (Squawks!N1) exceeds grid limits. "
+                        "Max rows: %s, max columns: %s" % (self.row_count, self.col_count),
+                    )
+                super().update_cell(row, col, value)
+
+            def add_cols(self, cols):
+                self.writes.append(("add_cols", cols))
+                self.col_count += int(cols)
+
+            def resize(self, rows=None, cols=None):
+                self.writes.append(("resize", rows, cols))
+                if cols is not None:
+                    self.col_count = int(cols)
+                if rows is not None:
+                    self.row_count = int(rows)
+
+        legacy = [
+            "Timestamp", "Unit ID", "Equipment Name", "Type", "Reported By", "Category",
+            "Severity", "Description", "Odometer/Hours", "Status", "Resolved Date",
+            "Resolved By", "Notes",
+        ]
+        self.assertEqual(len(legacy), 13)
+        ws = NarrowWorksheet("Squawks", [legacy])
+        self.book.sheets["Squawks"] = ws
+        self.s["ensure_squawks_worksheet"](self.book)
+        header = ws.row_values(1)
+        self.assertIn("Risk", header)
+        self.assertGreaterEqual(ws.col_count, len(self.s["SQUAWK_COLUMNS"]))
+        grew = [item for item in ws.writes if item[0] in ("add_cols", "resize")]
+        self.assertTrue(grew)
+        first_past = next(item for item in ws.writes if item[0] == "update_cell" and item[2] > 13)
+        self.assertLess(ws.writes.index(grew[0]), ws.writes.index(first_past))
+        self._assert_frat_untouched()
 
     def test_resolve_updates_only_matching_open_squawk(self):
         self.s["ensure_squawks_worksheet"](self.book)

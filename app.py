@@ -2717,6 +2717,48 @@ def ensure_equipment_worksheet(spreadsheet):
     return ws, created
 
 
+def _worksheet_column_count(ws):
+    """Grid width in columns. Falls back to the header length when col_count is absent."""
+    count = getattr(ws, "col_count", None)
+    if isinstance(count, int) and count > 0:
+        return count
+    try:
+        header = sheet_row_values(ws, 1)
+    except Exception:
+        return 0
+    return len(header or [])
+
+
+def _ensure_worksheet_width(ws, columns_needed):
+    """Grow the tab before a header write past its columnCount.
+
+    Google Sheets answers update_cell past the grid with
+    APIError 400 'exceeds grid limits'. The live Squawks tab was created
+    13 columns wide, so the new Risk header in column N has to widen it first.
+    """
+    columns_needed = int(columns_needed or 0)
+    if columns_needed <= 0 or ws is None:
+        return
+    current = _worksheet_column_count(ws)
+    if current >= columns_needed:
+        return
+    grow = columns_needed - current
+    if hasattr(ws, "add_cols"):
+        ws.add_cols(grow)
+        if not isinstance(getattr(ws, "col_count", None), int) or ws.col_count < columns_needed:
+            try:
+                ws.col_count = columns_needed
+            except Exception:
+                pass
+        return
+    if hasattr(ws, "resize"):
+        rows = getattr(ws, "row_count", None)
+        if isinstance(rows, int) and rows > 0:
+            ws.resize(rows=rows, cols=columns_needed)
+        else:
+            ws.resize(cols=columns_needed)
+
+
 def ensure_equipment_info_columns(ws):
     """Add any missing info-column headers on the right; do not invent or overwrite values."""
     header = [_cell(c) for c in sheet_row_values(ws, 1)]
@@ -2726,6 +2768,7 @@ def ensure_equipment_info_columns(ws):
     if not missing:
         return False
     start = len(header) + 1
+    _ensure_worksheet_width(ws, start + len(missing) - 1)
     for offset, col in enumerate(missing):
         ws.update_cell(1, start + offset, col)
     return True
@@ -2753,6 +2796,7 @@ def ensure_squawks_worksheet(spreadsheet):
             legacy = [col for col in SQUAWK_COLUMNS if col not in ("Squawk ID", "Date", "Risk", "Action")]
             if missing and all(col in header for col in legacy):
                 start = len(header) + 1
+                _ensure_worksheet_width(ws, start + len(missing) - 1)
                 for offset, col in enumerate(missing):
                     ws.update_cell(1, start + offset, col)
             elif header != SQUAWK_COLUMNS:
@@ -3007,6 +3051,7 @@ def ensure_safety_meetings_worksheet(spreadsheet):
             missing = [col for col in cols if col not in header]
             if missing:
                 start = len(header) + 1
+                _ensure_worksheet_width(ws, start + len(missing) - 1)
                 for offset, col in enumerate(missing):
                     ws.update_cell(1, start + offset, col)
     finish_ensure_worksheet(spreadsheet, SAFETY_MEETINGS_SHEET_TITLE, ws)
@@ -4910,11 +4955,7 @@ def _append_time_off_header_column(ws, column):
     header = [_cell(c) for c in sheet_row_values(ws, 1)]
     if not header or column in header:
         return False
-    if hasattr(ws, "add_cols"):
-        try:
-            ws.add_cols(1)
-        except Exception:
-            pass
+    _ensure_worksheet_width(ws, len(header) + 1)
     ws.update_cell(1, len(header) + 1, column)
     return True
 
@@ -6705,12 +6746,8 @@ def ensure_timesheet_late_columns(ws):
     missing = [col for col in timesheet_late_columns() if col not in header]
     if not missing:
         return False
-    if hasattr(ws, "add_cols"):
-        try:
-            ws.add_cols(len(missing))
-        except Exception:
-            pass
     start = len(header) + 1
+    _ensure_worksheet_width(ws, start + len(missing) - 1)
     for offset, col in enumerate(missing):
         ws.update_cell(1, start + offset, col)
     return True
@@ -6724,12 +6761,8 @@ def ensure_timesheet_location_columns(ws):
     missing = [col for col in timesheet_location_columns() if col not in header]
     if not missing:
         return False
-    if hasattr(ws, "add_cols"):
-        try:
-            ws.add_cols(len(missing))
-        except Exception:
-            pass
     start = len(header) + 1
+    _ensure_worksheet_width(ws, start + len(missing) - 1)
     for offset, col in enumerate(missing):
         ws.update_cell(1, start + offset, col)
     return True
@@ -6748,12 +6781,8 @@ def ensure_timesheet_leave_columns(ws):
     missing = [col for col in timesheet_leave_columns() if col not in header]
     if not missing:
         return False
-    if hasattr(ws, "add_cols"):
-        try:
-            ws.add_cols(len(missing))
-        except Exception:
-            pass
     start = len(header) + 1
+    _ensure_worksheet_width(ws, start + len(missing) - 1)
     for offset, col in enumerate(missing):
         ws.update_cell(1, start + offset, col)
     return True
@@ -11814,6 +11843,7 @@ def ensure_aircraft_maint_worksheet(spreadsheet):
             missing = [col for col in cols if col not in header]
             if missing:
                 start = len(header) + 1
+                _ensure_worksheet_width(ws, start + len(missing) - 1)
                 for offset, col in enumerate(missing):
                     ws.update_cell(1, start + offset, col)
     finish_ensure_worksheet(spreadsheet, AIRCRAFT_MAINT_SHEET_TITLE, ws)
