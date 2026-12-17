@@ -1212,8 +1212,16 @@ EQUIPMENT_EDIT_COLUMNS = [
 SQUAWK_COLUMNS = [
     "Timestamp", "Unit ID", "Equipment Name", "Type", "Reported By", "Category",
     "Severity", "Description", "Odometer/Hours", "Status", "Resolved Date",
-    "Resolved By", "Notes",
+    "Resolved By", "Notes", "Squawk ID", "Date", "Risk", "Action",
 ]
+SQUAWK_RISKS = ("Green", "Yellow", "Red")
+# Older rows stored Low / Medium / Grounded. Those still color the button.
+SQUAWK_SEVERITY_RISK = {
+    "Low": "Green",
+    "Medium": "Yellow",
+    "Grounded-Do not use": "Red",
+}
+SQUAWK_RISK_SEVERITY = {risk: severity for severity, risk in SQUAWK_SEVERITY_RISK.items()}
 EQUIPMENT_TYPES = ["Truck", "Trailer", "Vehicle", "Other"]
 SQUAWK_CATEGORIES = ["Mechanical", "Electrical", "Tires", "Body", "Safety", "Other"]
 SQUAWK_SEVERITIES = ["Low", "Medium", "Grounded-Do not use"]
@@ -1623,7 +1631,90 @@ def is_open_squawk(record):
     return status.lower() == STATUS_OPEN.lower()
 
 
+def equipment_squawk_risk(record):
+    """Green, Yellow, or Red. A blank Risk column falls back to the old Severity."""
+    risk = _cell((record or {}).get("Risk"))
+    if risk in SQUAWK_RISKS:
+        return risk
+    return SQUAWK_SEVERITY_RISK.get(_cell((record or {}).get("Severity")), "")
+
+
+def squawk_identity(record, index=None):
+    """Stable id. Older rows have none, so timestamp plus unit stands in.
+
+    A row with neither an id nor a timestamp is its own squawk. Several of
+    those must not collapse into one just because the unit matches.
+    """
+    sid = _cell((record or {}).get("Squawk ID"))
+    if sid:
+        return sid
+    stamp = _cell((record or {}).get("Timestamp"))
+    unit = _cell((record or {}).get("Unit ID"))
+    if stamp:
+        return "legacy|" + stamp + "|" + unit
+    return "row|" + str(index)
+
+
+def current_equipment_squawks(records):
+    """Newest row for each squawk. Older rows stay on the sheet."""
+    groups = {}
+    order = []
+    for index, record in enumerate(records or []):
+        ident = squawk_identity(record, index)
+        if ident in ("legacy|", "legacy||"):
+            continue
+        if ident not in groups:
+            order.append(ident)
+            groups[ident] = []
+        groups[ident].append((index, record))
+    chosen = []
+    for ident in order:
+        items = groups[ident]
+        items.sort(key=lambda pair: (_cell(pair[1].get("Timestamp")), pair[0]))
+        chosen.append(items[-1][1])
+    return chosen
+
+
+def equipment_open_squawk_level(records, unit_id=""):
+    """Highest open risk. Blank when nothing is open, so the button stays blue."""
+    wanted = _cell(unit_id)
+    best = ""
+    best_rank = 0
+    for record in current_equipment_squawks(records):
+        if not is_open_squawk(record):
+            continue
+        if wanted and _cell(record.get("Unit ID")) != wanted:
+            continue
+        risk = equipment_squawk_risk(record)
+        rank = aircraft_squawks.RISK_RANK.get(risk, 0)
+        if rank > best_rank:
+            best = risk
+            best_rank = rank
+    return best
+
+
+def equipment_home_button_css(records):
+    """CSS for nav_equipment. Empty when no squawk is open."""
+    level = equipment_open_squawk_level(records)
+    return aircraft_squawks.button_css("nav_equipment", aircraft_squawks.risk_color(level))
+
+
+def equipment_squawk_badge(label, level):
+    color = aircraft_squawks.risk_color(level)
+    if not color:
+        return ""
+    text = aircraft_squawks.risk_text_color(level)
+    safe = str(label or "").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    return (
+        "<div style='background:" + color + ";color:" + text + ";font-weight:700;"
+        "padding:0.45rem 0.7rem;border-radius:0.5rem;margin:0.15rem 0 0.35rem'>"
+        + safe + " · " + level + "</div>"
+    )
+
+
 def is_grounded_squawk(record):
+    if equipment_squawk_risk(record) == "Red":
+        return True
     return _cell(record.get("Severity")) == SEVERITY_GROUNDED
 
 
@@ -1634,7 +1725,12 @@ def squawks_for(unit_id, squawks):
 
 
 def open_squawks_for(unit_id, squawks):
-    return [s for s in squawks_for(unit_id, squawks) if is_open_squawk(s)]
+    """Open squawks for one unit, using the newest row when a squawk was updated."""
+    unit_id = _cell(unit_id)
+    return [
+        s for s in current_equipment_squawks(squawks)
+        if _cell(s.get("Unit ID")) == unit_id and is_open_squawk(s)
+    ]
 
 
 def equipment_has_grounding(unit_id, squawks):
@@ -2652,8 +2748,15 @@ def ensure_squawks_worksheet(spreadsheet):
         if not header:
             ws.append_row(SQUAWK_COLUMNS, value_input_option="RAW")
             created = True
-        elif header != SQUAWK_COLUMNS:
-            raise RuntimeError("Squawks worksheet headers do not match this app; check the live sheet")
+        else:
+            missing = [col for col in SQUAWK_COLUMNS if col not in header]
+            legacy = [col for col in SQUAWK_COLUMNS if col not in ("Squawk ID", "Date", "Risk", "Action")]
+            if missing and all(col in header for col in legacy):
+                start = len(header) + 1
+                for offset, col in enumerate(missing):
+                    ws.update_cell(1, start + offset, col)
+            elif header != SQUAWK_COLUMNS:
+                raise RuntimeError("Squawks worksheet headers do not match this app; check the live sheet")
     finish_ensure_worksheet(spreadsheet, SQUAWKS_SHEET_TITLE, ws)
     return ws, created
 
@@ -2695,25 +2798,34 @@ def load_squawk_records(spreadsheet=None):
     return load_records_with_ensure(SQUAWKS_SHEET_TITLE, SQUAWK_COLUMNS, ensure_squawks_worksheet, spreadsheet)
 
 
-def build_squawk_record(unit, reported_by, when, category, severity, description, odometer=""):
+def build_squawk_record(unit, reported_by, when, category, severity, description, odometer="", risk=""):
     description = _cell(description)
     reported_by = _cell(reported_by)
     if not description:
         raise ValueError("A squawk description is required")
     if not reported_by:
         raise ValueError("Reported By is required")
-    if category not in SQUAWK_CATEGORIES:
+    if category and category not in SQUAWK_CATEGORIES:
         raise ValueError("Select a squawk category")
-    if severity not in SQUAWK_SEVERITIES:
+    risk = _cell(risk)
+    severity = _cell(severity)
+    if risk:
+        if risk not in SQUAWK_RISKS:
+            raise ValueError("Pick a risk level: Green, Yellow, or Red.")
+        severity = SQUAWK_RISK_SEVERITY[risk]
+    elif severity not in SQUAWK_SEVERITIES:
         raise ValueError("Select a squawk severity")
+    else:
+        risk = SQUAWK_SEVERITY_RISK[severity]
     stamp = when.strftime("%Y-%m-%d %H:%M:%S")
+    day = stamp[:10]
     return {
         "Timestamp": stamp,
         "Unit ID": _cell(unit.get("Unit ID")),
         "Equipment Name": _cell(unit.get("Name")),
         "Type": _cell(unit.get("Type")),
         "Reported By": reported_by,
-        "Category": category,
+        "Category": _cell(category),
         "Severity": severity,
         "Description": description,
         "Odometer/Hours": _cell(odometer),
@@ -2721,54 +2833,87 @@ def build_squawk_record(unit, reported_by, when, category, severity, description
         "Resolved Date": "",
         "Resolved By": "",
         "Notes": "",
+        "Squawk ID": "ESQ-" + uuid.uuid4().hex[:12],
+        "Date": day,
+        "Risk": risk,
+        "Action": "Report",
     }
 
 
 def save_squawk_record(record, spreadsheet=None):
     """Append one squawk to the Squawks tab only. Never writes the FRAT worksheet."""
     ws, _created = ensure_squawks_worksheet(spreadsheet or _gsheets_spreadsheet())
-    ws.append_row([str(record.get(c, "")) for c in SQUAWK_COLUMNS], value_input_option="RAW")
+    header = [_cell(c) for c in sheet_row_values(ws, 1)] or list(SQUAWK_COLUMNS)
+    ws.append_row([str(record.get(c, "")) for c in header], value_input_option="RAW")
     clear_sheet_records_cache(SQUAWKS_SHEET_TITLE, spreadsheet=spreadsheet)
     return "Google Sheets (Squawks)"
 
 
-def resolve_squawk(timestamp, unit_id, resolved_by, notes="", when=None, spreadsheet=None):
-    """Mark a matching open squawk resolved. Updates only the Squawks tab."""
+def _follow_up_squawk(current, when, action):
+    """Copy the current row onto a new timestamp. The older row is left as it was."""
+    row = {col: _cell((current or {}).get(col)) for col in SQUAWK_COLUMNS}
+    row["Squawk ID"] = squawk_identity(current)
+    row["Timestamp"] = when.strftime("%Y-%m-%d %H:%M:%S")
+    row["Action"] = action
+    return row
+
+
+def change_equipment_squawk_risk(current, risk, when=None, spreadsheet=None):
+    """Append a row with a new risk. Newest row wins."""
+    if not is_open_squawk(current):
+        raise ValueError("That squawk is already closed.")
+    risk = _cell(risk)
+    if risk not in SQUAWK_RISKS:
+        raise ValueError("Pick a risk level: Green, Yellow, or Red.")
+    when = when or datetime.now(ZoneInfo("America/Los_Angeles"))
+    row = _follow_up_squawk(current, when, "Risk")
+    row["Risk"] = risk
+    row["Severity"] = SQUAWK_RISK_SEVERITY[risk]
+    row["Status"] = STATUS_OPEN
+    row["Resolved Date"] = ""
+    row["Resolved By"] = ""
+    row["Notes"] = ""
+    save_squawk_record(row, spreadsheet)
+    return row
+
+
+def resolve_squawk(timestamp, unit_id, resolved_by, notes="", when=None, spreadsheet=None, resolved_date=None):
+    """Append a row that closes the matching open squawk. The older row stays."""
     resolved_by = _cell(resolved_by)
     if not resolved_by:
         raise ValueError("Resolved By is required")
     when = when or datetime.now(ZoneInfo("America/Los_Angeles"))
-    ws, _created = ensure_squawks_worksheet(spreadsheet or _gsheets_spreadsheet())
+    spreadsheet = spreadsheet or _gsheets_spreadsheet()
+    ws, _created = ensure_squawks_worksheet(spreadsheet)
     values = sheet_all_values(ws)
     if not values:
         raise RuntimeError("Squawks worksheet has no header")
-    header = [_cell(c) for c in values[0]]
-    try:
-        status_col = header.index("Status") + 1
-        resolved_date_col = header.index("Resolved Date") + 1
-        resolved_by_col = header.index("Resolved By") + 1
-        notes_col = header.index("Notes") + 1
-        ts_idx = header.index("Timestamp")
-        unit_idx = header.index("Unit ID")
-        status_idx = header.index("Status")
-    except ValueError as exc:
-        raise RuntimeError("Squawks worksheet headers do not match this app; check the live sheet") from exc
+    records = records_from_values(values, SQUAWK_COLUMNS)
     stamp = _cell(timestamp)
     unit_id = _cell(unit_id)
-    for row_number, row in enumerate(values[1:], start=2):
-        row_status = _cell(row[status_idx]) if status_idx < len(row) else ""
-        if ((_cell(row[ts_idx]) if ts_idx < len(row) else "") == stamp
-                and (_cell(row[unit_idx]) if unit_idx < len(row) else "") == unit_id
-                and (row_status or STATUS_OPEN).lower() == STATUS_OPEN.lower()):
-            ws.update_cell(row_number, status_col, STATUS_RESOLVED)
-            ws.update_cell(row_number, resolved_date_col, when.strftime("%Y-%m-%d %H:%M:%S"))
-            ws.update_cell(row_number, resolved_by_col, resolved_by)
-            if _cell(notes):
-                existing = _cell(row[notes_col - 1]) if notes_col - 1 < len(row) else ""
-                ws.update_cell(row_number, notes_col, (existing + " " + _cell(notes)).strip() if existing else _cell(notes))
-            clear_sheet_records_cache(SQUAWKS_SHEET_TITLE, spreadsheet=spreadsheet)
-            return True
-    raise RuntimeError("Could not find that open squawk on the Squawks tab")
+    match = None
+    for record in current_equipment_squawks(records):
+        if not is_open_squawk(record):
+            continue
+        if _cell(record.get("Unit ID")) != unit_id:
+            continue
+        if _cell(record.get("Timestamp")) == stamp or squawk_identity(record) == stamp:
+            match = record
+            break
+    if match is None:
+        raise RuntimeError("Could not find that open squawk on the Squawks tab")
+    row = _follow_up_squawk(match, when, "Resolve")
+    day = resolved_date or when
+    if hasattr(day, "strftime"):
+        row["Resolved Date"] = day.strftime("%Y-%m-%d") if not hasattr(day, "hour") else day.strftime("%Y-%m-%d %H:%M:%S")
+    else:
+        row["Resolved Date"] = _cell(day)
+    row["Status"] = STATUS_RESOLVED
+    row["Resolved By"] = resolved_by
+    row["Notes"] = _cell(notes)
+    row["Risk"] = equipment_squawk_risk(match)
+    save_squawk_record(row, spreadsheet)
+    return True
 
 
 def update_equipment_record(unit_id, fields, spreadsheet=None):
@@ -12821,10 +12966,11 @@ def show_equipment_info(unit, squawks, spreadsheet=None):
     else:
         for item in history:
             status = _cell(item.get("Status")) or STATUS_OPEN
+            shown_risk = equipment_squawk_risk(item) or _cell(item.get("Severity"))
             line = (
                 "**" + _cell(item.get("Timestamp")) + "** — " + status
-                + " — " + _cell(item.get("Severity"))
-                + " — " + _cell(item.get("Category"))
+                + " — " + shown_risk
+                + ((" — " + _cell(item.get("Category"))) if _cell(item.get("Category")) else "")
             )
             st.markdown(line)
             if _cell(item.get("Description")):
@@ -13579,6 +13725,155 @@ def _show_ifta_summary(unit_id, trips, fuel, today):
         pdf_open.show_pdf_download(pdf_bytes, ifta_summary_pdf_filename(summary), preview=False)
 
 
+def _equipment_risk_buttons(prefix, selected):
+    st.caption("Risk" + (" — " + selected if selected else " — pick Green, Yellow, or Red"))
+    css = []
+    for risk in SQUAWK_RISKS:
+        css.append(aircraft_squawks.button_css(prefix + risk, aircraft_squawks.RISK_COLORS[risk]))
+    st.markdown("".join(css), unsafe_allow_html=True)
+    for risk in SQUAWK_RISKS:
+        label = ("● " + risk) if selected == risk else risk
+        if st.button(label, key=prefix + risk, use_container_width=True):
+            st.session_state[prefix + "value"] = risk
+            st.rerun()
+    return _cell(st.session_state.get(prefix + "value"))
+
+
+def _equipment_person(label, key):
+    who = st.selectbox(label, REPORTERS + ["Other"], index=None, placeholder="Select name", key=key)
+    other = st.text_input("Name if Other", key=key + "_other")
+    if who == "Other":
+        return _cell(other)
+    return _cell(who)
+
+
+def _squawk_when(day):
+    now = datetime.now(ZoneInfo("America/Los_Angeles"))
+    if hasattr(day, "year") and not hasattr(day, "hour"):
+        return datetime(day.year, day.month, day.day, now.hour, now.minute, now.second, tzinfo=ZoneInfo("America/Los_Angeles"))
+    return now
+
+
+def show_equipment_squawk_menu(units, squawks, spreadsheet):
+    """One squawk list for every active unit. Phone layout, same colors as aircraft."""
+    st.markdown("**Squawks**")
+    active_ids = {_cell(unit.get("Unit ID")) for unit in units}
+    current = [
+        row for row in current_equipment_squawks(squawks)
+        if _cell(row.get("Unit ID")) in active_ids
+    ]
+    open_items = [row for row in current if is_open_squawk(row)]
+    closed = [row for row in current if not is_open_squawk(row)]
+    open_items.sort(key=lambda row: _cell(row.get("Timestamp")), reverse=True)
+    if not open_items:
+        st.caption("No open squawks.")
+    for item in open_items:
+        level = equipment_squawk_risk(item) or "Open"
+        name = _cell(item.get("Equipment Name")) or _cell(item.get("Unit ID"))
+        badge = equipment_squawk_badge(name, level) if level in SQUAWK_RISKS else ""
+        if badge:
+            st.markdown(badge, unsafe_allow_html=True)
+        title = level + " · " + name + " · " + (_cell(item.get("Date")) or _cell(item.get("Timestamp"))[:10])
+        snippet = _cell(item.get("Description"))
+        if snippet:
+            title = title + " · " + snippet
+        squawk_id = squawk_identity(item)
+        with st.expander(title, expanded=False):
+            st.markdown("**Reported by:** " + (_cell(item.get("Reported By")) or "—"))
+            st.markdown("**Description:** " + (_cell(item.get("Description")) or "—"))
+            if _cell(item.get("Odometer/Hours")):
+                st.markdown("**Odometer/Hours:** " + _cell(item.get("Odometer/Hours")))
+            st.markdown("**Change risk**")
+            for risk in SQUAWK_RISKS:
+                st.markdown(
+                    aircraft_squawks.button_css(squawk_id + "_risk_" + risk, aircraft_squawks.RISK_COLORS[risk]),
+                    unsafe_allow_html=True,
+                )
+                if st.button(risk, key=squawk_id + "_risk_" + risk, use_container_width=True):
+                    try:
+                        change_equipment_squawk_risk(item, risk, spreadsheet=spreadsheet)
+                    except Exception as exc:
+                        st.error(str(exc))
+                    else:
+                        st.session_state.squawk_saved = "Risk updated for " + name + "."
+                        st.rerun()
+            st.markdown("**Close squawk**")
+            who = _equipment_person("Closed by", squawk_id + "_by")
+            close_date = st.date_input("Date closed", key=squawk_id + "_date")
+            note = st.text_area("Note", key=squawk_id + "_note")
+            if st.button("Close squawk", key=squawk_id + "_close", use_container_width=True):
+                try:
+                    resolve_squawk(
+                        item.get("Timestamp"),
+                        item.get("Unit ID"),
+                        who,
+                        note,
+                        _squawk_when(close_date),
+                        spreadsheet,
+                        resolved_date=close_date,
+                    )
+                except Exception as exc:
+                    st.error(str(exc))
+                else:
+                    st.session_state.squawk_resolved = "Closed squawk for " + name + "."
+                    st.rerun()
+
+    with st.expander("New squawk", expanded=not open_items):
+        labels = []
+        by_label = {}
+        for unit in units:
+            uid = _cell(unit.get("Unit ID"))
+            name = _cell(unit.get("Name")) or uid
+            label = name if name == uid else name + " (" + uid + ")"
+            if label in by_label:
+                label = name + " (" + uid + ")"
+            by_label[label] = unit
+            labels.append(label)
+        choice = st.selectbox(
+            "Equipment", labels, index=None, placeholder="Select equipment", key="eq_new_unit",
+        )
+        squawk_date = st.date_input("Date", key="eq_new_date")
+        who = _equipment_person("Reported by", "eq_new_who")
+        description = st.text_area("Description", key="eq_new_desc", placeholder="What is wrong, and where?")
+        odometer = st.text_input("Odometer / Hours (optional)", key="eq_new_odo")
+        risk = _equipment_risk_buttons("eq_new_risk_", _cell(st.session_state.get("eq_new_risk_value")))
+        if st.button("Save squawk", key="eq_new_save", type="primary", use_container_width=True):
+            unit = by_label.get(choice)
+            try:
+                if unit is None:
+                    raise ValueError("Select equipment.")
+                record = build_squawk_record(
+                    unit, who, _squawk_when(squawk_date), "", "", description, odometer, risk=risk,
+                )
+                save_squawk_record(record, spreadsheet)
+            except Exception as exc:
+                st.error(str(exc))
+            else:
+                st.session_state.pop("eq_new_risk_value", None)
+                st.session_state.squawk_saved = (
+                    "Saved squawk for " + record["Equipment Name"] + " (" + record["Unit ID"] + ")."
+                )
+                st.rerun()
+
+    with st.expander("Closed squawks", expanded=False):
+        if not closed:
+            st.caption("No closed squawks.")
+        else:
+            closed.sort(key=lambda row: _cell(row.get("Resolved Date")), reverse=True)
+            for item in closed:
+                name = _cell(item.get("Equipment Name")) or _cell(item.get("Unit ID"))
+                st.markdown(
+                    "**" + name + "** · " + (_cell(item.get("Date")) or _cell(item.get("Timestamp"))[:10])
+                    + " · " + (equipment_squawk_risk(item) or "—")
+                    + " · " + (_cell(item.get("Description")) or "—")
+                )
+                st.caption(
+                    "Closed " + (_cell(item.get("Resolved Date")) or "—")
+                    + " by " + (_cell(item.get("Resolved By")) or "—")
+                    + ((" · " + _cell(item.get("Notes"))) if _cell(item.get("Notes")) else "")
+                )
+
+
 def show_equipment_page():
     try:
         spreadsheet = _gsheets_spreadsheet()
@@ -13599,7 +13894,7 @@ def show_equipment_page():
 
     st.title("Equipment Squawks")
     st.caption(
-        "Tap a unit and save a squawk to the Google Sheet. "
+        "Squawks for every unit are at the top. "
         "Edit names on the Equipment tab of the CVH FRAT Log if the list changes."
     )
     st.link_button("Open CVH FRAT Log (Equipment and Squawks tabs)", frat_sheet_url(), use_container_width=True)
@@ -13615,8 +13910,10 @@ def show_equipment_page():
     if st.session_state.get("equipment_saved"):
         st.success(st.session_state.pop("equipment_saved"))
 
+    show_equipment_squawk_menu(units, squawks, spreadsheet)
+    st.markdown("---")
+    st.markdown("**Equipment**")
     apply_equipment_info_button_styles(units)
-    selected_id = st.session_state.get("squawk_unit_id")
     info_id = st.session_state.get("info_unit_id")
     for unit in units:
         unit_id = _cell(unit.get("Unit ID"))
@@ -13624,14 +13921,17 @@ def show_equipment_page():
         grounded = equipment_has_grounding(unit_id, squawks)
         name = _cell(unit.get("Name")) or unit_id
         if unit_has_ifta(unit):
-            name_col, info_col, ifta_col, squawk_col = st.columns([2.4, 1, 1, 1])
+            name_col, info_col, ifta_col = st.columns([3.2, 1, 1])
         else:
-            name_col, info_col, squawk_col = st.columns([3.2, 1, 1])
+            name_col, info_col = st.columns([4, 1])
             ifta_col = None
         with name_col:
             st.markdown("**" + name + "**")
             if unit_id and unit_id != name:
                 st.caption(unit_id)
+            level = equipment_open_squawk_level(squawks, unit_id)
+            if level:
+                st.markdown(equipment_squawk_badge(name, level), unsafe_allow_html=True)
             if grounded:
                 st.error("GROUNDED — Do not use")
             today = datetime.now(ZoneInfo("America/Los_Angeles")).date()
@@ -13652,7 +13952,6 @@ def show_equipment_page():
             if st.button("INFO", key=f"info_btn_{unit_id}", use_container_width=True):
                 clear_equipment_edit_widgets(st.session_state.get("edit_unit_id"))
                 st.session_state.info_unit_id = None if info_id == unit_id else unit_id
-                st.session_state.squawk_unit_id = None
                 st.session_state.edit_unit_id = None
                 st.session_state.ifta_unit_id = None
                 st.rerun()
@@ -13662,112 +13961,10 @@ def show_equipment_page():
                     clear_equipment_edit_widgets(st.session_state.get("edit_unit_id"))
                     st.session_state.ifta_unit_id = unit_id
                     st.session_state.info_unit_id = None
-                    st.session_state.squawk_unit_id = None
                     st.session_state.edit_unit_id = None
                     st.rerun()
-        with squawk_col:
-            if st.button("Squawk", key=f"squawk_btn_{unit_id}", use_container_width=True):
-                clear_equipment_edit_widgets(st.session_state.get("edit_unit_id"))
-                st.session_state.squawk_unit_id = unit_id
-                st.session_state.info_unit_id = None
-                st.session_state.edit_unit_id = None
-                st.session_state.ifta_unit_id = None
-                st.rerun()
         if info_id == unit_id:
             show_equipment_info(unit, squawks, spreadsheet=spreadsheet)
-        if _cell(selected_id) == unit_id:
-            typ = _cell(unit.get("Type"))
-            form_bits = [unit_id] + ([typ] if typ else []) + ["times are Pacific (America/Los_Angeles)"]
-            st.markdown("---")
-            st.subheader("New squawk — " + name)
-            st.caption(" · ".join(form_bits))
-            now = datetime.now(ZoneInfo("America/Los_Angeles"))
-            with st.form("equipment_squawk_form"):
-                reporter = st.selectbox("Reported by", REPORTERS + ["Other"], index=None, placeholder="Select name")
-                other_name = st.text_input("Name if Other")
-                c1, c2 = st.columns(2)
-                with c1:
-                    squawk_date = st.date_input("Date", value=now.date())
-                with c2:
-                    squawk_time = st.time_input("Time (Pacific)", value=now.time().replace(microsecond=0))
-                category = st.selectbox("Category", SQUAWK_CATEGORIES, index=None, placeholder="Select category")
-                severity = st.selectbox("Severity", SQUAWK_SEVERITIES, index=None, placeholder="Select severity")
-                description = st.text_area("Description", placeholder="What is wrong, and where?")
-                odometer = st.text_input("Odometer / Hours (optional)")
-                submitted = st.form_submit_button("Save squawk", type="primary", use_container_width=True)
-            if st.button("Cancel", key="squawk_form_cancel"):
-                st.session_state.squawk_unit_id = None
-                st.rerun()
-            if submitted:
-                reported_by = other_name.strip() if reporter == "Other" else (reporter or "")
-                when = datetime.combine(squawk_date, squawk_time).replace(tzinfo=ZoneInfo("America/Los_Angeles"))
-                try:
-                    record = build_squawk_record(
-                        unit, reported_by, when, category, severity, description, odometer
-                    )
-                    save_squawk_record(record, spreadsheet)
-                except Exception as e:
-                    st.error("Could not save squawk: " + str(e))
-                else:
-                    st.session_state.squawk_saved = (
-                        "Saved squawk for " + record["Equipment Name"] + " (" + record["Unit ID"] + ")."
-                    )
-                    st.session_state.squawk_unit_id = None
-                    st.rerun()
-            st.markdown("---")
-
-    open_all = [s for s in squawks if is_open_squawk(s)]
-    st.markdown("---")
-    st.subheader("Open squawks")
-    if not open_all:
-        st.info("No open squawks.")
-        return
-    for idx, item in enumerate(open_all):
-        title = f"{item.get('Equipment Name') or item.get('Unit ID')} — {item.get('Severity')} — {item.get('Category')}"
-        if is_grounded_squawk(item):
-            title = "GROUNDED · " + title
-        with st.expander(title):
-            st.markdown(
-                f"**Unit:** {item.get('Unit ID')}  \n"
-                f"**Reported:** {item.get('Timestamp')} by {item.get('Reported By')}  \n"
-                f"**Odometer/Hours:** {item.get('Odometer/Hours') or '—'}  \n"
-                f"**Description:** {item.get('Description')}"
-            )
-            if item.get("Notes"):
-                st.markdown(f"**Notes:** {item.get('Notes')}")
-            resolved_by = st.selectbox(
-                "Resolved by",
-                REPORTERS + ["Other"],
-                index=None,
-                placeholder="Select name",
-                key=f"resolve_by_{idx}_{item.get('Timestamp')}_{item.get('Unit ID')}",
-            )
-            resolve_other = st.text_input(
-                "Name if Other",
-                key=f"resolve_other_{idx}_{item.get('Timestamp')}_{item.get('Unit ID')}",
-            )
-            resolve_notes = st.text_input(
-                "Resolution notes (optional)",
-                key=f"resolve_notes_{idx}_{item.get('Timestamp')}_{item.get('Unit ID')}",
-            )
-            if st.button("Mark resolved", key=f"resolve_btn_{idx}_{item.get('Timestamp')}_{item.get('Unit ID')}"):
-                who = resolve_other.strip() if resolved_by == "Other" else (resolved_by or "")
-                try:
-                    resolve_squawk(
-                        item.get("Timestamp"),
-                        item.get("Unit ID"),
-                        who,
-                        resolve_notes,
-                        datetime.now(ZoneInfo("America/Los_Angeles")),
-                        spreadsheet,
-                    )
-                except Exception as e:
-                    st.error(f"Could not mark resolved: {e}")
-                else:
-                    st.session_state.squawk_resolved = (
-                        f"Marked resolved: {item.get('Equipment Name') or item.get('Unit ID')}."
-                    )
-                    st.rerun()
 
 # ────────────────────────────────────────────────
 # Risk Assessment – FRAT function (per FAR part; Part 5 §5.51–5.55, records §5.97)
@@ -14067,6 +14264,15 @@ def apply_aircraft_squawk_home_color():
     css = aircraft_squawks.home_button_css(records)
     if css:
         st.markdown(css, unsafe_allow_html=True)
+    try:
+        if "gcp_service_account" not in st.secrets:
+            return
+        equipment_rows = load_records_readonly(SQUAWKS_SHEET_TITLE, SQUAWK_COLUMNS)
+    except Exception:
+        return
+    equipment_css = equipment_home_button_css(equipment_rows)
+    if equipment_css:
+        st.markdown(equipment_css, unsafe_allow_html=True)
 
 
 def _save_aircraft_squawk(record, spreadsheet):
