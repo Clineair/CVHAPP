@@ -5036,6 +5036,23 @@ def css_without_blt_rule(markup):
     return re.sub(r"\.st-key-nav_blt[\s\S]*?\}", "", markup)
 
 
+def css_without_default_home_nav(markup):
+    """Drop the usual green home buttons, including Emergency's red border."""
+    import re
+    keys = (
+        "nav_pilot", "nav_driver", "nav_blt", "nav_yearly_items", "nav_employees",
+        "nav_crew_map", "nav_inventory", "nav_sms", "nav_emergency",
+    )
+
+    def drop_rule(match):
+        body = match.group(0)
+        if any("st-key-" + key in body for key in keys):
+            return ""
+        return body
+
+    return re.sub(r"[^{}]+\{[^{}]*\}", drop_rule, markup)
+
+
 class HeaderAndEquipmentPageTests(unittest.TestCase):
     def test_equipment_list_has_one_squawk_button_per_item_and_form(self):
         from streamlit.testing.v1 import AppTest
@@ -5204,8 +5221,12 @@ class HeaderAndEquipmentPageTests(unittest.TestCase):
 
         css = " ".join(m.value or "" for m in at.markdown)
         self.assertIn(".st-key-nav_blt", css)
-        self.assertIn("background-color: #1d4ed8", css)
+        self.assertIn("background-color: #15803d", css)
         self.assertIn("color: #ffffff", css)
+        self.assertIn(".st-key-nav_pilot", css)
+        self.assertIn(".st-key-nav_driver", css)
+        self.assertIn(".st-key-nav_emergency", css)
+        self.assertIn("border:3pxsolid#dc2626", css.replace(" ", ""))
         # Scoped to the BL2 widget key; other primary/link buttons stay as they were.
         self.assertNotIn(".stLinkButton a[data-baseweb=\"button\"][kind=\"primary\"] { background-color: #1d4ed8", css)
         self.assertNotIn(".stButton button[data-baseweb=\"button\"][kind=\"primary\"] { background-color: #1d4ed8", css)
@@ -5257,7 +5278,9 @@ class HeaderAndEquipmentPageTests(unittest.TestCase):
             [c.value or "" for c in at.caption],
         )
         self.assertIn(".st-key-nav_crew_map", css)
-        self.assertIn("background-color: #007BFF", css)
+        crew_css = css[css.find(".st-key-nav_crew_map"):css.find(".st-key-nav_crew_map") + 800]
+        self.assertIn("#15803d", crew_css)
+        self.assertNotIn("#007BFF", crew_css)
         self.assertLess(labels.index(employees_label), labels.index("Crew map"))
         self.assertLess(labels.index("Crew map"), labels.index("Log a BL2 check"))
 
@@ -7041,7 +7064,7 @@ class HeaderAndEquipmentPageTests(unittest.TestCase):
         md = " ".join(m.value or "" for m in at.markdown)
         self.assertIn(".st-key-nav_monthly_safety", md)
         self.assertIn("#b91c1c", md)
-        self.assertNotIn("background-color:#15803d", css_without_blt_rule(md).replace(" ", ""))
+        self.assertNotIn("background-color:#15803d", css_without_default_home_nav(md).replace(" ", ""))
         self.assertIn(".st-key-nav_blt", md)
 
         at.button(key="nav_monthly_safety").click().run()
@@ -7055,8 +7078,10 @@ class HeaderAndEquipmentPageTests(unittest.TestCase):
         for label in ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"):
             self.assertIn(label, md)
         self.assertIn("#b91c1c", md)
-        self.assertIn("#6b7280", md)
-        self.assertNotIn("#15803d", css_without_blt_rule(md))
+        # Gray is a future month. December has none.
+        if datetime.now(ZoneInfo("America/Los_Angeles")).month < 12:
+            self.assertIn("#6b7280", md)
+        self.assertNotIn("#15803d", css_without_default_home_nav(md))
         self.assertIn(".st-key-nav_monthly_safety", md)
         self.assertIn("#b91c1c", md)
 
@@ -7072,12 +7097,13 @@ class HeaderAndEquipmentPageTests(unittest.TestCase):
         # March meeting is not the current Pacific month, so the header stays red.
         md = " ".join((m.value or "").replace(" ", "") for m in at.markdown)
         self.assertIn("background-color:#b91c1c", md)
-        self.assertNotIn("background-color:#15803d", css_without_blt_rule(md))
+        self.assertNotIn("background-color:#15803d", css_without_default_home_nav(md))
         strip = " ".join(m.value or "" for m in at.markdown)
         self.assertIn("safety-month-strip", strip)
         self.assertIn("#15803d", strip)
         self.assertIn("#b91c1c", strip)
-        self.assertIn("#6b7280", strip)
+        if datetime.now(ZoneInfo("America/Los_Angeles")).month < 12:
+            self.assertIn("#6b7280", strip)
 
         next(r for r in at.radio).set_value("Record a meeting").run()
         next(d for d in at.date_input if d.label == "Meeting Date").set_value(date(2026, 11, 10))
@@ -7095,7 +7121,8 @@ class HeaderAndEquipmentPageTests(unittest.TestCase):
             self.assertIn(label, md)
         self.assertGreaterEqual(md.count("#15803d"), 2)
         self.assertIn("#b91c1c", md)
-        self.assertIn("#6b7280", md)
+        if datetime.now(ZoneInfo("America/Los_Angeles")).month < 12:
+            self.assertIn("#6b7280", md)
         self.assertTrue(any(s.label == "Year" for s in at.selectbox))
         self.assertNotIn("Equipment", at.session_state["_workbook"].sheets)
         self.assertEqual(at.session_state["_workbook"].sheets["Sheet1"].rows, [])

@@ -119,6 +119,35 @@ class SquawkStatusTests(unittest.TestCase):
             "[data-testid='stMainBlockContainer'] [data-testid='stHorizontalBlock']:has(img) .stButton button"
         ))
 
+    def test_home_nav_is_green_and_squawk_buttons_still_win(self):
+        css = ss.home_nav_button_css()
+        for key in ss.HOME_NAV_KEYS:
+            self.assertIn(".st-key-" + key + " .stButton button[data-baseweb='button'][kind='primary']", css)
+            self.assertIn(".st-key-" + key + " .stLinkButton a[data-baseweb='button'][kind='primary']", css)
+        self.assertIn(ss.COLOR_CLEAR, css)
+        self.assertIn(ss.TEXT_LIGHT, css)
+        for left_out in ("nav_dom", "nav_equipment", "nav_monthly_safety"):
+            self.assertNotIn(".st-key-" + left_out, css)
+        self.assertIn(
+            ".st-key-" + ss.HOME_NAV_EMERGENCY_KEY + " .stButton button[data-baseweb='button'][kind='tertiary']",
+            css,
+        )
+        self.assertIn("border:3px solid " + ss.HOME_NAV_EMERGENCY_BORDER, css)
+        self.assertNotIn("border:3px solid " + ss.HOME_NAV_EMERGENCY_BORDER, css.split(".st-key-" + ss.HOME_NAV_EMERGENCY_KEY)[0])
+        home_sel = ".st-key-nav_pilot .stButton button[data-baseweb='button'][kind='primary']"
+        squawk_sel = (
+            "[data-testid='stMainBlockContainer'] [data-testid='stHorizontalBlock']:has(img) "
+            ".st-key-nav_dom .stButton button[data-baseweb='button'][kind='primary']"
+        )
+        self.assertGreater(_specificity(home_sel), _specificity(
+            ".stButton button[data-baseweb='button'][kind='primary']"
+        ))
+        self.assertGreater(_specificity(home_sel), _specificity(
+            ".stButton button[data-baseweb='button'][kind='secondary']"
+        ))
+        self.assertGreater(_specificity(squawk_sel), _specificity(home_sel))
+        self.assertIn(squawk_sel, ss.button_css("nav_dom", ss.COLOR_RED))
+
 
 def _specificity(selector):
     """(inline, classes/attributes/pseudos, elements) for one selector."""

@@ -136,3 +136,85 @@ def button_css(key, background):
 def status_button_css(key, level):
     """Color a squawk-status button from the worst open level, or green if none."""
     return button_css(key, button_fill(level))
+
+
+# Usual home buttons. Not Aircraft, Equipment, or Monthly Safety Meeting.
+HOME_NAV_KEYS = (
+    "nav_pilot",
+    "nav_driver",
+    "nav_blt",
+    "nav_yearly_items",
+    "nav_employees",
+    "nav_crew_map",
+    "nav_inventory",
+    "nav_sms",
+)
+HOME_NAV_EMERGENCY_KEY = "nav_emergency"
+HOME_NAV_EMERGENCY_BORDER = "#dc2626"
+
+
+def _home_nav_selectors(key):
+    """Keyed button and link selectors. Stronger than the global primary rule, weaker than squawk status."""
+    key_class = ".st-key-" + key
+    prefixes = (
+        key_class + " button",
+        key_class + " .stButton button",
+        key_class + " a",
+        key_class + " .stLinkButton a",
+    )
+    suffixes = (
+        "",
+        "[kind='primary']",
+        "[kind='secondary']",
+        "[kind='tertiary']",
+        "[data-testid='stBaseButton-primary']",
+        "[data-testid='stBaseButton-secondary']",
+        "[data-testid='stBaseButton-tertiary']",
+        "[data-testid='stBaseLinkButton-primary']",
+        "[data-baseweb='button']",
+        "[data-baseweb='button'][kind='primary']",
+        "[data-baseweb='button'][kind='secondary']",
+        "[data-baseweb='button'][kind='tertiary']",
+    )
+    return [prefix + suffix for prefix in prefixes for suffix in suffixes]
+
+
+def home_nav_button_css():
+    """Green home buttons. Emergency is the same green with a red border.
+
+    Aircraft and Equipment are left to the squawk rule. Monthly Safety Meeting
+    keeps its own month color. These selectors beat the global blue, yellow,
+    and red button rules, and the squawk header selectors are stronger still.
+    """
+    green = _home_nav_selectors_for(HOME_NAV_KEYS)
+    emergency = _home_nav_selectors(HOME_NAV_EMERGENCY_KEY)
+    text = TEXT_LIGHT
+    return (
+        "<style>"
+        + ",".join(green) + "{"
+        + "background-color:" + COLOR_CLEAR + " !important;"
+        + "color:" + text + " !important;"
+        + "border-color:" + COLOR_CLEAR + " !important;}"
+        + ",".join(prefix + " *" for prefix in (
+            ".st-key-" + key + " button" for key in HOME_NAV_KEYS
+        )) + ","
+        + ",".join(prefix + " *" for prefix in (
+            ".st-key-" + key + " a" for key in HOME_NAV_KEYS
+        ))
+        + "{color:" + text + " !important;}"
+        + ",".join(emergency) + "{"
+        + "background-color:" + COLOR_CLEAR + " !important;"
+        + "color:" + text + " !important;"
+        + "border:3px solid " + HOME_NAV_EMERGENCY_BORDER + " !important;}"
+        + ".st-key-" + HOME_NAV_EMERGENCY_KEY + " button *,"
+        + ".st-key-" + HOME_NAV_EMERGENCY_KEY + " a *"
+        + "{color:" + text + " !important;}"
+        + "</style>"
+    )
+
+
+def _home_nav_selectors_for(keys):
+    chosen = []
+    for key in keys:
+        chosen.extend(_home_nav_selectors(key))
+    return chosen
