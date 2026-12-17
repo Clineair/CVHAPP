@@ -61,7 +61,7 @@ def _open(aircraft="N893PC", risk="Green", description="Chip in the windshield",
 class AircraftSquawkTests(unittest.TestCase):
     def test_tails_and_required_fields(self):
         self.assertEqual(aq.AIRCRAFT, ("N480MT", "N480ML", "N893PC"))
-        self.assertEqual(aq.RISKS, ("Green", "Yellow", "Red"))
+        self.assertEqual(aq.RISKS, ("Blue", "Yellow", "Red"))
         with self.assertRaisesRegex(ValueError, "description"):
             aq.build_squawk("N893PC", "Ron Cline", date(2026, 12, 16), "  ", "Red")
         with self.assertRaisesRegex(ValueError, "Reported by"):
@@ -69,7 +69,7 @@ class AircraftSquawkTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "risk"):
             aq.build_squawk("N480MT", "Anthony Root", date(2026, 12, 16), "Scratch", "")
         with self.assertRaisesRegex(ValueError, "aircraft"):
-            aq.build_squawk("N911WF", "Ron Cline", date(2026, 12, 16), "Scratch", "Green")
+            aq.build_squawk("N911WF", "Ron Cline", date(2026, 12, 16), "Scratch", "Blue")
 
     def test_newest_row_wins_for_risk_and_close(self):
         when = datetime(2026, 12, 16, 9, 0, tzinfo=ZoneInfo("America/Los_Angeles"))
@@ -95,7 +95,7 @@ class AircraftSquawkTests(unittest.TestCase):
         self.assertEqual(sheet.rows[0], list(aq.COLUMNS))
         self.assertEqual(len(sheet.rows), 4)
         self.assertEqual(sheet.appended, 3)
-        self.assertEqual(sheet.rows[1][aq.COLUMNS.index("Risk")], "Green")
+        self.assertEqual(sheet.rows[1][aq.COLUMNS.index("Risk")], "Blue")
         loaded = aq.load_rows(book)
         current = aq.current_squawks(loaded)
         self.assertEqual(len(current), 1)
@@ -110,12 +110,15 @@ class AircraftSquawkTests(unittest.TestCase):
         green = _open("N480MT", "Green", "Small nick")
         yellow = _open("N480ML", "Yellow", "Radio scratchy")
         red = _open("N893PC", "Red", "Chip in the windshield")
-        self.assertEqual(aq.squawk_level([green]), "Green")
+        self.assertEqual(green["Risk"], "Blue")
+        self.assertEqual(aq.squawk_level([green]), "Blue")
         self.assertEqual(aq.squawk_level([green, yellow]), "Yellow")
         self.assertEqual(aq.squawk_level([yellow, red, green]), "Red")
         self.assertEqual(aq.squawk_level([green], "N480ML"), "")
         self.assertEqual(aq.squawk_level([yellow, green], "N480ML"), "Yellow")
-        self.assertEqual(aq.home_button_css([]), "")
+        clear = aq.home_button_css([])
+        self.assertIn("st-key-nav_dom", clear)
+        self.assertIn("#15803d", clear)
         self.assertEqual(aq.ship_badge("N893PC", []), "")
         css = aq.home_button_css([red, yellow])
         self.assertIn("st-key-nav_dom", css)
@@ -127,7 +130,9 @@ class AircraftSquawkTests(unittest.TestCase):
         self.assertIn("#111111", badge)
         closed = aq.build_resolve(red, "Ron Cline", date(2026, 12, 16), "Done")
         self.assertEqual(aq.squawk_level([red, closed]), "")
-        self.assertEqual(aq.home_button_css([red, closed]), "")
+        cleared = aq.home_button_css([red, closed])
+        self.assertIn("#15803d", cleared)
+        self.assertNotIn(aq.RISK_COLORS["Red"], cleared)
 
 
 SCREEN = """
@@ -180,9 +185,9 @@ class AircraftSquawkScreenTests(unittest.TestCase):
         at = AppTest.from_string(SCREEN, default_timeout=30).run()
         self.assertFalse(list(at.exception), [str(item) for item in at.exception])
         markup = " ".join(item.value or "" for item in at.markdown)
-        for color in (aq.RISK_COLORS["Green"], aq.RISK_COLORS["Yellow"], aq.RISK_COLORS["Red"]):
+        for color in (aq.RISK_COLORS["Blue"], aq.RISK_COLORS["Yellow"], aq.RISK_COLORS["Red"]):
             self.assertIn(color, markup)
-        self.assertTrue(any(item.label == "Green" for item in at.button))
+        self.assertTrue(any(item.label == "Blue" for item in at.button))
         self.assertTrue(any(item.label == "Yellow" for item in at.button))
         self.assertTrue(any(item.label == "Red" for item in at.button))
         at.button(key="asq_new_N893PC_save").click().run()

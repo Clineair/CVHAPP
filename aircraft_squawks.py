@@ -11,20 +11,18 @@ import uuid
 from datetime import datetime, date
 from zoneinfo import ZoneInfo
 
+import squawk_status
+
 PACIFIC = ZoneInfo("America/Los_Angeles")
 
 # N480MT is not on the Annual/100 Hr list. It still gets a squawk sheet.
 AIRCRAFT = ("N480MT", "N480ML", "N893PC")
 
-RISKS = ("Green", "Yellow", "Red")
-RISK_RANK = {"Green": 1, "Yellow": 2, "Red": 3}
-RISK_COLORS = {
-    "Green": "#15803d",
-    "Yellow": "#FFC107",
-    "Red": "#dc2626",
-}
-YELLOW_TEXT = "#111111"
-LIGHT_TEXT = "#ffffff"
+RISKS = squawk_status.LEVELS
+RISK_RANK = dict(squawk_status.RANK)
+RISK_COLORS = dict(squawk_status.LEVEL_COLORS)
+YELLOW_TEXT = squawk_status.TEXT_DARK
+LIGHT_TEXT = squawk_status.TEXT_LIGHT
 
 STATUS_OPEN = "Open"
 STATUS_RESOLVED = "Resolved"
@@ -121,26 +119,21 @@ def open_squawks(records, aircraft=""):
 
 
 def squawk_level(records, aircraft=""):
-    """Highest open risk: Red, else Yellow, else Green. Blank when nothing is open."""
-    best = ""
-    best_rank = 0
-    for record in open_squawks(records, aircraft):
-        risk = _cell(record.get("Risk"))
-        rank = RISK_RANK.get(risk, 0)
-        if rank > best_rank:
-            best = risk
-            best_rank = rank
-    return best
+    """Worst open level: Red, else Yellow, else Blue. Blank when nothing is open."""
+    return squawk_status.worst_level(
+        record.get("Risk") for record in open_squawks(records, aircraft)
+    )
 
 
 def risk_color(level):
-    return RISK_COLORS.get(_cell(level), "")
+    return squawk_status.level_color(level)
 
 
 def risk_text_color(level):
-    if _cell(level) == "Yellow":
-        return YELLOW_TEXT
-    return LIGHT_TEXT
+    color = risk_color(level)
+    if not color:
+        return LIGHT_TEXT
+    return squawk_status.text_color(color)
 
 
 def _require_aircraft(aircraft):
@@ -151,10 +144,10 @@ def _require_aircraft(aircraft):
 
 
 def _require_risk(risk):
-    risk = _cell(risk)
-    if risk not in RISKS:
-        raise ValueError("Pick a risk level: Green, Yellow, or Red.")
-    return risk
+    level = squawk_status.canonical_level(risk)
+    if level not in RISKS:
+        raise ValueError("Pick a risk level: Blue, Yellow, or Red.")
+    return level
 
 
 def _require_person(name, label):
@@ -172,7 +165,7 @@ def _require_description(description):
 
 
 def build_squawk(aircraft, reported_by, squawk_date, description, risk, when=None):
-    """A new open squawk. Risk is one of Green, Yellow, or Red."""
+    """A new open squawk. Risk is Blue, Yellow, or Red. A saved Green is stored as Blue."""
     aircraft = _require_aircraft(aircraft)
     reported_by = _require_person(reported_by, "Reported by")
     description = _require_description(description)
@@ -330,39 +323,14 @@ def load_rows(spreadsheet):
     return records
 
 
-def _css_class(key):
-    sanitized = "".join(ch if (ch.isalnum() or ch in "_-") else "-" for ch in str(key or ""))
-    return "st-key-" + sanitized
-
-
 def button_css(key, background):
     """Color one keyed button. Empty when there is no color to apply."""
-    if not background:
-        return ""
-    text = YELLOW_TEXT if background.lower() == RISK_COLORS["Yellow"].lower() else LIGHT_TEXT
-    prefix = "." + _css_class(key) + " button"
-    selectors = [
-        prefix,
-        prefix + "[kind='primary']",
-        prefix + "[kind='secondary']",
-        prefix + "[data-testid='stBaseButton-primary']",
-        prefix + "[data-testid='stBaseButton-secondary']",
-        prefix + "[data-baseweb='button']",
-    ]
-    return (
-        "<style>"
-        + ",".join(selectors) + "{"
-        + "background-color:" + background + " !important;"
-        + "color:" + text + " !important;"
-        + "border-color:" + background + " !important;}"
-        + prefix + " *{color:" + text + " !important;}"
-        + "</style>"
-    )
+    return squawk_status.button_css(key, background)
 
 
 def home_button_css(records):
-    """CSS for the home Aircraft button. Empty when no squawk is open, so it stays blue."""
-    return button_css(HOME_BUTTON_KEY, risk_color(squawk_level(records)))
+    """CSS for the home Aircraft button. No open squawk is green."""
+    return squawk_status.status_button_css(HOME_BUTTON_KEY, squawk_level(records))
 
 
 def ship_badge(aircraft, records):
@@ -383,7 +351,7 @@ def ship_badge(aircraft, records):
 def _risk_buttons(prefix, selected):
     import streamlit as st
 
-    st.caption("Risk" + (" — " + selected if selected else " — pick Green, Yellow, or Red"))
+    st.caption("Risk" + (" — " + selected if selected else " — pick Blue, Yellow, or Red"))
     css = []
     for risk in RISKS:
         css.append(button_css(prefix + risk, RISK_COLORS[risk]))
