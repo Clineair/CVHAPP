@@ -92,7 +92,14 @@ def button_css(key, background):
     sanitized = "".join(ch if (ch.isalnum() or ch in "_-") else "-" for ch in str(key or ""))
     key_class = ".st-key-" + sanitized
     button = key_class + " button"
+    # Streamlit wraps a keyed button as div.st-key-<key> > div.stButton > button.
     nested = key_class + " .stButton button"
+    # Header row rules use the logo block and a phone media query. They set size
+    # only, but this selector is stronger if one of them also sets a fill.
+    header = (
+        "[data-testid='stMainBlockContainer'] [data-testid='stHorizontalBlock']:has(img) "
+        + nested
+    )
     selectors = [
         button,
         button + "[kind='primary']",
@@ -107,6 +114,13 @@ def button_css(key, background):
         nested + "[data-testid='stBaseButton-primary']",
         nested + "[data-testid='stBaseButton-secondary']",
         nested,
+        header,
+        header + "[kind='primary']",
+        header + "[kind='secondary']",
+        header + "[data-baseweb='button'][kind='primary']",
+        header + "[data-baseweb='button'][kind='secondary']",
+        header + "[data-testid='stBaseButton-primary']",
+        header + "[data-testid='stBaseButton-secondary']",
     ]
     return (
         "<style>"

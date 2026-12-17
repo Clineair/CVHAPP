@@ -48,6 +48,8 @@ _LOCAL_HELPER_MODULES = (
     "batch_sheet",
     "photo_count",
     "sms",
+    "squawk_status",
+    "aircraft_squawks",
     "flight_time",
     "duty_log",
     "inspection_reports",

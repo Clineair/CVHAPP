@@ -80,6 +80,7 @@ class LocalModuleReloadTests(unittest.TestCase):
                 "timesheet_company_mail",
                 "timesheet_pin",
                 "employee_receipts",
+                "page_place",
                 "bnsf_weather",
                 "bnsf_daily_report",
                 "bnsf_notice",
@@ -90,6 +91,8 @@ class LocalModuleReloadTests(unittest.TestCase):
                 "batch_sheet",
                 "photo_count",
                 "sms",
+                "squawk_status",
+                "aircraft_squawks",
                 "flight_time",
                 "duty_log",
                 "inspection_reports",
@@ -114,6 +117,12 @@ class LocalModuleReloadTests(unittest.TestCase):
         self.assertTrue(hasattr(loading_sheet_pdf, "parse_loading_sheet_pdf"))
         self.assertTrue(hasattr(inventory, "on_hand"))
         self.assertTrue(hasattr(batch_sheet, "plan_loads"))
+
+    def test_squawk_modules_reload_in_dependency_order(self):
+        names = self.s["_LOCAL_HELPER_MODULES"]
+        self.assertIn("squawk_status", names)
+        self.assertIn("aircraft_squawks", names)
+        self.assertLess(names.index("squawk_status"), names.index("aircraft_squawks"))
 
     def test_first_sight_records_signature_and_does_not_reload(self):
         path = _write_helper(self.directory, 1)

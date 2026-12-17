@@ -105,3 +105,29 @@ class SquawkStatusTests(unittest.TestCase):
             css.find(".stButton button[data-baseweb='button'][kind='primary']"),
             css.find("{"),
         )
+        # div.st-key-nav_dom > div.stButton > button[data-baseweb][kind=primary]
+        nested = ".st-key-nav_dom .stButton button[data-baseweb='button'][kind='primary']"
+        header = (
+            "[data-testid='stMainBlockContainer'] [data-testid='stHorizontalBlock']:has(img) "
+            + nested
+        )
+        self.assertIn(header, css)
+        self.assertGreater(_specificity(header), _specificity(
+            ".stButton button[data-baseweb='button'][kind='primary']"
+        ))
+        self.assertGreater(_specificity(header), _specificity(
+            "[data-testid='stMainBlockContainer'] [data-testid='stHorizontalBlock']:has(img) .stButton button"
+        ))
+
+
+def _specificity(selector):
+    """(inline, classes/attributes/pseudos, elements) for one selector."""
+    import re
+    classes = len(re.findall(r"\.[A-Za-z_][\w-]*", selector))
+    attributes = len(re.findall(r"\[[^\]]+\]", selector))
+    pseudos = len(re.findall(r":(?!:)[A-Za-z-]+", selector))
+    stripped = re.sub(r"\[[^\]]+\]", "", selector)
+    stripped = re.sub(r"\.[A-Za-z_][\w-]*", "", stripped)
+    stripped = re.sub(r":(?!:)[A-Za-z-]+\([^)]*\)", "", stripped)
+    elements = len(re.findall(r"[A-Za-z][\w-]*", stripped))
+    return (0, classes + attributes + pseudos, elements)
