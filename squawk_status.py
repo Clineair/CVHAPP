@@ -81,19 +81,32 @@ def level_color(level):
 
 
 def button_css(key, background):
-    """Color one keyed Streamlit button. Empty when there is no fill."""
+    """Color one keyed Streamlit button. Empty when there is no fill.
+
+    Selectors are stronger than the app-wide ``.stButton button[data-baseweb="button"][kind="primary"]``
+    rule, so a keyed squawk button keeps green, blue, yellow, or red.
+    """
     if not background:
         return ""
     text = text_color(background)
     sanitized = "".join(ch if (ch.isalnum() or ch in "_-") else "-" for ch in str(key or ""))
-    prefix = ".st-key-" + sanitized + " button"
+    key_class = ".st-key-" + sanitized
+    button = key_class + " button"
+    nested = key_class + " .stButton button"
     selectors = [
-        prefix,
-        prefix + "[kind='primary']",
-        prefix + "[kind='secondary']",
-        prefix + "[data-testid='stBaseButton-primary']",
-        prefix + "[data-testid='stBaseButton-secondary']",
-        prefix + "[data-baseweb='button']",
+        button,
+        button + "[kind='primary']",
+        button + "[kind='secondary']",
+        button + "[data-testid='stBaseButton-primary']",
+        button + "[data-testid='stBaseButton-secondary']",
+        button + "[data-baseweb='button']",
+        button + "[data-baseweb='button'][kind='primary']",
+        button + "[data-baseweb='button'][kind='secondary']",
+        nested + "[data-baseweb='button'][kind='primary']",
+        nested + "[data-baseweb='button'][kind='secondary']",
+        nested + "[data-testid='stBaseButton-primary']",
+        nested + "[data-testid='stBaseButton-secondary']",
+        nested,
     ]
     return (
         "<style>"
@@ -101,7 +114,7 @@ def button_css(key, background):
         + "background-color:" + background + " !important;"
         + "color:" + text + " !important;"
         + "border-color:" + background + " !important;}"
-        + prefix + " *{color:" + text + " !important;}"
+        + button + " *, " + nested + " *{color:" + text + " !important;}"
         + "</style>"
     )
 
