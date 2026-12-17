@@ -48,6 +48,8 @@ _LOCAL_HELPER_MODULES = (
     "batch_sheet",
     "photo_count",
     "sms",
+    "squawk_status",
+    "aircraft_squawks",
     "flight_time",
     "duty_log",
     "inspection_reports",
@@ -353,15 +355,15 @@ st.markdown("""
     .stButton button[data-testid="stBaseButton-tertiary"],
     .stButton button[data-baseweb="button"][kind="tertiary"] { background-color: #DC3545 !important; color: white !important; } /* Red - Emergency */
     .stButton button, .stButton button * { white-space: normal !important; line-height: 1.15; height: auto; min-height: 2.4rem; overflow: visible !important; text-overflow: clip !important; word-break: normal !important; overflow-wrap: normal !important; hyphens: none !important; }
-    /* Blue fill on the BL2 link only. Do not recolor other buttons or link buttons. */
+    /* Green fill on the BL2 link only. Do not recolor other buttons or link buttons. */
     .st-key-nav_blt a,
     .st-key-nav_blt button,
     .st-key-nav_blt a[data-baseweb="button"],
     .st-key-nav_blt button[data-baseweb="button"],
     .st-key-nav_blt a[data-testid="stBaseLinkButton-primary"] {
-        background-color: #1d4ed8 !important;
+        background-color: #15803d !important;
         color: #ffffff !important;
-        border-color: #1d4ed8 !important;
+        border-color: #15803d !important;
         white-space: normal !important;
         line-height: 1.15;
         height: auto;
@@ -380,15 +382,15 @@ st.markdown("""
         overflow-wrap: normal !important;
         hyphens: none !important;
     }
-    /* Same blue and size as the other primary header buttons. */
+    /* Same green and size as the other home buttons. */
     .st-key-nav_crew_map a,
     .st-key-nav_crew_map button,
     .st-key-nav_crew_map a[data-baseweb="button"],
     .st-key-nav_crew_map button[data-baseweb="button"],
     .st-key-nav_crew_map a[data-testid="stBaseLinkButton-primary"] {
-        background-color: #007BFF !important;
+        background-color: #15803d !important;
         color: #ffffff !important;
-        border-color: #007BFF !important;
+        border-color: #15803d !important;
         white-space: normal !important;
         line-height: 1.15;
         height: auto;
@@ -471,6 +473,7 @@ st.markdown("""
     }
 </style>
 """, unsafe_allow_html=True)
+st.markdown(squawk_status.home_nav_button_css(), unsafe_allow_html=True)
 
 # A new session (phone reload, keyboard, or camera) has no current_mode and
 # would open the Pilot calculator. The address still has the page from the
