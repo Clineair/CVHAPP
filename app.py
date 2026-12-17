@@ -23,6 +23,7 @@ import inventory
 import batch_sheet
 import sms
 import aircraft_squawks
+import squawk_status
 import flight_time
 import duty_log
 import inspection_reports
@@ -1214,10 +1215,10 @@ SQUAWK_COLUMNS = [
     "Severity", "Description", "Odometer/Hours", "Status", "Resolved Date",
     "Resolved By", "Notes", "Squawk ID", "Date", "Risk", "Action",
 ]
-SQUAWK_RISKS = ("Green", "Yellow", "Red")
-# Older rows stored Low / Medium / Grounded. Those still color the button.
+SQUAWK_RISKS = squawk_status.LEVELS
+# Older rows stored Low / Medium / Grounded, or Risk "Green". Those still color the button.
 SQUAWK_SEVERITY_RISK = {
-    "Low": "Green",
+    "Low": "Blue",
     "Medium": "Yellow",
     "Grounded-Do not use": "Red",
 }
@@ -1632,11 +1633,11 @@ def is_open_squawk(record):
 
 
 def equipment_squawk_risk(record):
-    """Green, Yellow, or Red. A blank Risk column falls back to the old Severity."""
-    risk = _cell((record or {}).get("Risk"))
-    if risk in SQUAWK_RISKS:
+    """Blue, Yellow, or Red. Saved Green and old Low / Medium / Grounded still map."""
+    risk = squawk_status.canonical_level((record or {}).get("Risk"))
+    if risk:
         return risk
-    return SQUAWK_SEVERITY_RISK.get(_cell((record or {}).get("Severity")), "")
+    return squawk_status.canonical_level((record or {}).get("Severity"))
 
 
 def squawk_identity(record, index=None):
@@ -1676,34 +1677,29 @@ def current_equipment_squawks(records):
 
 
 def equipment_open_squawk_level(records, unit_id=""):
-    """Highest open risk. Blank when nothing is open, so the button stays blue."""
+    """Worst open level. Blank when nothing is open, so the button is green."""
     wanted = _cell(unit_id)
-    best = ""
-    best_rank = 0
+    levels = []
     for record in current_equipment_squawks(records):
         if not is_open_squawk(record):
             continue
         if wanted and _cell(record.get("Unit ID")) != wanted:
             continue
-        risk = equipment_squawk_risk(record)
-        rank = aircraft_squawks.RISK_RANK.get(risk, 0)
-        if rank > best_rank:
-            best = risk
-            best_rank = rank
-    return best
+        levels.append(equipment_squawk_risk(record))
+    return squawk_status.worst_level(levels)
 
 
 def equipment_home_button_css(records):
-    """CSS for nav_equipment. Empty when no squawk is open."""
-    level = equipment_open_squawk_level(records)
-    return aircraft_squawks.button_css("nav_equipment", aircraft_squawks.risk_color(level))
+    """CSS for nav_equipment. No open squawk is green."""
+    return squawk_status.status_button_css("nav_equipment", equipment_open_squawk_level(records))
 
 
 def equipment_squawk_badge(label, level):
-    color = aircraft_squawks.risk_color(level)
+    level = squawk_status.canonical_level(level)
+    color = squawk_status.level_color(level)
     if not color:
         return ""
-    text = aircraft_squawks.risk_text_color(level)
+    text = squawk_status.text_color(color)
     safe = str(label or "").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
     return (
         "<div style='background:" + color + ";color:" + text + ";font-weight:700;"
@@ -2854,8 +2850,9 @@ def build_squawk_record(unit, reported_by, when, category, severity, description
     risk = _cell(risk)
     severity = _cell(severity)
     if risk:
+        risk = squawk_status.canonical_level(risk)
         if risk not in SQUAWK_RISKS:
-            raise ValueError("Pick a risk level: Green, Yellow, or Red.")
+            raise ValueError("Pick a risk level: Blue, Yellow, or Red.")
         severity = SQUAWK_RISK_SEVERITY[risk]
     elif severity not in SQUAWK_SEVERITIES:
         raise ValueError("Select a squawk severity")
@@ -2899,6 +2896,10 @@ def _follow_up_squawk(current, when, action):
     row["Squawk ID"] = squawk_identity(current)
     row["Timestamp"] = when.strftime("%Y-%m-%d %H:%M:%S")
     row["Action"] = action
+    stored = equipment_squawk_risk(current)
+    if stored:
+        row["Risk"] = stored
+        row["Severity"] = SQUAWK_RISK_SEVERITY.get(stored, row.get("Severity", ""))
     return row
 
 
@@ -2906,9 +2907,9 @@ def change_equipment_squawk_risk(current, risk, when=None, spreadsheet=None):
     """Append a row with a new risk. Newest row wins."""
     if not is_open_squawk(current):
         raise ValueError("That squawk is already closed.")
-    risk = _cell(risk)
+    risk = squawk_status.canonical_level(risk)
     if risk not in SQUAWK_RISKS:
-        raise ValueError("Pick a risk level: Green, Yellow, or Red.")
+        raise ValueError("Pick a risk level: Blue, Yellow, or Red.")
     when = when or datetime.now(ZoneInfo("America/Los_Angeles"))
     row = _follow_up_squawk(current, when, "Risk")
     row["Risk"] = risk
@@ -13756,10 +13757,10 @@ def _show_ifta_summary(unit_id, trips, fuel, today):
 
 
 def _equipment_risk_buttons(prefix, selected):
-    st.caption("Risk" + (" — " + selected if selected else " — pick Green, Yellow, or Red"))
+    st.caption("Risk" + (" — " + selected if selected else " — pick Blue, Yellow, or Red"))
     css = []
     for risk in SQUAWK_RISKS:
-        css.append(aircraft_squawks.button_css(prefix + risk, aircraft_squawks.RISK_COLORS[risk]))
+        css.append(squawk_status.button_css(prefix + risk, squawk_status.LEVEL_COLORS[risk]))
     st.markdown("".join(css), unsafe_allow_html=True)
     for risk in SQUAWK_RISKS:
         label = ("● " + risk) if selected == risk else risk
@@ -13816,7 +13817,7 @@ def show_equipment_squawk_menu(units, squawks, spreadsheet):
             st.markdown("**Change risk**")
             for risk in SQUAWK_RISKS:
                 st.markdown(
-                    aircraft_squawks.button_css(squawk_id + "_risk_" + risk, aircraft_squawks.RISK_COLORS[risk]),
+                    squawk_status.button_css(squawk_id + "_risk_" + risk, squawk_status.LEVEL_COLORS[risk]),
                     unsafe_allow_html=True,
                 )
                 if st.button(risk, key=squawk_id + "_risk_" + risk, use_container_width=True):

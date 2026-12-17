@@ -152,7 +152,8 @@ def _exec_equipment_helpers():
     import timesheet_company_mail
     import timesheet_pin
     import aircraft_squawks
-    scope = {"datetime": datetime, "date": date, "dt_time": dt_time, "timedelta": timedelta, "ZoneInfo": ZoneInfo, "uuid": uuid, "timesheet_mail": timesheet_mail, "timesheet_company_mail": timesheet_company_mail, "timesheet_pin": timesheet_pin, "aircraft_squawks": aircraft_squawks, "__file__": str(APP)}
+    import squawk_status
+    scope = {"datetime": datetime, "date": date, "dt_time": dt_time, "timedelta": timedelta, "ZoneInfo": ZoneInfo, "uuid": uuid, "timesheet_mail": timesheet_mail, "timesheet_company_mail": timesheet_company_mail, "timesheet_pin": timesheet_pin, "aircraft_squawks": aircraft_squawks, "squawk_status": squawk_status, "__file__": str(APP)}
     exec(compile(ast.Module(body=nodes, type_ignores=[]), str(APP), "exec"), scope)
     return scope
 
@@ -3451,13 +3452,16 @@ class FakeSheetBehaviorTests(unittest.TestCase):
         self.assertIn("Risk", header)
         self.assertEqual(header[:len(legacy)], legacy)
         rows = self.s["load_squawk_records"](self.book)
-        self.assertEqual(self.s["equipment_squawk_risk"](rows[0]), "Green")
+        self.assertEqual(self.s["equipment_squawk_risk"](rows[0]), "Blue")
         self.assertEqual(self.s["equipment_squawk_risk"](rows[1]), "Red")
         self.assertEqual(self.s["equipment_open_squawk_level"](rows), "Red")
         css = self.s["equipment_home_button_css"](rows)
         self.assertIn("st-key-nav_equipment", css)
         self.assertIn("#dc2626", css)
-        self.assertEqual(self.s["equipment_home_button_css"]([]), "")
+        clear = self.s["equipment_home_button_css"]([])
+        self.assertIn("st-key-nav_equipment", clear)
+        self.assertIn("#15803d", clear)
+        self.assertNotIn("#dc2626", clear)
         changed = self.s["change_equipment_squawk_risk"](
             rows[1], "Yellow", _pacific("2026-11-10 09:30:00"), self.book,
         )
@@ -3468,7 +3472,7 @@ class FakeSheetBehaviorTests(unittest.TestCase):
         self.assertEqual(heli3["Risk"], "Yellow")
         self.assertEqual(heli3["Squawk ID"], changed["Squawk ID"])
         self.assertEqual(self.s["equipment_open_squawk_level"](loaded), "Yellow")
-        self.assertEqual(self.s["equipment_open_squawk_level"](loaded, "Heli2"), "Green")
+        self.assertEqual(self.s["equipment_open_squawk_level"](loaded, "Heli2"), "Blue")
 
     def test_resolve_requires_name(self):
         self.s["ensure_squawks_worksheet"](self.book)
@@ -4968,7 +4972,7 @@ class HeaderAndEquipmentPageTests(unittest.TestCase):
         self.assertEqual(action_labels[0:1], ["INFO"])
         self.assertEqual(action_labels[1:3], ["INFO", "IFTA"])
         self.assertEqual(action_labels[3:4], ["INFO"])
-        self.assertTrue(any(b.label == "Green" for b in at.button))
+        self.assertTrue(any(b.label == "Blue" for b in at.button))
         self.assertTrue(any(b.label == "Yellow" for b in at.button))
         self.assertTrue(any(b.label == "Red" for b in at.button))
         names = [m.value for m in at.markdown if m.value and m.value.startswith("**") and m.value.endswith("**")]
@@ -5001,7 +5005,7 @@ class HeaderAndEquipmentPageTests(unittest.TestCase):
         at.selectbox(key="eq_new_unit").select("Heli1").run()
         next(s for s in at.selectbox if s.label == "Reported by").select("Ronald A Cline").run()
         next(t for t in at.text_area if t.label == "Description").set_value("Oil leak at filter housing").run()
-        at.button(key="eq_new_risk_Green").click().run()
+        at.button(key="eq_new_risk_Blue").click().run()
         at.button(key="eq_new_save").click().run()
         self.assertFalse(list(at.exception))
         self.assertTrue(any("Saved squawk" in (s.value or "") for s in at.success))
@@ -5019,7 +5023,7 @@ class HeaderAndEquipmentPageTests(unittest.TestCase):
         self.assertIn(".st-key-info_btn_Heli1", md)
         self.assertIn(".st-key-info_btn_Heli2", md)
         self.assertIn(".st-key-info_btn_FS-Truck", md)
-        self.assertIn("#15803d", md)
+        self.assertIn("#1d4ed8", md)
         self.assertIn("#FFC107", md)
         self.assertIn("#dc2626", md)
         # Official seed leaves info blank; Tonnage Applies Yes on Heli2 still counts as no entry.
