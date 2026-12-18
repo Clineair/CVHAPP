@@ -1442,6 +1442,7 @@ TIME_OFF_STATUS_ACTIVE = "Active"
 TIME_OFF_STATUS_CANCELLED = "Cancelled"
 TIME_OFF_ACTION_CREATE = "Create"
 TIME_OFF_ACTION_CANCEL = "Cancel"
+TIME_OFF_ACTION_EDIT = "Edit"
 TIME_OFF_MAX_PAST_DAYS = 730
 TIME_OFF_MAX_FUTURE_DAYS = 730
 TIME_OFF_MAX_SPAN_DAYS = 180
@@ -5195,6 +5196,61 @@ def build_time_off_cancel_record(record, when=None):
     return cancelled
 
 
+def build_time_off_edit_record(
+    original,
+    employee,
+    kind,
+    start_date,
+    end_date=None,
+    start_time=None,
+    end_time=None,
+    notes="",
+    project=None,
+    holiday_name=None,
+    when=None,
+    today=None,
+    existing=None,
+):
+    """Append-only update for one active Entry ID.
+
+    The new row keeps that Entry ID, stays Active, and uses Action Edit.
+    Duplicate checks skip this Entry ID, so the entry can keep its own
+    identity or change any field. Another active entry with the same
+    identity still blocks the save. A cancelled entry cannot be edited.
+    """
+    if not original or not time_off_entry_id(original):
+        raise ValueError("Nothing to edit")
+    entry_id = time_off_entry_id(original)
+    source = original
+    if existing is not None:
+        latest = latest_time_off_record(existing, entry_id)
+        if latest is not None:
+            source = latest
+    if not time_off_is_active(source):
+        raise ValueError("This time off is already cancelled")
+    record = build_time_off_record(
+        employee,
+        kind,
+        start_date,
+        end_date=end_date,
+        start_time=start_time,
+        end_time=end_time,
+        notes=notes,
+        project=project,
+        holiday_name=holiday_name,
+        when=when,
+        entry_id=entry_id,
+        today=today,
+        existing=None,
+    )
+    record["Action"] = TIME_OFF_ACTION_EDIT
+    if existing is not None and time_off_duplicate_active(
+        existing, record, ignore_entry_id=entry_id
+    ):
+        raise ValueError("This time off is already listed")
+    return record
+
+
 def save_time_off_record(record, spreadsheet=None):
     ws, _created = ensure_time_off_worksheet(spreadsheet or _gsheets_spreadsheet())
     header = [_cell(c) for c in sheet_row_values(ws, 1)]
@@ -5203,6 +5259,169 @@ def save_time_off_record(record, spreadsheet=None):
     ws.append_row([str(record.get(c, "")) for c in header], value_input_option="RAW")
     clear_sheet_records_cache(TIME_OFF_SHEET_TITLE, spreadsheet=spreadsheet)
     return "Google Sheets (Time Off)"
+
+
+def time_off_edit_form_prefix(entry_id):
+    return "to_edit_" + _cell(entry_id) + "_"
+
+
+def _show_time_off_note_input(prefix, kind):
+    """Note field shared by the create form and the inline edit form.
+
+    Project notes, including Other and WSFW, are shown to the whole team.
+    Every other type keeps the private-note label.
+    """
+    if kind == TIME_OFF_TYPE_PROJECT:
+        note_kwargs = {}
+        if _cell(st.session_state.get(prefix + "project")) == "Other":
+            note_kwargs["placeholder"] = "VERTICON"
+        st.text_input(
+            "Note (shown on the calendar for the whole team)",
+            key=prefix + "notes",
+            **note_kwargs,
+        )
+        st.caption("Everyone who opens the calendar can see this note.")
+    else:
+        st.text_input(
+            "Note (optional — do not include medical or other sensitive details)",
+            key=prefix + "notes",
+        )
+
+
+def seed_time_off_edit_form(record, today=None):
+    """Prefill the inline editor from the latest active row for this Entry ID."""
+    prefix = time_off_edit_form_prefix(time_off_entry_id(record))
+    kind = _cell((record or {}).get("Type")) or TIME_OFF_TYPE_FULL
+    if kind not in TIME_OFF_TYPES:
+        kind = TIME_OFF_TYPE_FULL
+    today = today or datetime.now(ZoneInfo("America/Los_Angeles")).date()
+    start = time_off_start_date(record) or today
+    end = time_off_end_date(record) or start
+    project = _cell((record or {}).get("Project"))
+    if project not in TIME_OFF_PROJECTS:
+        project = TIME_OFF_PROJECTS[0]
+    start_t = parse_time_off_time((record or {}).get("Start Time")) or dt_time(8, 0)
+    end_t = parse_time_off_time((record or {}).get("End Time")) or dt_time(12, 0)
+    st.session_state[prefix + "employee"] = _cell((record or {}).get("Employee"))
+    st.session_state[prefix + "type"] = kind
+    st.session_state[prefix + "type_applied"] = kind
+    st.session_state[prefix + "project"] = project
+    st.session_state[prefix + "holiday_name"] = _cell((record or {}).get("Holiday Name"))
+    st.session_state[prefix + "notes"] = _cell((record or {}).get("Notes"))
+    st.session_state[prefix + "start"] = start
+    st.session_state[prefix + "end"] = end
+    st.session_state[prefix + "start_time"] = start_t
+    st.session_state[prefix + "end_time"] = end_t
+
+
+def _show_time_off_edit_fields(prefix):
+    """Entry fields for an open edit. Session state is seeded before this runs."""
+    kind = _cell(st.session_state.get(prefix + "type")) or TIME_OFF_TYPE_FULL
+    applied_key = prefix + "type_applied"
+    applied = st.session_state.get(applied_key)
+    employee_key = prefix + "employee"
+    if kind == TIME_OFF_TYPE_HOLIDAY and applied != TIME_OFF_TYPE_HOLIDAY:
+        st.session_state[employee_key] = TIME_OFF_ALL_EMPLOYEES
+    elif kind != TIME_OFF_TYPE_HOLIDAY and applied == TIME_OFF_TYPE_HOLIDAY:
+        if st.session_state.get(employee_key) == TIME_OFF_ALL_EMPLOYEES:
+            st.session_state[employee_key] = ""
+    ranged_types = (TIME_OFF_TYPE_VACATION, TIME_OFF_TYPE_HOLIDAY, TIME_OFF_TYPE_PROJECT)
+    if kind in ranged_types and applied not in ranged_types and applied not in (None, ""):
+        st.session_state[prefix + "end"] = st.session_state.get(prefix + "start")
+    st.session_state[applied_key] = kind
+    if kind == TIME_OFF_TYPE_HOLIDAY:
+        employee_options = [TIME_OFF_ALL_EMPLOYEES] + list(EMPLOYEES)
+    else:
+        employee_options = [""] + list(EMPLOYEES)
+    if st.session_state.get(employee_key) not in employee_options:
+        st.session_state[employee_key] = employee_options[0]
+    st.selectbox("Employee", employee_options, key=employee_key)
+    st.selectbox("Type", list(TIME_OFF_TYPES), key=prefix + "type")
+    kind = _cell(st.session_state.get(prefix + "type")) or TIME_OFF_TYPE_FULL
+    if kind == TIME_OFF_TYPE_PROJECT:
+        project_key = prefix + "project"
+        if st.session_state.get(project_key) not in TIME_OFF_PROJECTS:
+            st.session_state[project_key] = TIME_OFF_PROJECTS[0]
+        st.selectbox("Project", list(TIME_OFF_PROJECTS), key=project_key)
+    if kind == TIME_OFF_TYPE_HOLIDAY:
+        if prefix + "holiday_name" not in st.session_state:
+            st.session_state[prefix + "holiday_name"] = ""
+        st.text_input("Holiday name", placeholder="Thanksgiving", key=prefix + "holiday_name")
+        st.caption(
+            "Choose All employees to list one company-wide day off. "
+            "A single day uses the same start and end date."
+        )
+    ranged = kind in ranged_types
+    if prefix + "start" not in st.session_state:
+        st.session_state[prefix + "start"] = datetime.now(ZoneInfo("America/Los_Angeles")).date()
+    if prefix + "end" not in st.session_state:
+        st.session_state[prefix + "end"] = st.session_state.get(prefix + "start")
+    if ranged:
+        st.date_input("Start Date", format="MM/DD/YYYY", key=prefix + "start")
+        st.date_input("End Date", format="MM/DD/YYYY", key=prefix + "end")
+    else:
+        st.date_input("Date", format="MM/DD/YYYY", key=prefix + "start")
+    if kind == TIME_OFF_TYPE_PARTIAL:
+        if prefix + "start_time" not in st.session_state:
+            st.session_state[prefix + "start_time"] = dt_time(8, 0)
+        if prefix + "end_time" not in st.session_state:
+            st.session_state[prefix + "end_time"] = dt_time(12, 0)
+        st.time_input("Start Time (Pacific)", key=prefix + "start_time")
+        st.time_input("End Time (Pacific)", key=prefix + "end_time")
+        st.caption("Partial-day times are Pacific Time and must be on the same date, with the end after the start.")
+    _show_time_off_note_input(prefix, kind)
+    return kind, ranged
+
+
+def _show_time_off_edit_form(record, today):
+    """Inline editor under one agenda row. Save appends; Cancel leaves the sheet alone."""
+    entry_id = time_off_entry_id(record)
+    prefix = time_off_edit_form_prefix(entry_id)
+    with st.container(border=True):
+        st.caption("Edit this entry. Saving adds a new history row and keeps the earlier one.")
+        kind, ranged = _show_time_off_edit_fields(prefix)
+        save_col, discard_col = st.columns(2)
+        with save_col:
+            save_clicked = st.button(
+                "Save changes",
+                type="primary",
+                key=prefix + "save",
+                use_container_width=True,
+            )
+        with discard_col:
+            discard_clicked = st.button(
+                "Cancel",
+                key=prefix + "discard",
+                use_container_width=True,
+            )
+        if discard_clicked:
+            st.session_state.time_off_editing = None
+            st.rerun()
+        if save_clicked:
+            try:
+                latest = load_time_off_records_readonly()
+                current = latest_time_off_record(latest, entry_id) or record
+                edited = build_time_off_edit_record(
+                    current,
+                    st.session_state.get(prefix + "employee", ""),
+                    st.session_state.get(prefix + "type", ""),
+                    st.session_state.get(prefix + "start"),
+                    end_date=st.session_state.get(prefix + "end") if ranged else None,
+                    start_time=st.session_state.get(prefix + "start_time") if kind == TIME_OFF_TYPE_PARTIAL else None,
+                    end_time=st.session_state.get(prefix + "end_time") if kind == TIME_OFF_TYPE_PARTIAL else None,
+                    notes=st.session_state.get(prefix + "notes", ""),
+                    project=st.session_state.get(prefix + "project") if kind == TIME_OFF_TYPE_PROJECT else "",
+                    holiday_name=st.session_state.get(prefix + "holiday_name") if kind == TIME_OFF_TYPE_HOLIDAY else "",
+                    existing=latest,
+                    today=today,
+                )
+                save_time_off_record(edited)
+            except Exception as exc:
+                st.error("Could not save time off: " + str(exc))
+            else:
+                st.session_state.time_off_editing = None
+                st.session_state.time_off_saved = "Saved the calendar changes."
+                st.rerun()
 
 
 def show_time_off_calendar_page():
@@ -5280,7 +5499,10 @@ def show_time_off_calendar_page():
 
     st.markdown("---")
     st.subheader("Agenda")
-    st.caption("Time off that falls in this month. Cancel keeps a history row instead of deleting.")
+    st.caption(
+        "Time off that falls in this month. Edit and cancel keep a history row "
+        "instead of rewriting or deleting the old one."
+    )
     month_rows = time_off_for_month(records, year, month, employee=employee_filter) if load_ok else []
     if not load_ok:
         pass
@@ -5291,6 +5513,7 @@ def show_time_off_calendar_page():
             entry_id = time_off_entry_id(record)
             st.markdown("**" + time_off_summary_text(record) + "**")
             pending = _cell(st.session_state.get("time_off_confirm_cancel"))
+            editing = _cell(st.session_state.get("time_off_editing"))
             if pending == entry_id:
                 st.warning(
                     "Cancel this listed request? It will be marked cancelled and kept in history, not deleted."
@@ -5304,16 +5527,29 @@ def show_time_off_calendar_page():
                             st.error("Could not cancel: " + str(exc))
                         else:
                             st.session_state.time_off_confirm_cancel = None
+                            if editing == entry_id:
+                                st.session_state.time_off_editing = None
                             st.session_state.time_off_saved = "Cancelled the listed request."
                             st.rerun()
                 with c2:
                     if st.button("Never mind", key="time_off_never_" + entry_id, use_container_width=True):
                         st.session_state.time_off_confirm_cancel = None
                         st.rerun()
+            elif editing == entry_id:
+                _show_time_off_edit_form(record, today)
             else:
-                if st.button("Cancel request", key="time_off_cancel_" + entry_id, use_container_width=True):
-                    st.session_state.time_off_confirm_cancel = entry_id
-                    st.rerun()
+                # Side by side on a desktop. Streamlit stacks these columns on a phone.
+                edit_col, cancel_col = st.columns(2)
+                with edit_col:
+                    if st.button("Edit", key="time_off_edit_" + entry_id, use_container_width=True):
+                        st.session_state.time_off_editing = entry_id
+                        st.session_state.time_off_confirm_cancel = None
+                        seed_time_off_edit_form(record, today=today)
+                        st.rerun()
+                with cancel_col:
+                    if st.button("Cancel request", key="time_off_cancel_" + entry_id, use_container_width=True):
+                        st.session_state.time_off_confirm_cancel = entry_id
+                        st.rerun()
 
     if load_ok:
         cancelled = [
@@ -5374,18 +5610,7 @@ def show_time_off_calendar_page():
             st.time_input("Start Time (Pacific)", value=dt_time(8, 0), key=prefix + "start_time")
             st.time_input("End Time (Pacific)", value=dt_time(12, 0), key=prefix + "end_time")
             st.caption("Partial-day times are Pacific Time and must be on the same date, with the end after the start.")
-        if kind == TIME_OFF_TYPE_PROJECT:
-            note_label = "Note (shown on the calendar for the whole team)"
-            note_kwargs = {}
-            if _cell(st.session_state.get(prefix + "project")) == "Other":
-                note_kwargs["placeholder"] = "VERTICON"
-            st.text_input(note_label, key=prefix + "notes", **note_kwargs)
-            st.caption("Everyone who opens the calendar can see this note.")
-        else:
-            st.text_input(
-                "Note (optional — do not include medical or other sensitive details)",
-                key=prefix + "notes",
-            )
+        _show_time_off_note_input(prefix, kind)
         if st.button("Save request", type="primary", key=prefix + "save", use_container_width=True):
             try:
                 latest = load_time_off_records_readonly()

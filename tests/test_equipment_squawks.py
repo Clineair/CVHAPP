@@ -23,7 +23,7 @@ def _exec_equipment_helpers():
         "OFFICIAL_EQUIPMENT_NAMES", "REGISTRATION_EXPIRE_COL", "ANNUAL_MAINT_COL",
         "TONNAGE_APPLIES_COL", "TONNAGE_EXPIRE_COL", "TONNAGE_DEFAULT_UNITS", "DATE_STATUS_COLORS", "EQUIPMENT_BUTTON_YELLOW", "EQUIPMENT_BUTTON_DARK_TEXT", "EQUIPMENT_BUTTON_LIGHT_TEXT",
         "IFTA_UNITS", "DRIVERS", "EMPLOYEES", "MAPS_LOCATION_SHARE_URL", "MAPS_SHARE_MY_LOCATION_LABEL", "MAPS_SHARE_MY_LOCATION_CAPTION", "MAPS_CREW_MAP_LABEL", "MAPS_CREW_MAP_CAPTION", "MAPS_START_SHARING_PROMPT", "MAPS_STOP_SHARING_PROMPT", "MAPS_STOP_SHARING_LABEL", "MAPS_STOP_SHARING_CAPTION", "TIMESHEET_LOCATION_UNAVAILABLE", "TIMESHEET_LOCATION_KINDS", "IFTA_TRIPS_SHEET_TITLE", "IFTA_FUEL_SHEET_TITLE", "IFTA_TRIPS_COLUMNS", "IFTA_FUEL_COLUMNS", "IFTA_RECEIPT_COLUMN", "IFTA_DEFAULT_JURISDICTION", "IFTA_JURISDICTIONS",
-        "DOM_AIRCRAFT", "DOM_ACTION_ANNUAL", "DOM_ACTION_SYSTEM_MAINT", "SYSTEM_MAINT_SHEET_TITLE", "SYSTEM_MAINT_COLUMNS", "YEARLY_ITEMS_SHEET_TITLE", "YEARLY_ITEMS_COLUMNS", "YEARLY_ITEM_GROUPS", "WSDA_INSPECTION_GROUP", "WSDA_INSPECTION_TITLE", "WSDA_INSPECTION_FOOTER", "WSDA_INSPECTION_PDF_NAME", "WSDA_AIRCRAFT", "WSDA_INSPECTION_SECTIONS", "TIME_OFF_SHEET_TITLE", "TIME_OFF_COLUMNS", "TIME_OFF_TYPES", "TIME_OFF_TYPE_FULL", "TIME_OFF_TYPE_PARTIAL", "TIME_OFF_TYPE_VACATION", "TIME_OFF_TYPE_PROJECT", "TIME_OFF_TYPE_HOLIDAY", "TIME_OFF_ALL_EMPLOYEES", "TIME_OFF_PROJECTS", "TIME_OFF_SHARED_NOTE_TYPES", "TIME_OFF_STATUS_ACTIVE", "TIME_OFF_STATUS_CANCELLED", "TIME_OFF_ACTION_CREATE", "TIME_OFF_ACTION_CANCEL", "TIME_OFF_MAX_PAST_DAYS", "TIME_OFF_MAX_FUTURE_DAYS", "TIME_OFF_MAX_SPAN_DAYS", "TIMESHEET_EMPLOYEES", "TIMESHEET_SHEET_TITLE", "TIMESHEET_SAVE_WEEK_REMINDER", "TIMESHEET_WEEK_NOT_SAVED", "TIMESHEET_DAYS", "TIMESHEET_DAY_FIELDS", "TIMESHEET_WORKED_HOUR_FIELDS", "TIMESHEET_TOTAL_HOUR_ROWS", "TIMESHEET_LEAVE_FIELDS", "TIMESHEET_LEAVE_HOURS_MAX", "TIMESHEET_EMAIL_TO", "TIMESHEET_IRS_BUSINESS_MILEAGE_RATES", "TIMESHEET_IRS_MILEAGE_RATES_START", "TIMESHEET_IRS_MILEAGE_RATES_END", "TIMESHEET_IRS_MILEAGE_SOURCE_URL", "TIMESHEET_MILEAGE_SHEET_TITLE", "TIMESHEET_MILEAGE_COLUMNS", "TIMESHEET_MILEAGE_SOURCE_IRS", "TIMESHEET_MILEAGE_SOURCE_COMPANY", "TIMESHEET_MILEAGE_SOURCE_SAVED",
+        "DOM_AIRCRAFT", "DOM_ACTION_ANNUAL", "DOM_ACTION_SYSTEM_MAINT", "SYSTEM_MAINT_SHEET_TITLE", "SYSTEM_MAINT_COLUMNS", "YEARLY_ITEMS_SHEET_TITLE", "YEARLY_ITEMS_COLUMNS", "YEARLY_ITEM_GROUPS", "WSDA_INSPECTION_GROUP", "WSDA_INSPECTION_TITLE", "WSDA_INSPECTION_FOOTER", "WSDA_INSPECTION_PDF_NAME", "WSDA_AIRCRAFT", "WSDA_INSPECTION_SECTIONS", "TIME_OFF_SHEET_TITLE", "TIME_OFF_COLUMNS", "TIME_OFF_TYPES", "TIME_OFF_TYPE_FULL", "TIME_OFF_TYPE_PARTIAL", "TIME_OFF_TYPE_VACATION", "TIME_OFF_TYPE_PROJECT", "TIME_OFF_TYPE_HOLIDAY", "TIME_OFF_ALL_EMPLOYEES", "TIME_OFF_PROJECTS", "TIME_OFF_SHARED_NOTE_TYPES", "TIME_OFF_STATUS_ACTIVE", "TIME_OFF_STATUS_CANCELLED", "TIME_OFF_ACTION_CREATE", "TIME_OFF_ACTION_CANCEL", "TIME_OFF_ACTION_EDIT", "TIME_OFF_MAX_PAST_DAYS", "TIME_OFF_MAX_FUTURE_DAYS", "TIME_OFF_MAX_SPAN_DAYS", "TIMESHEET_EMPLOYEES", "TIMESHEET_SHEET_TITLE", "TIMESHEET_SAVE_WEEK_REMINDER", "TIMESHEET_WEEK_NOT_SAVED", "TIMESHEET_DAYS", "TIMESHEET_DAY_FIELDS", "TIMESHEET_WORKED_HOUR_FIELDS", "TIMESHEET_TOTAL_HOUR_ROWS", "TIMESHEET_LEAVE_FIELDS", "TIMESHEET_LEAVE_HOURS_MAX", "TIMESHEET_EMAIL_TO", "TIMESHEET_IRS_BUSINESS_MILEAGE_RATES", "TIMESHEET_IRS_MILEAGE_RATES_START", "TIMESHEET_IRS_MILEAGE_RATES_END", "TIMESHEET_IRS_MILEAGE_SOURCE_URL", "TIMESHEET_MILEAGE_SHEET_TITLE", "TIMESHEET_MILEAGE_COLUMNS", "TIMESHEET_MILEAGE_SOURCE_IRS", "TIMESHEET_MILEAGE_SOURCE_COMPANY", "TIMESHEET_MILEAGE_SOURCE_SAVED",
         "ANTHONY_TIMESHEET_EMPLOYEE", "ANTHONY_TIMESHEET_SHEET_TITLE", "ANTHONY_TIMESHEET_TEMPLATE", "ANTHONY_TIMESHEET_DAYS", "ANTHONY_TIMESHEET_DAY_FIELDS", "ANTHONY_TIMESHEET_GRID_ROWS", "ANTHONY_TIMESHEET_WEEK_ROWS", "ANTHONY_TIMESHEET_NUMERIC_FIELDS", "ANTHONY_TIMESHEET_DISPLAY_LABELS", "ANTHONY_TIMESHEET_PDF_HEADER_FONT", "ANTHONY_TIMESHEET_PDF_VALUE_FONT", "ANTHONY_TIMESHEET_PDF_LEGEND_FONT", "ANTHONY_TIMESHEET_PDF_INITIALS_FONT", "ANTHONY_TIMESHEET_XLSX_HEADER_FONT", "ANTHONY_TIMESHEET_XLSX_VALUE_FONT", "ANTHONY_TIMESHEET_SCREEN_LABEL_PX",
         "TIMESHEET_AUTH_REQUIRED_KEYS", "TIMESHEET_AUTH_SHARED_KEYS", "TIMESHEET_AUTH_PROVIDER_KEYS",
         "TIMESHEET_GOOGLE_ISSUERS", "TIMESHEET_MICROSOFT_ISSUER_PREFIXES", "TIMESHEET_EMPLOYEE_EMAILS_SECTION",
@@ -138,7 +138,7 @@ def _exec_equipment_helpers():
         "_append_time_off_header_column", "ensure_time_off_project_column",
         "ensure_time_off_holiday_name_column", "ensure_time_off_worksheet",
         "load_time_off_records", "load_time_off_records_readonly",
-        "build_time_off_record", "build_time_off_cancel_record", "save_time_off_record",
+        "build_time_off_record", "build_time_off_cancel_record", "build_time_off_edit_record", "save_time_off_record",
     }
     nodes = [n for n in TREE.body if
              (isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id in names for t in n.targets))
@@ -2650,6 +2650,208 @@ class PlaceholderAndLogicTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "already cancelled"):
             s["build_time_off_cancel_record"](cancelled)
 
+    def test_time_off_edit_appends_history_and_ignores_its_own_entry(self):
+        import re
+        from datetime import date, time, datetime
+        from zoneinfo import ZoneInfo
+        s = self.s
+        self.assertEqual(s["TIME_OFF_ACTION_EDIT"], "Edit")
+        today = date(2026, 11, 10)
+        created_at = datetime(2026, 11, 10, 9, 0, tzinfo=ZoneInfo("America/Los_Angeles"))
+        edited_at = datetime(2026, 11, 10, 15, 30, tzinfo=ZoneInfo("America/Los_Angeles"))
+        partial = s["build_time_off_record"](
+            "Gary Grant", "Partial day", date(2026, 11, 12),
+            start_time=time(9, 0), end_time=time(13, 0),
+            notes="sick", when=created_at, entry_id="TO-EDIT-1", today=today,
+        )
+        other = s["build_time_off_record"](
+            "Robert Rackley", "Project", date(2026, 11, 17),
+            project="Other", notes="VERTICON",
+            when=created_at, entry_id="TO-EDIT-OTHER", today=today,
+        )
+        full = s["build_time_off_record"](
+            "Ron Cline", "Full day off", date(2026, 11, 20),
+            notes="Family event", when=created_at, entry_id="TO-EDIT-FULL", today=today,
+        )
+        self.assertTrue(s["time_off_duplicate_active"]([partial], partial))
+        self.assertFalse(s["time_off_duplicate_active"]([partial], partial, ignore_entry_id="TO-EDIT-1"))
+        with self.assertRaisesRegex(ValueError, "already listed"):
+            s["build_time_off_record"](
+                "Gary Grant", "Partial day", date(2026, 11, 12),
+                start_time=time(9, 0), end_time=time(13, 0),
+                notes="different note", when=edited_at, entry_id="TO-EDIT-1",
+                today=today, existing=[partial],
+            )
+
+        same = s["build_time_off_edit_record"](
+            partial, "Gary Grant", "Partial day", date(2026, 11, 12),
+            start_time=time(9, 0), end_time=time(13, 0),
+            notes="still sick", when=edited_at, today=today, existing=[partial, other],
+        )
+        self.assertEqual(same["Entry ID"], "TO-EDIT-1")
+        self.assertEqual(same["Action"], "Edit")
+        self.assertEqual(same["Status"], "Active")
+        self.assertEqual(same["Notes"], "still sick")
+        self.assertNotEqual(same["Timestamp"], partial["Timestamp"])
+
+        with self.assertRaisesRegex(ValueError, "already listed"):
+            s["build_time_off_edit_record"](
+                partial, "Robert Rackley", "Project", date(2026, 11, 17),
+                project="Other", notes="VERTICON",
+                when=edited_at, today=today, existing=[partial, other],
+            )
+        with self.assertRaisesRegex(ValueError, "Nothing to edit"):
+            s["build_time_off_edit_record"]({}, "Gary Grant", "Full day off", today, today=today)
+        cancelled = s["build_time_off_cancel_record"](partial, when=edited_at)
+        with self.assertRaisesRegex(ValueError, "already cancelled"):
+            s["build_time_off_edit_record"](
+                cancelled, "Gary Grant", "Full day off", date(2026, 11, 12),
+                when=edited_at, today=today, existing=[partial, cancelled],
+            )
+
+        project = s["build_time_off_edit_record"](
+            partial, "Anthony Root", "Project", date(2026, 11, 13),
+            end_date=date(2026, 11, 13), project="Other", notes="  VERTICON  ",
+            when=edited_at, today=today, existing=[partial, other, full],
+        )
+        self.assertEqual(project["Entry ID"], "TO-EDIT-1")
+        self.assertEqual(project["Action"], "Edit")
+        self.assertEqual(project["Employee"], "Anthony Root")
+        self.assertEqual(project["Type"], "Project")
+        self.assertEqual(project["Project"], "Other")
+        self.assertEqual(project["Holiday Name"], "")
+        self.assertEqual(project["Start Time"], "")
+        self.assertEqual(project["End Time"], "")
+        self.assertEqual(project["Notes"], "VERTICON")
+        self.assertEqual(project["Start Date"], "2026-11-13")
+        self.assertEqual(project["End Date"], "2026-11-13")
+        rows = [partial, other, full, project]
+        latest = s["latest_time_off_record"](rows, "TO-EDIT-1")
+        self.assertEqual(latest["Type"], "Project")
+        self.assertEqual(
+            [r["Entry ID"] for r in s["active_time_off_records"](rows) if r["Entry ID"] == "TO-EDIT-1"],
+            ["TO-EDIT-1"],
+        )
+        self.assertEqual(len([r for r in rows if r["Entry ID"] == "TO-EDIT-1"]), 2)
+        self.assertEqual(s["time_off_for_date"](rows, date(2026, 11, 12)), [])
+        self.assertEqual(
+            [r["Employee"] for r in s["time_off_for_date"](rows, date(2026, 11, 13))],
+            ["Anthony Root"],
+        )
+        grid = s["time_off_month_grid_markup"](2026, 11, rows, today=today)
+        day13 = re.findall(r"<span class='daynum'>13</span>(.*?)</td>", grid)
+        self.assertEqual(len(day13), 1)
+        self.assertIn("Anthony R. — Other", day13[0])
+        self.assertIn("<span class='toff-note'>VERTICON</span>", day13[0])
+        self.assertNotIn("sick", day13[0])
+        day12 = re.findall(r"<span class='daynum'>12</span>(.*?)</td>", grid)
+        self.assertNotIn("Gary G.", day12[0])
+        self.assertNotIn("sick", day12[0])
+        self.assertIn(
+            "Anthony Root — Project – Other — 11/13/2026 — VERTICON",
+            s["time_off_summary_text"](latest),
+        )
+        self.assertNotIn("sick", s["time_off_summary_text"](latest))
+
+        moved = s["build_time_off_edit_record"](
+            project, "Gary Grant", "Partial day", date(2026, 11, 18),
+            start_time=time(10, 0), end_time=time(14, 30),
+            notes="late start", when=datetime(2026, 11, 10, 16, 0), today=today, existing=rows,
+        )
+        self.assertEqual(moved["Project"], "")
+        self.assertEqual(moved["Start Time"], "10:00")
+        self.assertEqual(moved["End Time"], "14:30")
+        self.assertEqual(moved["Notes"], "late start")
+        moved_rows = rows + [moved]
+        moved_grid = s["time_off_month_grid_markup"](2026, 11, moved_rows, today=today)
+        day18 = re.findall(r"<span class='daynum'>18</span>(.*?)</td>", moved_grid)
+        self.assertIn("10:00 AM–2:30 PM", day18[0])
+        self.assertNotIn("late start", day18[0])
+        self.assertNotIn("toff-note", day18[0])
+        self.assertNotIn("VERTICON", re.findall(r"<span class='daynum'>13</span>(.*?)</td>", moved_grid)[0])
+        self.assertIn("late start", s["time_off_summary_text"](s["latest_time_off_record"](moved_rows, "TO-EDIT-1")))
+
+        vacation = s["build_time_off_edit_record"](
+            moved, "Skylar Fingerle", "Vacation", date(2026, 11, 24),
+            end_date=date(2026, 11, 26), notes="family trip",
+            when=datetime(2026, 11, 10, 17, 0), today=today, existing=moved_rows,
+        )
+        self.assertEqual(vacation["Type"], "Vacation")
+        self.assertEqual(vacation["Start Time"], "")
+        self.assertEqual(vacation["Project"], "")
+        vac_rows = moved_rows + [vacation]
+        vac_grid = s["time_off_month_grid_markup"](2026, 11, vac_rows, today=today)
+        for day_num in (24, 25, 26):
+            body = re.findall(r"<span class='daynum'>" + str(day_num) + r"</span>(.*?)</td>", vac_grid)[0]
+            self.assertIn("Vacation", body)
+            self.assertNotIn("family trip", body)
+            self.assertNotIn("toff-note", body)
+        self.assertIn("family trip", s["time_off_summary_text"](vacation))
+
+        holiday = s["build_time_off_edit_record"](
+            vacation, "All employees", "Company Holiday", date(2026, 11, 26),
+            end_date=date(2026, 11, 26), holiday_name="Thanksgiving", notes="shop closed",
+            when=datetime(2026, 11, 10, 18, 0), today=today, existing=vac_rows,
+        )
+        self.assertEqual(holiday["Employee"], "All employees")
+        self.assertEqual(holiday["Holiday Name"], "Thanksgiving")
+        self.assertEqual(holiday["Project"], "")
+        self.assertEqual(holiday["Notes"], "shop closed")
+        hol_rows = vac_rows + [holiday]
+        hol_grid = s["time_off_month_grid_markup"](2026, 11, hol_rows, today=today)
+        day26 = re.findall(r"<span class='daynum'>26</span>(.*?)</td>", hol_grid)[0]
+        self.assertIn("CVH Holiday – Thanksgiving", day26)
+        self.assertNotIn("shop closed", day26)
+        self.assertNotIn("family trip", day26)
+        self.assertIn("shop closed", s["time_off_summary_text"](holiday))
+        self.assertEqual(
+            [r["Entry ID"] for r in s["time_off_for_date"](hol_rows, date(2026, 11, 26), employee="Ron Cline")],
+            ["TO-EDIT-1"],
+        )
+
+        full_again = s["build_time_off_edit_record"](
+            holiday, "Ron Cline", "Full day off", date(2026, 11, 21),
+            notes="Dr appt", when=datetime(2026, 11, 10, 19, 0), today=today,
+            existing=hol_rows + [full],
+        )
+        self.assertEqual(full_again["Holiday Name"], "")
+        self.assertEqual(full_again["Type"], "Full day off")
+        self.assertEqual(full_again["Start Date"], "2026-11-21")
+        with self.assertRaisesRegex(ValueError, "already listed"):
+            s["build_time_off_edit_record"](
+                full_again, "Ron Cline", "Full day off", date(2026, 11, 20),
+                notes="Dr appt", when=datetime(2026, 11, 10, 19, 30), today=today,
+                existing=hol_rows + [full, full_again],
+            )
+        wsfw = s["build_time_off_edit_record"](
+            full_again, "Carl Mulvaney", "Project", date(2026, 11, 18),
+            end_date=date(2026, 11, 19), project="WSFW", notes="Moses Lake",
+            when=datetime(2026, 11, 10, 20, 0), today=today, existing=hol_rows + [full],
+        )
+        wsfw_grid = s["time_off_month_grid_markup"](2026, 11, hol_rows + [full, wsfw], today=today)
+        for day_num in (18, 19):
+            body = re.findall(r"<span class='daynum'>" + str(day_num) + r"</span>(.*?)</td>", wsfw_grid)[0]
+            self.assertIn("Carl M. — WSFW", body)
+            self.assertIn("<span class='toff-note'>Moses Lake</span>", body)
+        day20 = re.findall(r"<span class='daynum'>20</span>(.*?)</td>", wsfw_grid)[0]
+        self.assertIn("Ron C.", day20)
+        self.assertNotIn("Dr appt", day20)
+        self.assertNotIn("Family event", day20)
+        self.assertNotIn("toff-note", day20)
+
+        final_rows = [partial, project, moved, vacation, holiday, wsfw]
+        self.assertEqual(s["latest_time_off_record"](final_rows, "TO-EDIT-1")["Project"], "WSFW")
+        self.assertEqual(s["current_time_off_records"](final_rows)[0]["Entry ID"], "TO-EDIT-1")
+        cancelled_edit = s["build_time_off_cancel_record"](wsfw, when=datetime(2026, 11, 11, 8, 0))
+        self.assertEqual(cancelled_edit["Entry ID"], "TO-EDIT-1")
+        self.assertEqual(cancelled_edit["Action"], "Cancel")
+        self.assertEqual(cancelled_edit["Project"], "WSFW")
+        self.assertEqual(cancelled_edit["Notes"], "Moses Lake")
+        after_cancel = final_rows + [cancelled_edit]
+        self.assertEqual(s["active_time_off_records"](after_cancel), [])
+        self.assertEqual(len([r for r in after_cancel if r["Entry ID"] == "TO-EDIT-1"]), 7)
+        self.assertIn("Moses Lake", s["time_off_summary_text"](s["latest_time_off_record"](after_cancel, "TO-EDIT-1")))
+
     def test_project_notes_show_on_the_calendar_for_every_viewer(self):
         import inspect
         import re
@@ -4684,6 +4886,72 @@ class FakeSheetBehaviorTests(unittest.TestCase):
         self.assertNotIn("Yearly Items", self.book.sheets)
         self._assert_frat_untouched()
 
+    def test_time_off_edit_appends_a_new_active_row_for_the_same_entry(self):
+        from datetime import date, time, datetime
+        from zoneinfo import ZoneInfo
+        s = self.s
+        today = date(2026, 11, 10)
+        created = datetime(2026, 11, 10, 9, 0, tzinfo=ZoneInfo("America/Los_Angeles"))
+        edited = datetime(2026, 11, 10, 15, 0, tzinfo=ZoneInfo("America/Los_Angeles"))
+        original = s["build_time_off_record"](
+            "Gary Grant", "Partial day", date(2026, 11, 12),
+            start_time=time(9, 0), end_time=time(13, 0),
+            notes="sick", when=created, entry_id="TO-EDIT-SHEET", today=today,
+        )
+        s["save_time_off_record"](original, self.book)
+        loaded = s["load_time_off_records_readonly"](self.book)
+        updated = s["build_time_off_edit_record"](
+            loaded[0], "Gary Grant", "Project", date(2026, 11, 12),
+            project="Other", notes="VERTICON",
+            when=edited, today=today, existing=loaded,
+        )
+        s["save_time_off_record"](updated, self.book)
+        ws = self.book.sheets["Time Off"]
+        header = ws.rows[0]
+        self.assertEqual(header, s["TIME_OFF_COLUMNS"])
+        self.assertEqual(len(ws.rows), 3)
+        self.assertEqual(ws.rows[1][header.index("Action")], "Create")
+        self.assertEqual(ws.rows[1][header.index("Type")], "Partial day")
+        self.assertEqual(ws.rows[1][header.index("Notes")], "sick")
+        self.assertEqual(ws.rows[1][header.index("Start Time")], "09:00")
+        self.assertEqual(ws.rows[2][header.index("Action")], "Edit")
+        self.assertEqual(ws.rows[2][header.index("Status")], "Active")
+        self.assertEqual(ws.rows[2][header.index("Entry ID")], "TO-EDIT-SHEET")
+        self.assertEqual(ws.rows[2][header.index("Type")], "Project")
+        self.assertEqual(ws.rows[2][header.index("Project")], "Other")
+        self.assertEqual(ws.rows[2][header.index("Holiday Name")], "")
+        self.assertEqual(ws.rows[2][header.index("Notes")], "VERTICON")
+        self.assertEqual(ws.rows[2][header.index("Start Time")], "")
+        self.assertEqual(ws.rows[2][header.index("End Time")], "")
+        again = s["load_time_off_records_readonly"](self.book)
+        latest = s["latest_time_off_record"](again, "TO-EDIT-SHEET")
+        self.assertEqual(latest["Type"], "Project")
+        self.assertEqual(len(s["active_time_off_records"](again)), 1)
+        note_only = s["build_time_off_edit_record"](
+            latest, "Gary Grant", "Project", date(2026, 11, 12),
+            project="Other", notes="Heli-Expo",
+            when=datetime(2026, 11, 10, 16, 0, tzinfo=ZoneInfo("America/Los_Angeles")),
+            today=today, existing=again,
+        )
+        s["save_time_off_record"](note_only, self.book)
+        self.assertEqual(len(ws.rows), 4)
+        self.assertEqual(ws.rows[3][header.index("Notes")], "Heli-Expo")
+        self.assertEqual(ws.rows[3][header.index("Entry ID")], "TO-EDIT-SHEET")
+        other = s["build_time_off_record"](
+            "Robert Rackley", "Project", date(2026, 11, 18),
+            project="BNSF", when=created, entry_id="TO-OTHER", today=today,
+        )
+        s["save_time_off_record"](other, self.book)
+        fresh = s["load_time_off_records_readonly"](self.book)
+        with self.assertRaisesRegex(ValueError, "already listed"):
+            s["build_time_off_edit_record"](
+                note_only, "Robert Rackley", "Project", date(2026, 11, 18),
+                project="BNSF", when=edited, today=today, existing=fresh,
+            )
+        self.assertEqual(len(ws.rows), 5)
+        self.assertEqual(s["latest_time_off_record"](fresh, "TO-EDIT-SHEET")["Notes"], "Heli-Expo")
+        self._assert_frat_untouched()
+
     def test_time_off_ensure_does_not_alter_an_existing_custom_header(self):
         ws = self.book.add_worksheet("Time Off", 20, 12)
         custom = list(self.s["TIME_OFF_COLUMNS"]) + ["Extra"]
@@ -6458,6 +6726,247 @@ class HeaderAndEquipmentPageTests(unittest.TestCase):
         at.button(key="nav_employees").click().run()
         self.assertTrue(any(t.value == "Employees" for t in at.title))
         self.assertFalse(list(at.exception))
+
+    def test_employees_calendar_edits_an_entry_in_place(self):
+        import re
+        from datetime import date, time
+        from streamlit.testing.v1 import AppTest
+
+        at = AppTest.from_string(equipment_offline_app(), default_timeout=60).run()
+
+        def show_november_2026():
+            for _ in range(24):
+                if any(t.value == "November 2026" for t in at.subheader):
+                    return
+                at.button(key="time_off_prev").click().run()
+            self.assertTrue(any(t.value == "November 2026" for t in at.subheader))
+
+        def one(collection, key):
+            matches = [item for item in collection if item.key == key]
+            self.assertEqual(len(matches), 1, key)
+            return matches[0]
+
+        def day_body(markup, day_num):
+            bodies = re.findall(
+                r"<span class='daynum'>" + str(day_num) + r"</span>(.*?)</td>",
+                markup,
+            )
+            self.assertEqual(len(bodies), 1, day_num)
+            return bodies[0]
+
+        at.button(key="nav_employees").click().run()
+        at.button(key="employees_calendar").click().run()
+        self.assertFalse(list(at.exception))
+        show_november_2026()
+        next(s for s in at.selectbox if s.label == "Employee").select("Gary Grant")
+        next(s for s in at.selectbox if s.label == "Type").select("Partial day").run()
+        next(d for d in at.date_input if d.label == "Date").set_value(date(2026, 11, 12))
+        next(t for t in at.time_input if "Start Time" in (t.label or "")).set_value(time(9, 0))
+        next(t for t in at.time_input if "End Time" in (t.label or "")).set_value(time(13, 0))
+        next(t for t in at.text_input if "do not include medical" in (t.label or "").lower()).set_value("sick")
+        next(b for b in at.button if b.label == "Save request").click().run()
+        self.assertFalse(list(at.exception))
+        book = at.session_state["_workbook"]
+        header = book.sheets["Time Off"].rows[0]
+        created = book.sheets["Time Off"].rows[1]
+        entry_id = created[header.index("Entry ID")]
+        prefix = "to_edit_" + entry_id + "_"
+        self.assertEqual(created[header.index("Action")], "Create")
+        self.assertTrue(any(b.label == "Edit" and b.key == "time_off_edit_" + entry_id for b in at.button))
+        self.assertTrue(any(b.label == "Cancel request" and b.key == "time_off_cancel_" + entry_id for b in at.button))
+        edit_at = next(i for i, b in enumerate(at.button) if b.key == "time_off_edit_" + entry_id)
+        cancel_at = next(i for i, b in enumerate(at.button) if b.key == "time_off_cancel_" + entry_id)
+        self.assertLess(edit_at, cancel_at)
+
+        at.button(key="time_off_edit_" + entry_id).click().run()
+        self.assertFalse(list(at.exception))
+        self.assertEqual(one(at.selectbox, prefix + "employee").value, "Gary Grant")
+        self.assertEqual(one(at.selectbox, prefix + "type").value, "Partial day")
+        self.assertEqual(one(at.date_input, prefix + "start").value, date(2026, 11, 12))
+        self.assertEqual(one(at.date_input, prefix + "start").label, "Date")
+        self.assertEqual(one(at.time_input, prefix + "start_time").value, time(9, 0))
+        self.assertEqual(one(at.time_input, prefix + "end_time").value, time(13, 0))
+        note = one(at.text_input, prefix + "notes")
+        self.assertEqual(note.value, "sick")
+        self.assertIn("do not include medical", note.label)
+        self.assertNotIn("shown on the calendar", note.label)
+        captions = [c.value or "" for c in at.caption]
+        self.assertFalse(any("Everyone who opens the calendar can see this note." in c for c in captions))
+        self.assertTrue(any(b.label == "Save changes" for b in at.button))
+        self.assertTrue(any(b.label == "Cancel" for b in at.button))
+
+        one(at.selectbox, prefix + "type").select("Project").run()
+        self.assertFalse(list(at.exception))
+        self.assertEqual(list(one(at.selectbox, prefix + "project").options), ["BNSF", "Forestry", "WSFW", "West", "Basin", "Other"])
+        self.assertEqual(one(at.date_input, prefix + "start").label, "Start Date")
+        self.assertEqual(one(at.date_input, prefix + "end").label, "End Date")
+        self.assertEqual(one(at.date_input, prefix + "start").proto.format, "MM/DD/YYYY")
+        self.assertFalse(any((t.key or "").startswith(prefix) and "Start Time" in (t.label or "") for t in at.time_input))
+        note = one(at.text_input, prefix + "notes")
+        self.assertIn("shown on the calendar", note.label)
+        self.assertEqual(note.value, "sick")
+        captions = [c.value or "" for c in at.caption]
+        self.assertTrue(any("Everyone who opens the calendar can see this note." in c for c in captions))
+
+        one(at.selectbox, prefix + "type").select("Company Holiday").run()
+        self.assertFalse(list(at.exception))
+        self.assertEqual(one(at.selectbox, prefix + "employee").value, "All employees")
+        self.assertEqual(one(at.text_input, prefix + "holiday_name").label, "Holiday name")
+        self.assertIn("do not include medical", one(at.text_input, prefix + "notes").label)
+        self.assertFalse(any(s.key == prefix + "project" for s in at.selectbox))
+
+        one(at.selectbox, prefix + "type").select("Vacation").run()
+        self.assertEqual(one(at.date_input, prefix + "start").label, "Start Date")
+        self.assertEqual(one(at.date_input, prefix + "end").label, "End Date")
+        self.assertIn("do not include medical", one(at.text_input, prefix + "notes").label)
+        self.assertFalse(any("Everyone who opens the calendar can see this note." in (c.value or "") for c in at.caption))
+
+        next(b for b in at.button if b.label == "Cancel").click().run()
+        self.assertFalse(list(at.exception))
+        self.assertFalse(any(b.label == "Save changes" for b in at.button))
+        self.assertFalse(any(b.label == "Cancel" for b in at.button))
+        self.assertEqual(len(book.sheets["Time Off"].rows), 2)
+        md = " ".join(m.value or "" for m in at.markdown)
+        self.assertIn("Gary Grant — Partial day — 11/12/2026, 9:00 AM–1:00 PM PT — sick", md)
+        self.assertNotIn("sick", day_body(md, 12))
+        self.assertNotIn("toff-note", day_body(md, 12))
+
+        at.button(key="time_off_edit_" + entry_id).click().run()
+        self.assertEqual(one(at.selectbox, prefix + "type").value, "Partial day")
+        self.assertEqual(one(at.selectbox, prefix + "employee").value, "Gary Grant")
+        self.assertEqual(one(at.date_input, prefix + "start").value, date(2026, 11, 12))
+        self.assertEqual(one(at.time_input, prefix + "start_time").value, time(9, 0))
+        self.assertEqual(one(at.text_input, prefix + "notes").value, "sick")
+        one(at.date_input, prefix + "start").set_value(date(2026, 11, 13))
+        one(at.time_input, prefix + "start_time").set_value(time(10, 0))
+        one(at.time_input, prefix + "end_time").set_value(time(14, 30))
+        one(at.text_input, prefix + "notes").set_value("late start")
+        one(at.button, prefix + "save").click().run()
+        self.assertFalse(list(at.exception))
+        self.assertTrue(any("Saved the calendar changes." in (s.value or "") for s in at.success))
+        self.assertEqual(len(book.sheets["Time Off"].rows), 3)
+        self.assertEqual(book.sheets["Time Off"].rows[1][header.index("Action")], "Create")
+        self.assertEqual(book.sheets["Time Off"].rows[1][header.index("Notes")], "sick")
+        edited = book.sheets["Time Off"].rows[2]
+        self.assertEqual(edited[header.index("Action")], "Edit")
+        self.assertEqual(edited[header.index("Status")], "Active")
+        self.assertEqual(edited[header.index("Entry ID")], entry_id)
+        self.assertEqual(edited[header.index("Type")], "Partial day")
+        self.assertEqual(edited[header.index("Start Date")], "2026-11-13")
+        self.assertEqual(edited[header.index("End Date")], "2026-11-13")
+        self.assertEqual(edited[header.index("Start Time")], "10:00")
+        self.assertEqual(edited[header.index("End Time")], "14:30")
+        self.assertEqual(edited[header.index("Notes")], "late start")
+        md = " ".join(m.value or "" for m in at.markdown)
+        self.assertIn("Gary Grant — Partial day — 11/13/2026, 10:00 AM–2:30 PM PT — late start", md)
+        self.assertNotIn("sick", md)
+        self.assertNotIn("Gary G.", day_body(md, 12))
+        self.assertIn("10:00 AM–2:30 PM", day_body(md, 13))
+        self.assertNotIn("late start", day_body(md, 13))
+        self.assertNotIn("toff-note", day_body(md, 13))
+
+        at.button(key="time_off_edit_" + entry_id).click().run()
+        one(at.selectbox, prefix + "type").select("Project").run()
+        one(at.selectbox, prefix + "project").select("Other")
+        one(at.text_input, prefix + "notes").set_value("VERTICON")
+        self.assertEqual(one(at.date_input, prefix + "start").value, date(2026, 11, 13))
+        self.assertEqual(one(at.date_input, prefix + "end").value, date(2026, 11, 13))
+        one(at.button, prefix + "save").click().run()
+        self.assertFalse(list(at.exception))
+        self.assertEqual(len(book.sheets["Time Off"].rows), 4)
+        project_row = book.sheets["Time Off"].rows[3]
+        self.assertEqual(project_row[header.index("Action")], "Edit")
+        self.assertEqual(project_row[header.index("Entry ID")], entry_id)
+        self.assertEqual(project_row[header.index("Type")], "Project")
+        self.assertEqual(project_row[header.index("Project")], "Other")
+        self.assertEqual(project_row[header.index("Notes")], "VERTICON")
+        self.assertEqual(project_row[header.index("Start Time")], "")
+        self.assertEqual(project_row[header.index("End Time")], "")
+        self.assertEqual(project_row[header.index("Employee")], "Gary Grant")
+        md = " ".join(m.value or "" for m in at.markdown)
+        self.assertIn("Gary Grant — Project – Other — 11/13/2026 — VERTICON", md)
+        self.assertIn("Gary G. — Other", day_body(md, 13))
+        self.assertIn("<span class='toff-note'>VERTICON</span>", day_body(md, 13))
+        self.assertNotIn("10:00 AM", day_body(md, 13))
+        self.assertNotIn("late start", md)
+
+        at.button(key="time_off_edit_" + entry_id).click().run()
+        one(at.selectbox, prefix + "employee").select("Anthony Root")
+        one(at.button, prefix + "save").click().run()
+        self.assertFalse(list(at.exception))
+        self.assertEqual(book.sheets["Time Off"].rows[-1][header.index("Employee")], "Anthony Root")
+        self.assertEqual(book.sheets["Time Off"].rows[-1][header.index("Entry ID")], entry_id)
+        md = " ".join(m.value or "" for m in at.markdown)
+        self.assertIn("Anthony R. — Other", day_body(md, 13))
+        self.assertIn("<span class='toff-note'>VERTICON</span>", day_body(md, 13))
+        self.assertNotIn("Gary G.", day_body(md, 13))
+
+        next(s for s in at.selectbox if s.label == "Type").select("Project").run()
+        next(s for s in at.selectbox if s.label == "Employee").select("Robert Rackley")
+        next(s for s in at.selectbox if s.label == "Project").select("BNSF")
+        next(d for d in at.date_input if d.label == "Start Date").set_value(date(2026, 11, 18))
+        next(d for d in at.date_input if d.label == "End Date").set_value(date(2026, 11, 18))
+        rows_before = len(book.sheets["Time Off"].rows)
+        next(b for b in at.button if b.label == "Save request").click().run()
+        self.assertFalse(list(at.exception))
+        self.assertEqual(len(book.sheets["Time Off"].rows), rows_before + 1)
+        robert_id = book.sheets["Time Off"].rows[-1][header.index("Entry ID")]
+        self.assertNotEqual(robert_id, entry_id)
+
+        at.button(key="time_off_edit_" + entry_id).click().run()
+        one(at.selectbox, prefix + "employee").select("Robert Rackley")
+        one(at.selectbox, prefix + "project").select("BNSF")
+        one(at.date_input, prefix + "start").set_value(date(2026, 11, 18))
+        one(at.date_input, prefix + "end").set_value(date(2026, 11, 18))
+        one(at.text_input, prefix + "notes").set_value("")
+        rows_before = len(book.sheets["Time Off"].rows)
+        one(at.button, prefix + "save").click().run()
+        self.assertTrue(any("already listed" in (e.value or "") for e in at.error))
+        self.assertEqual(len(book.sheets["Time Off"].rows), rows_before)
+        self.assertTrue(any(b.label == "Save changes" for b in at.button))
+        md = " ".join(m.value or "" for m in at.markdown)
+        self.assertIn("Anthony R. — Other", day_body(md, 13))
+        self.assertIn("<span class='toff-note'>VERTICON</span>", day_body(md, 13))
+
+        one(at.selectbox, prefix + "employee").select("Anthony Root")
+        one(at.selectbox, prefix + "project").select("Other")
+        one(at.date_input, prefix + "start").set_value(date(2026, 11, 13))
+        one(at.date_input, prefix + "end").set_value(date(2026, 11, 13))
+        one(at.text_input, prefix + "notes").set_value("Heli-Expo")
+        one(at.button, prefix + "save").click().run()
+        self.assertFalse(list(at.exception))
+        self.assertFalse(list(at.error))
+        self.assertEqual(book.sheets["Time Off"].rows[-1][header.index("Entry ID")], entry_id)
+        self.assertEqual(book.sheets["Time Off"].rows[-1][header.index("Action")], "Edit")
+        self.assertEqual(book.sheets["Time Off"].rows[-1][header.index("Notes")], "Heli-Expo")
+        self.assertEqual(book.sheets["Time Off"].rows[-1][header.index("Employee")], "Anthony Root")
+        md = " ".join(m.value or "" for m in at.markdown)
+        self.assertIn("<span class='toff-note'>Heli-Expo</span>", day_body(md, 13))
+        self.assertNotIn("VERTICON", day_body(md, 13))
+        self.assertIn("Robert R. — BNSF", day_body(md, 18))
+        self.assertNotIn("toff-note", day_body(md, 18))
+
+        self.assertEqual(len([b for b in at.button if b.label == "Edit"]), 2)
+        at.button(key="time_off_cancel_" + entry_id).click().run()
+        self.assertTrue(any("kept in history" in (w.value or "") for w in at.warning))
+        self.assertFalse(any(b.key == "time_off_edit_" + entry_id for b in at.button))
+        next(b for b in at.button if b.label == "Confirm cancel").click().run()
+        self.assertFalse(list(at.exception))
+        self.assertEqual(book.sheets["Time Off"].rows[-1][header.index("Action")], "Cancel")
+        self.assertEqual(book.sheets["Time Off"].rows[-1][header.index("Status")], "Cancelled")
+        self.assertEqual(book.sheets["Time Off"].rows[-1][header.index("Entry ID")], entry_id)
+        self.assertEqual(book.sheets["Time Off"].rows[-1][header.index("Notes")], "Heli-Expo")
+        self.assertEqual(book.sheets["Time Off"].rows[1][header.index("Action")], "Create")
+        self.assertEqual(book.sheets["Time Off"].rows[1][header.index("Type")], "Partial day")
+        md = " ".join(m.value or "" for m in at.markdown)
+        self.assertNotIn("Heli-Expo", day_body(md, 13))
+        self.assertNotIn("Anthony R.", day_body(md, 13))
+        self.assertIn("Heli-Expo", md)
+        self.assertIn("Cancelled", md)
+        self.assertIn("Robert R. — BNSF", day_body(md, 18))
+        self.assertTrue(any(b.key == "time_off_edit_" + robert_id for b in at.button))
+        self.assertFalse(any(b.key == "time_off_edit_" + entry_id for b in at.button))
+        self.assertEqual(set(book.sheets), {"Sheet1", "Time Off"})
 
     def test_employee_timesheet_saves_exports_and_email_stays_disabled(self):
         from datetime import date
