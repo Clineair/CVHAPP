@@ -97,6 +97,7 @@ class LocalModuleReloadTests(unittest.TestCase):
                 "duty_log",
                 "inspection_reports",
                 "rest_log",
+                "vacation_balance",
             ),
         )
         import employee_receipts

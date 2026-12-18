@@ -6456,7 +6456,7 @@ class HeaderAndEquipmentPageTests(unittest.TestCase):
         self.assertEqual(len(book.sheets["Time Off"].rows), 5)
         self.assertEqual(book.sheets["Time Off"].rows[-1][book.sheets["Time Off"].rows[0].index("Status")], "Cancelled")
         self.assertEqual(book.sheets["Time Off"].rows[-1][book.sheets["Time Off"].rows[0].index("Action")], "Cancel")
-        self.assertEqual(set(book.sheets), {"Sheet1", "Time Off"})
+        self.assertEqual(set(book.sheets), {"Sheet1", "Time Off", "Vacation Balances"})
 
         # Validation: partial end before start
         next(s for s in at.selectbox if s.label == "Employee").select("Anthony Root")
@@ -6495,7 +6495,7 @@ class HeaderAndEquipmentPageTests(unittest.TestCase):
         md = " ".join(m.value or "" for m in at.markdown)
         self.assertIn("Barry M. — BNSF", md)
         self.assertIn("Barry Markham — Project – BNSF — 11/16/2026", md)
-        self.assertEqual(set(book.sheets), {"Sheet1", "Time Off"})
+        self.assertEqual(set(book.sheets), {"Sheet1", "Time Off", "Vacation Balances"})
 
         next(s for s in at.selectbox if s.label == "Type").select("Project").run()
         fresh_start = next(d for d in at.date_input if d.label == "Start Date")

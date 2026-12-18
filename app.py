@@ -28,6 +28,7 @@ import flight_time
 import duty_log
 import inspection_reports
 import rest_log
+import vacation_balance
 from zoneinfo import ZoneInfo
 
 # Helper modules Streamlit can keep stale in sys.modules after a git deploy.
@@ -54,6 +55,7 @@ _LOCAL_HELPER_MODULES = (
     "duty_log",
     "inspection_reports",
     "rest_log",
+    "vacation_balance",
 )
 _LOCAL_MODULE_SIGNATURE_CACHE = "_cvhapp_local_module_signatures"
 
@@ -5261,8 +5263,115 @@ def save_time_off_record(record, spreadsheet=None):
     return "Google Sheets (Time Off)"
 
 
+def save_listed_time_off(record, spreadsheet=None):
+    """Save one calendar row. The first Vacation write seeds Vacation Balances.
+
+    Viewing the calendar stays read-only. A missing balances tab keeps using
+    the built-in allowances until a Vacation request is saved.
+    """
+    if _cell((record or {}).get("Type")) == TIME_OFF_TYPE_VACATION:
+        try:
+            ensure_vacation_balances_worksheet(
+                spreadsheet if spreadsheet is not None else _gsheets_spreadsheet()
+            )
+        except Exception:
+            pass
+    return save_time_off_record(record, spreadsheet=spreadsheet)
+
+
 def time_off_edit_form_prefix(entry_id):
     return "to_edit_" + _cell(entry_id) + "_"
+
+
+def ensure_vacation_balances_worksheet(spreadsheet):
+    """Create and seed Vacation Balances when the tab is missing.
+
+    An existing Employee header is left alone, so a number Ron or Patti
+    already edited is not replaced. Notes may sit above that header.
+    """
+    title = vacation_balance.SHEET_TITLE
+    ws, created, skip = begin_ensure_worksheet(spreadsheet, title)
+    if skip:
+        return ws, created
+    ws = _worksheet_or_none(spreadsheet, title)
+    created = False
+    if ws is None:
+        ws = spreadsheet.add_worksheet(title=title, rows=40, cols=6)
+        for row in vacation_balance.seed_rows():
+            ws.append_row(row, value_input_option="RAW")
+        created = True
+    else:
+        try:
+            values = sheet_all_values(ws)
+        except Exception:
+            values = None
+        # A failed read must not append a second copy of the defaults.
+        if values is not None:
+            for row in vacation_balance.seed_rows_if_needed(values):
+                ws.append_row(row, value_input_option="RAW")
+                created = True
+    finish_ensure_worksheet(spreadsheet, title, ws)
+    return ws, created
+
+
+def load_vacation_balance_allowances_readonly(spreadsheet=None):
+    """Read Vacation Balances. A missing or unreadable tab uses the built-in defaults."""
+    try:
+        ss = spreadsheet if spreadsheet is not None else _gsheets_spreadsheet()
+        ws = _worksheet_or_none(ss, vacation_balance.SHEET_TITLE)
+        if ws is None:
+            return vacation_balance.default_allowances()
+        return vacation_balance.allowances_from_sheet_values(sheet_all_values(ws))
+    except Exception:
+        return vacation_balance.default_allowances()
+
+
+def show_vacation_balance_banner(employee, today=None):
+    """Compact remaining-days callout at the top of one employee's time sheet."""
+    employee = _cell(employee)
+    if employee not in list(EMPLOYEES):
+        return
+    today = today or datetime.now(ZoneInfo("America/Los_Angeles")).date()
+    try:
+        records = load_time_off_records_readonly()
+        allowances = load_vacation_balance_allowances_readonly()
+        banner = vacation_balance.timesheet_banner(employee, allowances, records, today)
+    except Exception:
+        st.caption("Vacation balance could not be loaded.")
+        return
+    if banner["over"]:
+        st.warning(banner["text"])
+    else:
+        st.info(banner["text"])
+
+
+def _show_vacation_day_balance_preview(employee, start, end, records, ignore_entry_id=None):
+    """Remaining days, days this range uses, and the balance after saving.
+
+    Shown on the Add and Edit forms when the type is Vacation. The shared
+    month grid does not show balances. A request past the allowance warns
+    and the Save button stays available.
+    """
+    employee = _cell(employee)
+    if employee not in list(EMPLOYEES):
+        return
+    try:
+        allowances = load_vacation_balance_allowances_readonly()
+        preview = vacation_balance.form_preview(
+            employee,
+            allowances,
+            records or [],
+            start,
+            end,
+            ignore_entry_id=ignore_entry_id,
+        )
+    except Exception:
+        st.caption("Vacation balance could not be calculated.")
+        return
+    if preview["lines"]:
+        st.info("\n".join(preview["lines"]))
+    if preview["warning"]:
+        st.warning(preview["warning"])
 
 
 def _show_time_off_note_input(prefix, kind):
@@ -5373,13 +5482,21 @@ def _show_time_off_edit_fields(prefix):
     return kind, ranged
 
 
-def _show_time_off_edit_form(record, today):
+def _show_time_off_edit_form(record, today, records=None):
     """Inline editor under one agenda row. Save appends; Cancel leaves the sheet alone."""
     entry_id = time_off_entry_id(record)
     prefix = time_off_edit_form_prefix(entry_id)
     with st.container(border=True):
         st.caption("Edit this entry. Saving adds a new history row and keeps the earlier one.")
         kind, ranged = _show_time_off_edit_fields(prefix)
+        if kind == TIME_OFF_TYPE_VACATION:
+            _show_vacation_day_balance_preview(
+                st.session_state.get(prefix + "employee", ""),
+                st.session_state.get(prefix + "start"),
+                st.session_state.get(prefix + "end"),
+                records,
+                ignore_entry_id=entry_id,
+            )
         save_col, discard_col = st.columns(2)
         with save_col:
             save_clicked = st.button(
@@ -5415,7 +5532,7 @@ def _show_time_off_edit_form(record, today):
                     existing=latest,
                     today=today,
                 )
-                save_time_off_record(edited)
+                save_listed_time_off(edited)
             except Exception as exc:
                 st.error("Could not save time off: " + str(exc))
             else:
@@ -5522,7 +5639,7 @@ def show_time_off_calendar_page():
                 with c1:
                     if st.button("Confirm cancel", key="time_off_confirm_" + entry_id, use_container_width=True):
                         try:
-                            save_time_off_record(build_time_off_cancel_record(record))
+                            save_listed_time_off(build_time_off_cancel_record(record))
                         except Exception as exc:
                             st.error("Could not cancel: " + str(exc))
                         else:
@@ -5536,7 +5653,7 @@ def show_time_off_calendar_page():
                         st.session_state.time_off_confirm_cancel = None
                         st.rerun()
             elif editing == entry_id:
-                _show_time_off_edit_form(record, today)
+                _show_time_off_edit_form(record, today, records=records)
             else:
                 # Side by side on a desktop. Streamlit stacks these columns on a phone.
                 edit_col, cancel_col = st.columns(2)
@@ -5611,6 +5728,16 @@ def show_time_off_calendar_page():
             st.time_input("End Time (Pacific)", value=dt_time(12, 0), key=prefix + "end_time")
             st.caption("Partial-day times are Pacific Time and must be on the same date, with the end after the start.")
         _show_time_off_note_input(prefix, kind)
+        if kind == TIME_OFF_TYPE_VACATION:
+            if load_ok:
+                _show_vacation_day_balance_preview(
+                    st.session_state.get(employee_key, ""),
+                    st.session_state.get(prefix + "start"),
+                    st.session_state.get(prefix + "end"),
+                    records,
+                )
+            else:
+                st.caption("Vacation balance is unavailable until the calendar list can be loaded.")
         if st.button("Save request", type="primary", key=prefix + "save", use_container_width=True):
             try:
                 latest = load_time_off_records_readonly()
@@ -5627,7 +5754,7 @@ def show_time_off_calendar_page():
                     existing=latest,
                     today=today,
                 )
-                save_time_off_record(record)
+                save_listed_time_off(record)
             except Exception as exc:
                 st.error("Could not save time off: " + str(exc))
             else:
@@ -9434,6 +9561,7 @@ def show_anthony_timesheet(employee):
     st.caption("Official time sheet for Anthony Root. Name is filled from this employee page.")
     if not show_timesheet_pin_gate(employee, "ts_gate_" + employee_button_key(employee)):
         return
+    show_vacation_balance_banner(employee)
     today = datetime.now(ZoneInfo("America/Los_Angeles")).date()
     try:
         records = load_anthony_timesheet_records_readonly(employee=employee)
@@ -9641,6 +9769,7 @@ def show_employee_timesheet(employee):
     st.caption("Official Central Valley Helicopters weekly time sheet. Name is filled from this employee page.")
     if not show_timesheet_pin_gate(employee, "ts_gate_" + employee_button_key(employee)):
         return
+    show_vacation_balance_banner(employee)
     today = datetime.now(ZoneInfo("America/Los_Angeles")).date()
     try:
         records = load_timesheet_records_readonly(employee=employee)
