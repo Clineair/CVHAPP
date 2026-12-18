@@ -1434,6 +1434,10 @@ TIME_OFF_TYPE_PROJECT = "Project"
 TIME_OFF_TYPE_HOLIDAY = "Company Holiday"
 TIME_OFF_ALL_EMPLOYEES = "All employees"
 TIME_OFF_PROJECTS = ("BNSF", "Forestry", "WSFW", "West", "Basin", "Other")
+# Work-project notes (including Other and WSFW) are the reason someone is
+# listed, so every calendar viewer sees them. Full day, partial day, vacation,
+# and company-holiday notes stay off the month grid.
+TIME_OFF_SHARED_NOTE_TYPES = (TIME_OFF_TYPE_PROJECT,)
 TIME_OFF_STATUS_ACTIVE = "Active"
 TIME_OFF_STATUS_CANCELLED = "Cancelled"
 TIME_OFF_ACTION_CREATE = "Create"
@@ -4839,6 +4843,25 @@ def time_off_duplicate_active(records, record, ignore_entry_id=None):
     return False
 
 
+def time_off_note_is_shared(record):
+    """True when this note is work context the whole team should see.
+
+    Project notes are shared for every project, including BNSF, Forestry,
+    WSFW, West, Basin, and Other. Full day off, partial day, vacation, and
+    company holiday notes are not printed on the month grid. The month agenda
+    still shows whatever note was saved. There is no admin-only or
+    creator-only note.
+    """
+    return _cell((record or {}).get("Type")) in TIME_OFF_SHARED_NOTE_TYPES
+
+
+def time_off_shared_note(record):
+    """Project note for the shared calendar, or blank when the note stays off the grid."""
+    if not time_off_note_is_shared(record):
+        return ""
+    return " ".join(_cell((record or {}).get("Notes")).split())
+
+
 def time_off_summary_text(record, include_employee=True):
     employee = _cell((record or {}).get("Employee"))
     kind = _cell((record or {}).get("Type"))
@@ -4882,23 +4905,46 @@ def time_off_summary_text(record, include_employee=True):
 
 
 def time_off_month_grid_markup(year, month, records, today=None, employee=None):
-    """HTML month grid with names and types; multi-day entries appear on each day."""
+    """HTML month grid with names, types, and shared project notes.
+
+    Multi-day entries appear on each day. A project note (Other, WSFW, and
+    the other work projects) is shown to every viewer. Personal time-off
+    notes are left off this grid. The employee argument filters which rows
+    appear; it does not hide a note on a row that is shown.
+    """
+    def _grid_text(value):
+        return (
+            _cell(value)
+            .replace("&", "&amp;")
+            .replace("<", "&lt;")
+            .replace(">", "&gt;")
+            .replace('"', "&quot;")
+            .replace("'", "&#39;")
+        )
+
     today = today or datetime.now(ZoneInfo("America/Los_Angeles")).date()
     weeks = time_off_calendar_weeks(year, month)
     css = (
         "<style>"
         ".toff-cal{width:100%;border-collapse:collapse;table-layout:fixed;font-size:0.72rem;}"
         ".toff-cal th{text-align:center;padding:0.2rem 0;color:#4b5563;font-weight:600;}"
-        ".toff-cal td{border:1px solid #e5e7eb;vertical-align:top;padding:0.2rem;height:4.4rem;}"
+        ".toff-cal td{border:1px solid #e5e7eb;vertical-align:top;padding:0.15rem;height:4.4rem;}"
         ".toff-cal .muted{color:#9ca3af;background:#f9fafb;}"
         ".toff-cal .today{border:2px solid #007BFF;}"
         ".toff-cal .daynum{font-weight:700;display:block;}"
         ".toff-cal .ev{margin-top:0.12rem;line-height:1.15;}"
+        ".toff-cal .toff-note{display:block;margin-top:0.06rem;font-weight:700;color:#14532d;font-size:clamp(8px,1.5vw,11px);line-height:1.15;overflow-wrap:break-word;}"
         ".toff-full{background:#fef3c7;}"
         ".toff-part{background:#e0f2fe;}"
         ".toff-vac{background:#ede9fe;}"
         ".toff-proj{background:#dcfce7;}"
         ".toff-hol{background:#ffe4e6;font-weight:600;}"
+        "@media (max-width:640px){"
+        ".toff-cal{font-size:0.62rem;}"
+        ".toff-cal td{padding:0.08rem;}"
+        ".toff-cal .ev{line-height:1.12;}"
+        ".toff-cal .toff-note{margin-top:0.04rem;}"
+        "}"
         "</style>"
     )
     rows = ["<table class='toff-cal'><thead><tr>"]
@@ -4936,20 +4982,34 @@ def time_off_month_grid_markup(year, month, records, today=None, employee=None):
                         who = "All employees"
                     else:
                         who = time_off_short_name(record.get("Employee"))
-                    label = who + " — " + time_off_type_label(
+                    kind_label = time_off_type_label(
                         kind, record.get("Project"), record.get("Holiday Name")
                     )
+                    # Project cells use the short project name (Other, WSFW, BNSF)
+                    # so the note fits on a phone. The full "Project – …" label
+                    # stays in the tooltip and in the agenda.
+                    if kind == TIME_OFF_TYPE_PROJECT:
+                        shown = _cell(record.get("Project")) or "Project"
+                    else:
+                        shown = kind_label
+                    label = who + " — " + shown
+                    detail = who + " — " + kind_label
                     if kind == TIME_OFF_TYPE_PARTIAL:
                         start_t = format_time_off_time_display(record.get("Start Time"))
                         end_t = format_time_off_time_display(record.get("End Time"))
                         if start_t and end_t:
-                            label += " " + start_t.replace(" PT", "") + "–" + end_t.replace(" PT", "")
-                    safe = (
-                        label.replace("&", "&amp;")
-                        .replace("<", "&lt;")
-                        .replace(">", "&gt;")
-                    )
-                    cell.append("<div class='" + ev_class + "'>" + safe + "</div>")
+                            hours = " " + start_t.replace(" PT", "") + "–" + end_t.replace(" PT", "")
+                            label += hours
+                            detail += hours
+                    safe = _grid_text(label)
+                    note = time_off_shared_note(record)
+                    title = ""
+                    note_html = ""
+                    if note:
+                        safe_note = _grid_text(note)
+                        title = " title='" + _grid_text(detail) + " — " + safe_note + "'"
+                        note_html = "<span class='toff-note'>" + safe_note + "</span>"
+                    cell.append("<div class='" + ev_class + "'" + title + ">" + safe + note_html + "</div>")
             cell.append("</td>")
             rows.append("".join(cell))
         rows.append("</tr>")
@@ -5150,8 +5210,9 @@ def show_time_off_calendar_page():
     st.title("Calendar")
     st.caption(
         "Shared time-off list so everyone can keep track. These are listed time-off "
-        "requests, not automatically approved leave. Do not include medical or other "
-        "sensitive details in the note."
+        "requests, not automatically approved leave. A project note, including Other "
+        "and WSFW, shows on the calendar for the whole team. Do not include medical "
+        "or other sensitive details in the note."
     )
     if st.button("Back", key="employees_calendar_back", use_container_width=True):
         st.session_state.employees_show_calendar = False
@@ -5313,10 +5374,18 @@ def show_time_off_calendar_page():
             st.time_input("Start Time (Pacific)", value=dt_time(8, 0), key=prefix + "start_time")
             st.time_input("End Time (Pacific)", value=dt_time(12, 0), key=prefix + "end_time")
             st.caption("Partial-day times are Pacific Time and must be on the same date, with the end after the start.")
-        st.text_input(
-            "Note (optional — do not include medical or other sensitive details)",
-            key=prefix + "notes",
-        )
+        if kind == TIME_OFF_TYPE_PROJECT:
+            note_label = "Note (shown on the calendar for the whole team)"
+            note_kwargs = {}
+            if _cell(st.session_state.get(prefix + "project")) == "Other":
+                note_kwargs["placeholder"] = "VERTICON"
+            st.text_input(note_label, key=prefix + "notes", **note_kwargs)
+            st.caption("Everyone who opens the calendar can see this note.")
+        else:
+            st.text_input(
+                "Note (optional — do not include medical or other sensitive details)",
+                key=prefix + "notes",
+            )
         if st.button("Save request", type="primary", key=prefix + "save", use_container_width=True):
             try:
                 latest = load_time_off_records_readonly()

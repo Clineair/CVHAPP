@@ -23,7 +23,7 @@ def _exec_equipment_helpers():
         "OFFICIAL_EQUIPMENT_NAMES", "REGISTRATION_EXPIRE_COL", "ANNUAL_MAINT_COL",
         "TONNAGE_APPLIES_COL", "TONNAGE_EXPIRE_COL", "TONNAGE_DEFAULT_UNITS", "DATE_STATUS_COLORS", "EQUIPMENT_BUTTON_YELLOW", "EQUIPMENT_BUTTON_DARK_TEXT", "EQUIPMENT_BUTTON_LIGHT_TEXT",
         "IFTA_UNITS", "DRIVERS", "EMPLOYEES", "MAPS_LOCATION_SHARE_URL", "MAPS_SHARE_MY_LOCATION_LABEL", "MAPS_SHARE_MY_LOCATION_CAPTION", "MAPS_CREW_MAP_LABEL", "MAPS_CREW_MAP_CAPTION", "MAPS_START_SHARING_PROMPT", "MAPS_STOP_SHARING_PROMPT", "MAPS_STOP_SHARING_LABEL", "MAPS_STOP_SHARING_CAPTION", "TIMESHEET_LOCATION_UNAVAILABLE", "TIMESHEET_LOCATION_KINDS", "IFTA_TRIPS_SHEET_TITLE", "IFTA_FUEL_SHEET_TITLE", "IFTA_TRIPS_COLUMNS", "IFTA_FUEL_COLUMNS", "IFTA_RECEIPT_COLUMN", "IFTA_DEFAULT_JURISDICTION", "IFTA_JURISDICTIONS",
-        "DOM_AIRCRAFT", "DOM_ACTION_ANNUAL", "DOM_ACTION_SYSTEM_MAINT", "SYSTEM_MAINT_SHEET_TITLE", "SYSTEM_MAINT_COLUMNS", "YEARLY_ITEMS_SHEET_TITLE", "YEARLY_ITEMS_COLUMNS", "YEARLY_ITEM_GROUPS", "WSDA_INSPECTION_GROUP", "WSDA_INSPECTION_TITLE", "WSDA_INSPECTION_FOOTER", "WSDA_INSPECTION_PDF_NAME", "WSDA_AIRCRAFT", "WSDA_INSPECTION_SECTIONS", "TIME_OFF_SHEET_TITLE", "TIME_OFF_COLUMNS", "TIME_OFF_TYPES", "TIME_OFF_TYPE_FULL", "TIME_OFF_TYPE_PARTIAL", "TIME_OFF_TYPE_VACATION", "TIME_OFF_TYPE_PROJECT", "TIME_OFF_TYPE_HOLIDAY", "TIME_OFF_ALL_EMPLOYEES", "TIME_OFF_PROJECTS", "TIME_OFF_STATUS_ACTIVE", "TIME_OFF_STATUS_CANCELLED", "TIME_OFF_ACTION_CREATE", "TIME_OFF_ACTION_CANCEL", "TIME_OFF_MAX_PAST_DAYS", "TIME_OFF_MAX_FUTURE_DAYS", "TIME_OFF_MAX_SPAN_DAYS", "TIMESHEET_EMPLOYEES", "TIMESHEET_SHEET_TITLE", "TIMESHEET_SAVE_WEEK_REMINDER", "TIMESHEET_WEEK_NOT_SAVED", "TIMESHEET_DAYS", "TIMESHEET_DAY_FIELDS", "TIMESHEET_WORKED_HOUR_FIELDS", "TIMESHEET_TOTAL_HOUR_ROWS", "TIMESHEET_LEAVE_FIELDS", "TIMESHEET_LEAVE_HOURS_MAX", "TIMESHEET_EMAIL_TO", "TIMESHEET_IRS_BUSINESS_MILEAGE_RATES", "TIMESHEET_IRS_MILEAGE_RATES_START", "TIMESHEET_IRS_MILEAGE_RATES_END", "TIMESHEET_IRS_MILEAGE_SOURCE_URL", "TIMESHEET_MILEAGE_SHEET_TITLE", "TIMESHEET_MILEAGE_COLUMNS", "TIMESHEET_MILEAGE_SOURCE_IRS", "TIMESHEET_MILEAGE_SOURCE_COMPANY", "TIMESHEET_MILEAGE_SOURCE_SAVED",
+        "DOM_AIRCRAFT", "DOM_ACTION_ANNUAL", "DOM_ACTION_SYSTEM_MAINT", "SYSTEM_MAINT_SHEET_TITLE", "SYSTEM_MAINT_COLUMNS", "YEARLY_ITEMS_SHEET_TITLE", "YEARLY_ITEMS_COLUMNS", "YEARLY_ITEM_GROUPS", "WSDA_INSPECTION_GROUP", "WSDA_INSPECTION_TITLE", "WSDA_INSPECTION_FOOTER", "WSDA_INSPECTION_PDF_NAME", "WSDA_AIRCRAFT", "WSDA_INSPECTION_SECTIONS", "TIME_OFF_SHEET_TITLE", "TIME_OFF_COLUMNS", "TIME_OFF_TYPES", "TIME_OFF_TYPE_FULL", "TIME_OFF_TYPE_PARTIAL", "TIME_OFF_TYPE_VACATION", "TIME_OFF_TYPE_PROJECT", "TIME_OFF_TYPE_HOLIDAY", "TIME_OFF_ALL_EMPLOYEES", "TIME_OFF_PROJECTS", "TIME_OFF_SHARED_NOTE_TYPES", "TIME_OFF_STATUS_ACTIVE", "TIME_OFF_STATUS_CANCELLED", "TIME_OFF_ACTION_CREATE", "TIME_OFF_ACTION_CANCEL", "TIME_OFF_MAX_PAST_DAYS", "TIME_OFF_MAX_FUTURE_DAYS", "TIME_OFF_MAX_SPAN_DAYS", "TIMESHEET_EMPLOYEES", "TIMESHEET_SHEET_TITLE", "TIMESHEET_SAVE_WEEK_REMINDER", "TIMESHEET_WEEK_NOT_SAVED", "TIMESHEET_DAYS", "TIMESHEET_DAY_FIELDS", "TIMESHEET_WORKED_HOUR_FIELDS", "TIMESHEET_TOTAL_HOUR_ROWS", "TIMESHEET_LEAVE_FIELDS", "TIMESHEET_LEAVE_HOURS_MAX", "TIMESHEET_EMAIL_TO", "TIMESHEET_IRS_BUSINESS_MILEAGE_RATES", "TIMESHEET_IRS_MILEAGE_RATES_START", "TIMESHEET_IRS_MILEAGE_RATES_END", "TIMESHEET_IRS_MILEAGE_SOURCE_URL", "TIMESHEET_MILEAGE_SHEET_TITLE", "TIMESHEET_MILEAGE_COLUMNS", "TIMESHEET_MILEAGE_SOURCE_IRS", "TIMESHEET_MILEAGE_SOURCE_COMPANY", "TIMESHEET_MILEAGE_SOURCE_SAVED",
         "ANTHONY_TIMESHEET_EMPLOYEE", "ANTHONY_TIMESHEET_SHEET_TITLE", "ANTHONY_TIMESHEET_TEMPLATE", "ANTHONY_TIMESHEET_DAYS", "ANTHONY_TIMESHEET_DAY_FIELDS", "ANTHONY_TIMESHEET_GRID_ROWS", "ANTHONY_TIMESHEET_WEEK_ROWS", "ANTHONY_TIMESHEET_NUMERIC_FIELDS", "ANTHONY_TIMESHEET_DISPLAY_LABELS", "ANTHONY_TIMESHEET_PDF_HEADER_FONT", "ANTHONY_TIMESHEET_PDF_VALUE_FONT", "ANTHONY_TIMESHEET_PDF_LEGEND_FONT", "ANTHONY_TIMESHEET_PDF_INITIALS_FONT", "ANTHONY_TIMESHEET_XLSX_HEADER_FONT", "ANTHONY_TIMESHEET_XLSX_VALUE_FONT", "ANTHONY_TIMESHEET_SCREEN_LABEL_PX",
         "TIMESHEET_AUTH_REQUIRED_KEYS", "TIMESHEET_AUTH_SHARED_KEYS", "TIMESHEET_AUTH_PROVIDER_KEYS",
         "TIMESHEET_GOOGLE_ISSUERS", "TIMESHEET_MICROSOFT_ISSUER_PREFIXES", "TIMESHEET_EMPLOYEE_EMAILS_SECTION",
@@ -132,7 +132,8 @@ def _exec_equipment_helpers():
         "time_off_covers_date", "_time_off_sort_key", "time_off_entry_id",
         "time_off_is_active", "latest_time_off_record", "current_time_off_records",
         "active_time_off_records", "time_off_for_date", "time_off_for_month",
-        "format_time_off_date_display", "time_off_identity", "time_off_duplicate_active", "time_off_summary_text",
+        "format_time_off_date_display", "time_off_identity", "time_off_duplicate_active",
+        "time_off_note_is_shared", "time_off_shared_note", "time_off_summary_text",
         "time_off_month_grid_markup", "time_off_applies_to_filter",
         "_append_time_off_header_column", "ensure_time_off_project_column",
         "ensure_time_off_holiday_name_column", "ensure_time_off_worksheet",
@@ -2363,6 +2364,7 @@ class PlaceholderAndLogicTests(unittest.TestCase):
         self.assertEqual(s["TIME_OFF_TYPE_HOLIDAY"], "Company Holiday")
         self.assertEqual(s["TIME_OFF_ALL_EMPLOYEES"], "All employees")
         self.assertEqual(s["TIME_OFF_PROJECTS"], ("BNSF", "Forestry", "WSFW", "West", "Basin", "Other"))
+        self.assertEqual(s["TIME_OFF_SHARED_NOTE_TYPES"], (s["TIME_OFF_TYPE_PROJECT"],))
         self.assertEqual(s["TIME_OFF_TYPES"][:3], ("Full day off", "Partial day", "Vacation"))
         self.assertEqual(s["DRIVERS"], [
             "Robert Rackley",
@@ -2489,7 +2491,8 @@ class PlaceholderAndLogicTests(unittest.TestCase):
         for day_num in (16, 17, 18):
             self.assertIn(
                 "<span class='daynum'>" + str(day_num) + "</span>"
-                "<div class='ev toff-proj'>Barry M. — Project – West</div>",
+                "<div class='ev toff-proj' title='Barry M. — Project – West — On site'>"
+                "Barry M. — West<span class='toff-note'>On site</span></div>",
                 multi_grid,
             )
         self.assertNotIn("<span class='daynum'>15</span><div class='ev toff-proj'>", multi_grid)
@@ -2501,18 +2504,18 @@ class PlaceholderAndLogicTests(unittest.TestCase):
         )
         nov_cross = s["time_off_month_grid_markup"](2026, 11, [cross], today=today)
         dec_cross = s["time_off_month_grid_markup"](2026, 12, [cross], today=today)
-        self.assertEqual(nov_cross.count("Project – Forestry"), 1)
+        self.assertEqual(nov_cross.count("Robert R. — Forestry"), 1)
         self.assertIn(
-            "<span class='daynum'>30</span><div class='ev toff-proj'>Robert R. — Project – Forestry</div>",
+            "<span class='daynum'>30</span><div class='ev toff-proj'>Robert R. — Forestry</div>",
             nov_cross,
         )
-        self.assertEqual(dec_cross.count("Project – Forestry"), 2)
+        self.assertEqual(dec_cross.count("Robert R. — Forestry"), 2)
         self.assertIn(
-            "<span class='daynum'>1</span><div class='ev toff-proj'>Robert R. — Project – Forestry</div>",
+            "<span class='daynum'>1</span><div class='ev toff-proj'>Robert R. — Forestry</div>",
             dec_cross,
         )
         self.assertIn(
-            "<span class='daynum'>2</span><div class='ev toff-proj'>Robert R. — Project – Forestry</div>",
+            "<span class='daynum'>2</span><div class='ev toff-proj'>Robert R. — Forestry</div>",
             dec_cross,
         )
         self.assertNotIn("<span class='daynum'>3</span><div class='ev toff-proj'>", dec_cross)
@@ -2602,9 +2605,10 @@ class PlaceholderAndLogicTests(unittest.TestCase):
         self.assertIn("Ron C.", filtered)
         self.assertNotIn("Gary G.", filtered)
         project_grid = s["time_off_month_grid_markup"](2026, 11, existing + [forestry], today=today)
-        self.assertIn("Barry M. — Project – BNSF", project_grid)
-        self.assertIn("Barry M. — Project – Forestry", project_grid)
-        self.assertIn("Robert R. — Project – Other", project_grid)
+        self.assertIn("Barry M. — BNSF", project_grid)
+        self.assertIn("Barry M. — Forestry", project_grid)
+        self.assertIn("Robert R. — Other", project_grid)
+        self.assertIn("title='Barry M. — Project – BNSF — On the line'", project_grid)
         self.assertIn("toff-proj", project_grid)
         self.assertIn("On the line", s["time_off_summary_text"](project))
 
@@ -2645,6 +2649,147 @@ class PlaceholderAndLogicTests(unittest.TestCase):
         self.assertFalse(any(s["time_off_covers_date"](r, date(2026, 11, 20)) for r in active))
         with self.assertRaisesRegex(ValueError, "already cancelled"):
             s["build_time_off_cancel_record"](cancelled)
+
+    def test_project_notes_show_on_the_calendar_for_every_viewer(self):
+        import inspect
+        import re
+        from datetime import date, time, datetime
+        from zoneinfo import ZoneInfo
+        s = self.s
+        today = date(2026, 11, 10)
+        when = datetime(2026, 11, 10, 9, 0, tzinfo=ZoneInfo("America/Los_Angeles"))
+        grid_params = inspect.signature(s["time_off_month_grid_markup"]).parameters
+        self.assertNotIn("viewer", grid_params)
+        self.assertNotIn("creator", grid_params)
+        self.assertNotIn("viewer", inspect.signature(s["time_off_summary_text"]).parameters)
+
+        other = s["build_time_off_record"](
+            "Robert Rackley", "Project", date(2026, 11, 17),
+            project="Other", notes="  VERTICON  ",
+            when=when, entry_id="TO-OTHER-VERTICON", today=today,
+        )
+        wsfw = s["build_time_off_record"](
+            "Carl Mulvaney", "Project", date(2026, 11, 18),
+            project="WSFW", notes="Moses Lake",
+            when=when, entry_id="TO-WSFW-NOTE", today=today,
+        )
+        bnsf = s["build_time_off_record"](
+            "Barry Markham", "Project", date(2026, 11, 16),
+            project="BNSF", notes="On the line",
+            when=when, entry_id="TO-BNSF-NOTE", today=today,
+        )
+        forestry = s["build_time_off_record"](
+            "Barry Markham", "Project", date(2026, 11, 19),
+            project="Forestry", notes="Unit 2",
+            when=when, entry_id="TO-FORESTRY-NOTE", today=today,
+        )
+        west = s["build_time_off_record"](
+            "Gary Grant", "Project", date(2026, 11, 21),
+            project="West", notes="O'Hare & <crew>",
+            when=when, entry_id="TO-WEST-NOTE", today=today,
+        )
+        basin = s["build_time_off_record"](
+            "Anthony Root", "Project", date(2026, 11, 22),
+            project="Basin",
+            when=when, entry_id="TO-BASIN-BLANK", today=today,
+        )
+        full = s["build_time_off_record"](
+            "Ron Cline", "Full day off", date(2026, 11, 20),
+            notes="Dr appt", when=when, entry_id="TO-FULL-PRIVATE", today=today,
+        )
+        partial = s["build_time_off_record"](
+            "Gary Grant", "Partial day", date(2026, 11, 12),
+            start_time=time(9, 0), end_time=time(13, 0),
+            notes="sick", when=when, entry_id="TO-PART-PRIVATE", today=today,
+        )
+        vacation = s["build_time_off_record"](
+            "Skylar Fingerle", "Vacation", date(2026, 11, 24),
+            end_date=date(2026, 11, 26), notes="family trip",
+            when=when, entry_id="TO-VAC-PRIVATE", today=today,
+        )
+        holiday = s["build_time_off_record"](
+            "All employees", "Company Holiday", date(2026, 11, 26),
+            end_date=date(2026, 11, 26), holiday_name="Thanksgiving",
+            notes="shop closed", when=when, entry_id="TO-HOLIDAY-NOTE", today=today,
+        )
+
+        self.assertEqual(other["Notes"], "VERTICON")
+        for record, expected in (
+            (other, "VERTICON"),
+            (wsfw, "Moses Lake"),
+            (bnsf, "On the line"),
+            (forestry, "Unit 2"),
+            (west, "O'Hare & <crew>"),
+            (basin, ""),
+        ):
+            self.assertTrue(s["time_off_note_is_shared"](record))
+            self.assertEqual(s["time_off_shared_note"](record), expected)
+        for record in (full, partial, vacation, holiday):
+            self.assertFalse(s["time_off_note_is_shared"](record))
+            self.assertEqual(s["time_off_shared_note"](record), "")
+            self.assertIn(record["Notes"], s["time_off_summary_text"](record))
+
+        rows = [other, wsfw, bnsf, forestry, west, basin, full, partial, vacation, holiday]
+        grid = s["time_off_month_grid_markup"](2026, 11, rows, today=today)
+        self.assertIn("font-size:clamp(8px,1.5vw,11px)", grid)
+        self.assertNotIn("overflow-wrap:anywhere", grid)
+        self.assertIn("@media (max-width:640px)", grid)
+
+        def day_body(day_num):
+            bodies = re.findall(
+                r"<span class='daynum'>" + str(day_num) + r"</span>(.*?)</td>",
+                grid,
+            )
+            self.assertEqual(len(bodies), 1, day_num)
+            return bodies[0]
+
+        other_cell = day_body(17)
+        self.assertIn("Robert R. — Other", other_cell)
+        self.assertIn("<span class='toff-note'>VERTICON</span>", other_cell)
+        self.assertIn("title='Robert R. — Project – Other — VERTICON'", other_cell)
+        self.assertIn("Carl M. — WSFW", day_body(18))
+        self.assertIn("<span class='toff-note'>Moses Lake</span>", day_body(18))
+        self.assertIn("<span class='toff-note'>On the line</span>", day_body(16))
+        self.assertIn("<span class='toff-note'>Unit 2</span>", day_body(19))
+        west_cell = day_body(21)
+        self.assertIn("Gary G. — West", west_cell)
+        self.assertIn("<span class='toff-note'>O&#39;Hare &amp; &lt;crew&gt;</span>", west_cell)
+        self.assertNotIn("O'Hare & <crew>", west_cell)
+        self.assertIn("title='Gary G. — Project – West — O&#39;Hare &amp; &lt;crew&gt;'", west_cell)
+        basin_cell = day_body(22)
+        self.assertIn("Anthony R. — Basin", basin_cell)
+        self.assertNotIn("toff-note", basin_cell)
+        self.assertNotIn("title=", basin_cell)
+
+        for day_num, hidden in ((20, "Dr appt"), (12, "sick"), (24, "family trip"), (26, "shop closed")):
+            body = day_body(day_num)
+            self.assertNotIn(hidden, body)
+            self.assertNotIn("toff-note", body)
+
+        self.assertIn("Ron Cline — Full day off — 11/20/2026 — Dr appt", s["time_off_summary_text"](full))
+        self.assertIn("Gary Grant — Partial day — 11/12/2026, 9:00 AM–1:00 PM PT — sick", s["time_off_summary_text"](partial))
+        self.assertIn("Skylar Fingerle — Vacation — 11/24/2026 to 11/26/2026 — family trip", s["time_off_summary_text"](vacation))
+        self.assertIn("shop closed", s["time_off_summary_text"](holiday))
+        self.assertIn("Robert Rackley — Project – Other — 11/17/2026 — VERTICON", s["time_off_summary_text"](other))
+        self.assertIn("Carl Mulvaney — Project – WSFW — 11/18/2026 — Moses Lake", s["time_off_summary_text"](wsfw))
+
+        # The employee menu filters rows. It does not strip a note from a row that remains.
+        robert = s["time_off_month_grid_markup"](2026, 11, rows, today=today, employee="Robert Rackley")
+        self.assertIn("VERTICON", robert)
+        self.assertNotIn("Moses Lake", robert)
+        self.assertNotIn("Dr appt", robert)
+        coworker = s["time_off_month_grid_markup"](2026, 11, rows, today=today, employee="Ron Cline")
+        self.assertNotIn("VERTICON", coworker)
+        self.assertIn("Full day", coworker)
+        self.assertNotIn("Dr appt", coworker)
+        everyone = s["time_off_month_grid_markup"](2026, 11, rows, today=today, employee=None)
+        self.assertIn("VERTICON", everyone)
+        self.assertIn("Moses Lake", everyone)
+
+        cancelled = s["build_time_off_cancel_record"](other, when=datetime(2026, 11, 10, 12, 0))
+        self.assertIn("VERTICON", s["time_off_summary_text"](cancelled))
+        cancelled_grid = s["time_off_month_grid_markup"](2026, 11, [other, cancelled], today=today)
+        self.assertNotIn("VERTICON", cancelled_grid)
 
     def _ron_totals_record(self):
         from datetime import date, datetime
@@ -5869,10 +6014,20 @@ class HeaderAndEquipmentPageTests(unittest.TestCase):
 
     def test_employees_calendar_saves_filters_and_cancels_on_fake_sheet(self):
         import re
-        from datetime import date, time
+        from datetime import date, datetime, time
+        from zoneinfo import ZoneInfo
         from streamlit.testing.v1 import AppTest
 
         at = AppTest.from_string(equipment_offline_app(), default_timeout=30).run()
+        today_title = datetime.now(ZoneInfo("America/Los_Angeles")).strftime("%B %Y")
+
+        def show_november_2026():
+            for _ in range(24):
+                if any(t.value == "November 2026" for t in at.subheader):
+                    return
+                at.button(key="time_off_prev").click().run()
+            self.assertTrue(any(t.value == "November 2026" for t in at.subheader))
+
         at.button(key="nav_employees").click().run()
         self.assertFalse(list(at.exception))
         self.assertTrue(any(b.label == "Calendar" for b in at.button))
@@ -5892,6 +6047,7 @@ class HeaderAndEquipmentPageTests(unittest.TestCase):
         self.assertTrue(any(b.label == "Today" for b in at.button))
         self.assertTrue(any(b.label == "Refresh" for b in at.button))
         self.assertTrue(any(s.label == "Show" for s in at.selectbox))
+        show_november_2026()
         self.assertTrue(any(t.value == "November 2026" for t in at.subheader))
         md = " ".join(m.value or "" for m in at.markdown)
         self.assertIn("toff-cal", md)
@@ -5942,6 +6098,10 @@ class HeaderAndEquipmentPageTests(unittest.TestCase):
         self.assertIn("Ron C.", md)
         self.assertIn("Full day", md)
         self.assertIn("Ron Cline — Full day off — 11/20/2026 — Family event", md)
+        full_cells = re.findall(r"<span class='daynum'>20</span>(.*?)</td>", md)
+        self.assertEqual(len(full_cells), 1)
+        self.assertNotIn("Family event", full_cells[0])
+        self.assertNotIn("toff-note", full_cells[0])
 
         # Duplicate of the same active request is rejected.
         next(s for s in at.selectbox if s.label == "Employee").select("Ron Cline")
@@ -5962,11 +6122,16 @@ class HeaderAndEquipmentPageTests(unittest.TestCase):
         next(d for d in at.date_input if d.label == "Date").set_value(date(2026, 11, 12))
         next(t for t in at.time_input if "Start Time" in (t.label or "")).set_value(time(9, 0))
         next(t for t in at.time_input if "End Time" in (t.label or "")).set_value(time(13, 0))
+        next(t for t in at.text_input if "do not include medical" in (t.label or "").lower()).set_value("sick")
         next(b for b in at.button if b.label == "Save request").click().run()
         self.assertFalse(list(at.exception))
         md = " ".join(m.value or "" for m in at.markdown)
         self.assertIn("Gary G.", md)
         self.assertIn("9:00 AM–1:00 PM", md)
+        self.assertIn("sick", md)
+        partial_cells = re.findall(r"<span class='daynum'>12</span>(.*?)</td>", md)
+        self.assertEqual(len(partial_cells), 1)
+        self.assertNotIn("sick", partial_cells[0])
 
         # Vacation spanning multiple days
         next(s for s in at.selectbox if s.label == "Employee").select("Skylar Fingerle")
@@ -5996,11 +6161,13 @@ class HeaderAndEquipmentPageTests(unittest.TestCase):
         self.assertFalse(list(at.exception))
         self.assertTrue(any("Refreshed from the shared list." in (s.value or "") for s in at.success))
 
-        # Month navigation
+        # Month navigation. Today returns to the real current month, then the
+        # rest of this test keeps using the November 2026 entries.
         at.button(key="time_off_next").click().run()
         self.assertTrue(any(t.value == "December 2026" for t in at.subheader))
         at.button(key="time_off_today").click().run()
-        self.assertTrue(any(t.value == "November 2026" for t in at.subheader))
+        self.assertTrue(any(t.value == today_title for t in at.subheader))
+        show_november_2026()
 
         # Cancel requires confirmation and keeps history
         cancel = next(b for b in at.button if b.label == "Cancel request" and "TO-" in (b.key or ""))
@@ -6058,7 +6225,7 @@ class HeaderAndEquipmentPageTests(unittest.TestCase):
         self.assertEqual(saved[header.index("Start Date")], "2026-11-16")
         self.assertEqual(saved[header.index("End Date")], "2026-11-16")
         md = " ".join(m.value or "" for m in at.markdown)
-        self.assertIn("Barry M. — Project – BNSF", md)
+        self.assertIn("Barry M. — BNSF", md)
         self.assertIn("Barry Markham — Project – BNSF — 11/16/2026", md)
         self.assertEqual(set(book.sheets), {"Sheet1", "Time Off"})
 
@@ -6070,14 +6237,25 @@ class HeaderAndEquipmentPageTests(unittest.TestCase):
         next(s for s in at.selectbox if s.label == "Project").select("Other")
         next(d for d in at.date_input if d.label == "Start Date").set_value(date(2026, 11, 17))
         next(d for d in at.date_input if d.label == "End Date").set_value(date(2026, 11, 17))
+        next(t for t in at.text_input if "shown on the calendar" in (t.label or "").lower()).set_value("VERTICON")
         next(b for b in at.button if b.label == "Save request").click().run()
         self.assertFalse(list(at.exception))
         md = " ".join(m.value or "" for m in at.markdown)
-        self.assertIn("Robert R. — Project – Other", md)
-        self.assertIn("Robert Rackley — Project – Other — 11/17/2026", md)
+        self.assertIn("Robert R. — Other", md)
+        self.assertIn("Robert Rackley — Project – Other — 11/17/2026 — VERTICON", md)
+        other_cells = re.findall(r"<span class='daynum'>17</span>(.*?)</td>", md)
+        self.assertEqual(len(other_cells), 1)
+        self.assertIn("<span class='toff-note'>VERTICON</span>", other_cells[0])
         self.assertEqual(book.sheets["Time Off"].rows[-1][header.index("Project")], "Other")
+        self.assertEqual(book.sheets["Time Off"].rows[-1][header.index("Notes")], "VERTICON")
         self.assertEqual(book.sheets["Time Off"].rows[-1][header.index("Start Date")], "2026-11-17")
         self.assertEqual(book.sheets["Time Off"].rows[-1][header.index("End Date")], "2026-11-17")
+        # A coworker filter still shows the project note. The filter picks rows, not notes.
+        next(s for s in at.selectbox if s.label == "Show").select("Robert Rackley").run()
+        robert_md = " ".join(m.value or "" for m in at.markdown)
+        self.assertIn("VERTICON", robert_md)
+        self.assertNotIn("Gary G.", robert_md)
+        next(s for s in at.selectbox if s.label == "Show").select("All employees").run()
 
         next(s for s in at.selectbox if s.label == "Type").select("Project").run()
         next(s for s in at.selectbox if s.label == "Employee").select("Barry Markham")
@@ -6105,9 +6283,26 @@ class HeaderAndEquipmentPageTests(unittest.TestCase):
         for day_num in (18, 19, 20):
             bodies = _day_bodies(md, day_num)
             self.assertEqual(len(bodies), 1, day_num)
-            self.assertIn("Barry M. — Project – BNSF", bodies[0])
+            self.assertIn("Barry M. — BNSF", bodies[0])
         self.assertNotIn("Project – BNSF", _day_bodies(md, 17)[0])
+        self.assertIn("VERTICON", _day_bodies(md, 17)[0])
         self.assertNotIn("Project – BNSF", _day_bodies(md, 21)[0])
+
+        next(s for s in at.selectbox if s.label == "Type").select("Project").run()
+        next(s for s in at.selectbox if s.label == "Employee").select("Carl Mulvaney")
+        next(s for s in at.selectbox if s.label == "Project").select("WSFW")
+        next(d for d in at.date_input if d.label == "Start Date").set_value(date(2026, 11, 21))
+        next(d for d in at.date_input if d.label == "End Date").set_value(date(2026, 11, 21))
+        next(t for t in at.text_input if "shown on the calendar" in (t.label or "").lower()).set_value("Moses Lake")
+        next(b for b in at.button if b.label == "Save request").click().run()
+        self.assertFalse(list(at.exception))
+        md = " ".join(m.value or "" for m in at.markdown)
+        self.assertIn("Carl M. — WSFW", md)
+        self.assertIn("Carl Mulvaney — Project – WSFW — 11/21/2026 — Moses Lake", md)
+        self.assertIn("<span class='toff-note'>Moses Lake</span>", _day_bodies(md, 21)[0])
+        header = book.sheets["Time Off"].rows[0]
+        self.assertEqual(book.sheets["Time Off"].rows[-1][header.index("Project")], "WSFW")
+        self.assertEqual(book.sheets["Time Off"].rows[-1][header.index("Notes")], "Moses Lake")
 
         rows_before = len(book.sheets["Time Off"].rows)
         next(s for s in at.selectbox if s.label == "Type").select("Project").run()
@@ -6129,6 +6324,8 @@ class HeaderAndEquipmentPageTests(unittest.TestCase):
         next(s for s in at.selectbox if s.label == "Type").select("Company Holiday").run()
         self.assertFalse(list(at.exception))
         self.assertFalse(any(s.label == "Project" for s in at.selectbox))
+        self.assertTrue(any("do not include medical" in (t.label or "") for t in at.text_input))
+        self.assertFalse(any("shown on the calendar" in (t.label or "") for t in at.text_input))
         employee_box = next(s for s in at.selectbox if s.label == "Employee")
         self.assertEqual(list(employee_box.options)[0], "All employees")
         self.assertEqual(employee_box.value, "All employees")
@@ -6194,7 +6391,8 @@ class HeaderAndEquipmentPageTests(unittest.TestCase):
         self.assertIn("All employees — 🎉 CVH Holiday – Christmas — 12/24/2026 to 12/26/2026", md)
         self.assertNotIn("Thanksgiving", md)
         at.button(key="time_off_today").click().run()
-        self.assertTrue(any(t.value == "November 2026" for t in at.subheader))
+        self.assertTrue(any(t.value == today_title for t in at.subheader))
+        show_november_2026()
 
         next(s for s in at.selectbox if s.label == "Type").select("Full day off").run()
         self.assertFalse(any(t.label == "Holiday name" for t in at.text_input))
