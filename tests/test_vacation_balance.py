@@ -255,7 +255,7 @@ class VacationBalanceTests(unittest.TestCase):
         self.assertIn("20 of 20", carl["text"])
         self.assertIn("0 scheduled", carl["text"])
         self.assertIn("January 1, 2026", carl["text"])
-        self.assertIn("On January 4, 2027 this resets to 20 days.", carl["text"])
+        self.assertIn("On January 4th it resets to full year (20 days).", carl["text"])
         self.assertNotIn("will remain", carl["text"])
 
         scheduled_2027 = _row(
@@ -265,9 +265,15 @@ class VacationBalanceTests(unittest.TestCase):
             "Skylar Fingerle", allowances, [scheduled_2027], date(2026, 12, 18),
         )
         self.assertIn("0 of 0", skylar["text"])
-        self.assertIn("resets to 10 days", skylar["text"])
+        self.assertIn("On January 4th it resets to full year (10 days).", skylar["text"])
         self.assertIn("4 already scheduled, so 6 of 10 will remain.", skylar["text"])
         self.assertFalse(skylar["over"])
+
+        one_day = {name: dict(days) for name, days in allowances.items()}
+        one_day["Ron Cline"] = {"2026": 0, "2027": 1}
+        ron = vb.timesheet_banner("Ron Cline", one_day, [], date(2026, 12, 18))
+        self.assertIn("On January 4th it resets to full year (1 day).", ron["text"])
+        self.assertNotIn("1 days", ron["text"])
 
         after_reset = vb.timesheet_banner(
             "Skylar Fingerle", allowances, [scheduled_2027], date(2027, 1, 4),
@@ -392,7 +398,7 @@ class VacationBalanceUiTests(unittest.TestCase):
             banner = " ".join(i.value or "" for i in at.info)
             self.assertIn("Vacation days remaining: 15 of 20", banner)
             self.assertIn("5 scheduled", banner)
-            self.assertIn("On January 4, 2027 this resets to 20 days.", banner)
+            self.assertIn("On January 4th it resets to full year (20 days).", banner)
             self.assertNotIn("15 of 20", " ".join(w.value or "" for w in at.warning))
         finally:
             secrets_singleton._programmatic_secrets = previous

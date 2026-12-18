@@ -446,19 +446,17 @@ def timesheet_banner(employee, allowances, records, today):
     over = current["remaining"] < 0
     if today < PERIOD_2027_START:
         reset = summary[PERIOD_2027]
+        allowance_label = str(reset["allowance"]) + (" day" if reset["allowance"] == 1 else " days")
+        reset_line = "On January 4th it resets to full year (" + allowance_label + ")."
         if reset["scheduled"]:
-            lines.append(
-                "On January 4, 2027 this resets to " + str(reset["allowance"])
-                + " days. " + str(reset["scheduled"]) + " already scheduled, so "
+            reset_line += (
+                " " + str(reset["scheduled"]) + " already scheduled, so "
                 + str(reset["remaining"]) + " of " + str(reset["allowance"])
                 + " will remain."
             )
             if reset["remaining"] < 0:
                 over = True
-        else:
-            lines.append(
-                "On January 4, 2027 this resets to " + str(reset["allowance"]) + " days."
-            )
+        lines.append(reset_line)
     return {"text": "\n".join(lines), "over": over}
 
 
