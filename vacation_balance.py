@@ -1,8 +1,10 @@
 """Vacation-day allowances and the days still left after the Employee Calendar.
 
-Starting allowances live on the Vacation Balances tab so Ron or Patti can
-change them without a code change. Remaining days are not stored. They are
-the allowance minus active Vacation entries on the Time Off calendar.
+CVHAPP vacation calculation starts January 4, 2027. Dates before that are
+not subtracted and do not create an over-balance warning. Starting allowances
+live on the Vacation Balances tab so Ron or Patti can change the 2027
+full-year number without a code change. Remaining days are not stored. They
+are the 2027 allowance minus active Vacation entries on or after January 4.
 
 Counting
 - Weekdays only (Monday–Friday).
@@ -10,16 +12,10 @@ Counting
   (a holiday saved as All employees applies to everyone).
 - The latest row for an Entry ID wins, same as the calendar. A cancelled
   entry stops counting. An edit replaces the earlier dates.
+- A request that crosses January 3 and January 4 counts only the weekdays
+  on or after January 4.
 
-Periods
-- 2026 allowance: weekdays from January 1, 2026 through January 3, 2027.
-  The numbers Ron gave are starting totals. Vacation already on the calendar
-  anywhere in that window is subtracted. It is not limited to December 18
-  onward.
-- 2027 allowance: weekdays from January 4, 2027 onward.
-- A request that crosses January 3 and January 4 is split by date.
-
-Going past the allowance warns the person and still allows the save.
+Going past the 2027 allowance warns the person and still allows the save.
 """
 from __future__ import annotations
 
@@ -27,12 +23,10 @@ import re
 from datetime import date, datetime, timedelta
 
 SHEET_TITLE = "Vacation Balances"
-PERIOD_2026 = "2026"
 PERIOD_2027 = "2027"
-PERIOD_2026_START = date(2026, 1, 1)
-PERIOD_2026_END = date(2027, 1, 3)
 PERIOD_2027_START = date(2027, 1, 4)
 PERIOD_2027_RESET = PERIOD_2027_START
+CALCULATION_START_NOTE = "CVHAPP vacation calculation starts January 4, 2027."
 
 EMPLOYEES = (
     "Ron Cline",
@@ -44,17 +38,7 @@ EMPLOYEES = (
     "Skylar Fingerle",
 )
 
-# Starting days for January 1, 2026 through January 3, 2027.
-ALLOWANCE_2026 = {
-    "Ron Cline": 0,
-    "Carl Mulvaney": 20,
-    "Anthony Root": 0,
-    "Barry Markham": 15,
-    "Robert Rackley": 15,
-    "Gary Grant": 5,
-    "Skylar Fingerle": 0,
-}
-# Starting days from January 4, 2027 onward.
+# Full-year days from January 4, 2027 onward.
 ALLOWANCE_2027 = {
     "Ron Cline": 0,
     "Carl Mulvaney": 20,
@@ -66,7 +50,6 @@ ALLOWANCE_2027 = {
 }
 
 HEADER_EMPLOYEE = "Employee"
-HEADER_2026 = "2026 allowance (Jan 1, 2026 – Jan 3, 2027)"
 HEADER_2027 = "2027 allowance (from Jan 4, 2027)"
 
 TYPE_VACATION = "Vacation"
@@ -101,44 +84,37 @@ def canonical_employee(name):
     return _name(name)
 
 
-def default_allowance(employee, period):
-    table = ALLOWANCE_2026 if period == PERIOD_2026 else ALLOWANCE_2027
-    return int(table.get(canonical_employee(employee), 0))
+def default_allowance(employee):
+    return int(ALLOWANCE_2027.get(canonical_employee(employee), 0))
 
 
 def default_allowances():
-    """Built-in starting allowances, used when the sheet is missing or blank."""
+    """Built-in 2027 allowances, used when the sheet is missing or blank."""
     return {
-        employee: {
-            PERIOD_2026: ALLOWANCE_2026[employee],
-            PERIOD_2027: ALLOWANCE_2027[employee],
-        }
+        employee: {PERIOD_2027: ALLOWANCE_2027[employee]}
         for employee in EMPLOYEES
     }
 
 
 def period_for_date(day):
-    """'2026', '2027', or None when the date is before the tracked window."""
-    if day is None:
+    """'2027' on or after January 4, 2027. Earlier dates are not tracked."""
+    if day is None or day < PERIOD_2027_START:
         return None
-    if PERIOD_2026_START <= day <= PERIOD_2026_END:
-        return PERIOD_2026
-    if day >= PERIOD_2027_START:
-        return PERIOD_2027
-    return None
-
-
-def current_period(today):
-    """The allowance period that applies on today. Before the reset, that is 2026."""
-    if today is None or today < PERIOD_2027_START:
-        return PERIOD_2026
     return PERIOD_2027
 
 
-def period_label(period):
-    if period == PERIOD_2026:
-        return "January 1, 2026 – January 3, 2027"
+def calculation_has_started(today):
+    """True on and after January 4, 2027."""
+    today = _parse_date(today)
+    return today is not None and today >= PERIOD_2027_START
+
+
+def period_label(period=None):
     return "January 4, 2027 onward"
+
+
+def _day_label(count):
+    return str(count) + (" day" if int(count) == 1 else " days")
 
 
 def _parse_date(value):
@@ -248,34 +224,33 @@ def _vacation_for_employee(record, employee):
 
 
 def count_range_days(start, end, holiday_dates=None):
-    """Weekdays in the range, by period, skipping company-holiday dates.
+    """Weekdays on or after January 4, 2027, skipping company-holiday dates.
 
-    Returns sets of dates so a day covered twice is still one vacation day.
+    Returns a set of dates so a day covered twice is still one vacation day.
+    Dates before January 4, 2027 are omitted.
     """
-    counted = {PERIOD_2026: set(), PERIOD_2027: set()}
+    counted = set()
     start = _parse_date(start)
     end = _parse_date(end) or start
     if start is None or end is None or end < start:
         return counted
     holidays = holiday_dates or set()
     for day in _each_day(start, end):
-        if not _is_weekday(day) or day in holidays:
+        if day < PERIOD_2027_START or not _is_weekday(day) or day in holidays:
             continue
-        period = period_for_date(day)
-        if period:
-            counted[period].add(day)
+        counted.add(day)
     return counted
 
 
 def scheduled_days(employee, records, ignore_entry_id=None):
-    """Active vacation weekdays for one employee, split by period.
+    """Active vacation weekdays on or after January 4, 2027.
 
     ignore_entry_id drops that entry so an edit preview does not count the
     request's old dates and its new dates at the same time.
     """
     skip = _text(ignore_entry_id)
     holidays = company_holiday_dates(employee, records)
-    counted = {PERIOD_2026: set(), PERIOD_2027: set()}
+    counted = set()
     for record in active_records(records):
         if skip and _text(record.get("Entry ID")) == skip:
             continue
@@ -284,9 +259,7 @@ def scheduled_days(employee, records, ignore_entry_id=None):
         start, end = _span(record)
         if start is None:
             continue
-        part = count_range_days(start, end, holidays)
-        for period in counted:
-            counted[period].update(part[period])
+        counted.update(count_range_days(start, end, holidays))
     return counted
 
 
@@ -294,47 +267,36 @@ def _person_allowance(allowances, employee):
     employee = canonical_employee(employee)
     person = {}
     if isinstance(allowances, dict):
-        person = allowances.get(employee) or {}
-    if not isinstance(person, dict):
-        person = {}
-    resolved = {}
-    for period in (PERIOD_2026, PERIOD_2027):
-        if period in person and person[period] is not None:
-            resolved[period] = int(person[period])
-        else:
-            resolved[period] = default_allowance(employee, period)
-    return resolved
+        raw = allowances.get(employee) or {}
+        if isinstance(raw, dict):
+            person = raw
+    if PERIOD_2027 in person and person[PERIOD_2027] is not None:
+        return int(person[PERIOD_2027])
+    return default_allowance(employee)
 
 
 def balance_summary(employee, allowances, records, ignore_entry_id=None):
-    """Allowance, scheduled days, and remaining days for both periods."""
+    """2027 allowance, scheduled days, and remaining days."""
     employee = canonical_employee(employee)
-    allowance = _person_allowance(allowances, employee)
+    allowed = _person_allowance(allowances, employee)
     used = scheduled_days(employee, records, ignore_entry_id=ignore_entry_id)
-    summary = {}
-    for period in (PERIOD_2026, PERIOD_2027):
-        scheduled = len(used[period])
-        allowed = allowance[period]
-        summary[period] = {
+    scheduled = len(used)
+    return {
+        PERIOD_2027: {
             "allowance": allowed,
             "scheduled": scheduled,
             "remaining": allowed - scheduled,
-            "dates": set(used[period]),
+            "dates": set(used),
         }
-    return summary
+    }
 
 
-def _periods_touched(start, end):
+def _range_includes_calculation(start, end):
     start = _parse_date(start)
     end = _parse_date(end) or start
     if start is None or end is None or end < start:
-        return []
-    touched = []
-    if not (end < PERIOD_2026_START or start > PERIOD_2026_END):
-        touched.append(PERIOD_2026)
-    if end >= PERIOD_2027_START:
-        touched.append(PERIOD_2027)
-    return touched
+        return False
+    return end >= PERIOD_2027_START
 
 
 def _range_sentence(range_days, already_scheduled):
@@ -372,12 +334,9 @@ def form_preview(employee, allowances, records, start, end, ignore_entry_id=None
             "warning": "",
             "blocks_save": False,
         }
-    touched = _periods_touched(start_day, end_day)
-    if not touched:
+    if not _range_includes_calculation(start_day, end_day):
         return {
-            "lines": [
-                "These dates are before January 1, 2026, so they do not change the vacation balance."
-            ],
+            "lines": [CALCULATION_START_NOTE],
             "warning": "",
             "blocks_save": False,
         }
@@ -385,93 +344,88 @@ def form_preview(employee, allowances, records, start, end, ignore_entry_id=None
         employee, allowances, records, ignore_entry_id=ignore_entry_id,
     )
     holidays = company_holiday_dates(employee, records)
-    proposed = count_range_days(start_day, end_day, holidays)
+    proposed_days = count_range_days(start_day, end_day, holidays)
+    current = summary[PERIOD_2027]
+    already = proposed_days & current["dates"]
+    after_dates = current["dates"] | proposed_days
+    after = current["allowance"] - len(after_dates)
     editing = bool(_text(ignore_entry_id))
-    lines = []
-    warnings = []
-    for period in touched:
-        current = summary[period]
-        proposed_days = proposed[period]
-        already = proposed_days & current["dates"]
-        after_dates = current["dates"] | proposed_days
-        after = current["allowance"] - len(after_dates)
-        if editing:
-            lead = (
-                "Not counting this entry, " + employee + " has "
-                + str(current["remaining"]) + " of " + str(current["allowance"])
-                + " vacation days left for " + period_label(period)
-                + " (" + str(current["scheduled"]) + " scheduled on other requests)."
-            )
-        else:
-            lead = (
-                employee + " has " + str(current["remaining"]) + " of "
-                + str(current["allowance"]) + " vacation days left for "
-                + period_label(period) + " (" + str(current["scheduled"]) + " scheduled)."
-            )
-        lines.append(lead)
-        lines.append(_range_sentence(len(proposed_days), len(already)))
-        lines.append(
-            "After saving: " + str(after) + " of " + str(current["allowance"]) + " remaining."
+    if editing:
+        lead = (
+            "Not counting this entry, " + employee + " has "
+            + str(current["remaining"]) + " of " + str(current["allowance"])
+            + " vacation days left for " + period_label()
+            + " (" + str(current["scheduled"]) + " scheduled on other requests)."
         )
-        if proposed_days and after < 0:
-            warnings.append(
-                "This uses more vacation days than " + employee + " has left for "
-                + period_label(period) + " (" + str(len(proposed_days))
-                + " days in this request, " + str(current["allowance"])
-                + " allowed, " + str(after) + " after saving). You can still save this request."
-            )
-    return {
-        "lines": lines,
-        "warning": "\n".join(warnings),
-        "blocks_save": False,
-    }
+    else:
+        lead = (
+            employee + " has " + str(current["remaining"]) + " of "
+            + str(current["allowance"]) + " vacation days left for "
+            + period_label() + " (" + str(current["scheduled"]) + " scheduled)."
+        )
+    lines = [
+        lead,
+        _range_sentence(len(proposed_days), len(already)),
+        "After saving: " + str(after) + " of " + str(current["allowance"]) + " remaining.",
+    ]
+    warning = ""
+    if proposed_days and after < 0:
+        warning = (
+            "This uses more vacation days than " + employee + " has left for "
+            + period_label() + " (" + str(len(proposed_days))
+            + " days in this request, " + str(current["allowance"])
+            + " allowed, " + str(after) + " after saving). You can still save this request."
+        )
+    return {"lines": lines, "warning": warning, "blocks_save": False}
 
 
 def timesheet_banner(employee, allowances, records, today):
-    """Text for the timesheet callout and whether the current balance is past zero.
+    """Text for the timesheet callout and whether the 2027 balance is past zero.
 
-    Before January 4, 2027 the callout also says what the balance resets to.
-    If 2027 vacation is already on the calendar, it shows those remaining days too.
+    Before January 4, 2027 the callout says calculation starts that day and
+    names the full-year allowance. It does not show a 2026 remaining count.
+    If 2027 vacation is already scheduled, it also says how many days remain.
+    On and after January 4, 2027 it shows remaining of the 2027 allowance.
     """
     employee = canonical_employee(employee)
-    today = _parse_date(today) or PERIOD_2026_START
-    summary = balance_summary(employee, allowances, records)
-    period = current_period(today)
-    current = summary[period]
-    scheduled_bit = " (" + str(current["scheduled"]) + " scheduled)"
-    lines = [
-        "Vacation days remaining: " + str(current["remaining"]) + " of "
-        + str(current["allowance"]) + scheduled_bit + " for " + period_label(period) + "."
-    ]
-    over = current["remaining"] < 0
-    if today < PERIOD_2027_START:
-        reset = summary[PERIOD_2027]
-        allowance_label = str(reset["allowance"]) + (" day" if reset["allowance"] == 1 else " days")
-        reset_line = "On January 4th it resets to full year (" + allowance_label + ")."
-        if reset["scheduled"]:
-            reset_line += (
-                " " + str(reset["scheduled"]) + " already scheduled, so "
-                + str(reset["remaining"]) + " of " + str(reset["allowance"])
+    today = _parse_date(today) or date(2026, 12, 18)
+    summary = balance_summary(employee, allowances, records)[PERIOD_2027]
+    if not calculation_has_started(today):
+        line = (
+            "CVHAPP vacation calculation starts January 4, 2027 (resets to full year: "
+            + _day_label(summary["allowance"]) + ")."
+        )
+        if summary["scheduled"]:
+            line += (
+                " " + str(summary["scheduled"]) + " already scheduled for 2027, so "
+                + str(summary["remaining"]) + " of " + str(summary["allowance"])
                 + " will remain."
             )
-            if reset["remaining"] < 0:
-                over = True
-        lines.append(reset_line)
-    return {"text": "\n".join(lines), "over": over}
+        return {"text": line, "over": False}
+    text = (
+        "Vacation days remaining: " + str(summary["remaining"]) + " of "
+        + str(summary["allowance"]) + " (" + str(summary["scheduled"]) + " scheduled) for "
+        + period_label() + "."
+    )
+    return {"text": text, "over": summary["remaining"] < 0}
 
 
 def seed_rows():
-    """Human-readable Vacation Balances tab. The Employee row is the header."""
+    """Human-readable Vacation Balances tab. The Employee row is the header.
+
+    New tabs store the January 4, 2027 full-year allowance only. An existing
+    tab that still has a 2026 column is left alone.
+    """
     rows = [
         ["Vacation Balances"],
         ["Edit the day numbers in the table. Leave the Employee header as Employee."],
-        ["2026 allowance counts Monday–Friday from January 1, 2026 through January 3, 2027, skipping Company Holidays."],
-        ["2027 allowance counts Monday–Friday from January 4, 2027 onward, skipping Company Holidays."],
-        ["Scheduled Vacation on the Employee Calendar is subtracted automatically. Saving a request that goes past the allowance is still allowed."],
-        [HEADER_EMPLOYEE, HEADER_2026, HEADER_2027],
+        ["CVHAPP vacation calculation starts January 4, 2027. This column is the full-year allowance from that date."],
+        ["Counted days are Monday–Friday, skipping Company Holidays. Vacation before January 4, 2027 is not subtracted."],
+        ["Scheduled Vacation on or after January 4, 2027 is subtracted automatically. Saving a request past the allowance is still allowed."],
+        [HEADER_EMPLOYEE, HEADER_2027],
     ]
     for employee in EMPLOYEES:
-        rows.append([employee, ALLOWANCE_2026[employee], ALLOWANCE_2027[employee]])
+        rows.append([employee, ALLOWANCE_2027[employee]])
     return rows
 
 
@@ -528,11 +482,13 @@ def _period_columns(header):
 
 
 def parse_allowances(values):
-    """Read allowances from sheet values. Missing people keep the built-in defaults.
+    """Read the 2027 allowance. Missing people keep the built-in defaults.
 
     A blank cell keeps that person's default. A non-number keeps the default.
-    A number, including 0, replaces the default. Names that are not on the
-    roster are kept when a number is present.
+    A number, including 0, replaces the default. A 2026 column on an older
+    tab is read and ignored by the balance math, so an existing header does
+    not have to be rewritten. Names that are not on the roster are kept when
+    a number is present.
     """
     parsed = default_allowances()
     index = header_index(values)
@@ -548,14 +504,13 @@ def parse_allowances(values):
         name = canonical_employee(row[0])
         if not name or name.lower() == "employee":
             continue
-        entry = {
-            PERIOD_2026: default_allowance(name, PERIOD_2026),
-            PERIOD_2027: default_allowance(name, PERIOD_2027),
-        }
-        if column_2026 is not None and column_2026 < len(row) and _text(row[column_2026]) != "":
-            entry[PERIOD_2026] = parse_day_count(row[column_2026], entry[PERIOD_2026])
+        entry = {PERIOD_2027: default_allowance(name)}
         if column_2027 is not None and column_2027 < len(row) and _text(row[column_2027]) != "":
             entry[PERIOD_2027] = parse_day_count(row[column_2027], entry[PERIOD_2027])
+        if column_2026 is not None and column_2026 < len(row) and _text(row[column_2026]) != "":
+            parsed_2026 = parse_day_count(row[column_2026], None)
+            if parsed_2026 is not None:
+                entry["2026"] = parsed_2026
         parsed[name] = entry
     return parsed
 
