@@ -451,8 +451,18 @@ class FlightTotalsTests(unittest.TestCase):
         self.assertEqual(first["Turbine TT"], "100.0")
         self.assertEqual(second["Turbine TT"], "10.3")
         self.assertEqual(second["Piston TT"], "5.0")
+        self.assertEqual(first["Total Flight Time"], "")
+        self.assertEqual(second["Total Flight Time"], "")
         self.assertTrue(second["Entry ID"].startswith("FTT-"))
         self.assertNotIn("Rotorcraft", second)
+        kept = ft.build_totals_record("Ron Cline", date(2026, 12, 1), 100, 50, 0, 0, total=150)
+        self.assertEqual(kept["Total Flight Time"], "150.0")
+        rounded = ft.build_totals_record("Ron Cline", date(2026, 12, 1), 100, 50, 0, 0, total="200.25")
+        self.assertEqual(rounded["Total Flight Time"], "200.3")
+        with self.assertRaisesRegex(ValueError, "TT rotorcraft"):
+            ft.build_totals_record("Ron Cline", date(2026, 12, 1), 100, 50, 0, 0, total=149)
+        with self.assertRaisesRegex(ValueError, "negative"):
+            ft.build_totals_record("Ron Cline", date(2026, 12, 1), 0, 0, 0, 0, total=-1)
         self.assertEqual(ft.latest_pilot_total([first, other, second], "Ron Cline"), second)
         self.assertEqual(ft.latest_pilot_total([second, first], "Ron Cline")["Turbine TT"], "10.3")
         same_time = dict(first, **{"Timestamp": second["Timestamp"]})
@@ -534,6 +544,12 @@ class FlightTotalsTests(unittest.TestCase):
         self.assertIn("2026-12-01", summary["last_12_note"])
         self.assertIn("starting total", summary["last_12_note"])
         self.assertIn("2026-12-01", summary["last_90_note"])
+        # Blank total: rotor starting hours plus every later log, including N952RB.
+        # The Nov 1 and Dec 1 flights stay inside the starting numbers.
+        self.assertEqual(summary["total_flight"], Decimal("160.9"))
+        self.assertTrue(summary["total_flight_from_rotor"])
+        self.assertIn("not saved", summary["total_flight_note"])
+        self.assertIn("2026-12-01", summary["total_flight_note"])
 
     def test_rolling_window_uses_only_logs_once_it_starts_after_the_as_of_date(self):
         starting = {
@@ -562,8 +578,125 @@ class FlightTotalsTests(unittest.TestCase):
         self.assertEqual(logged_only["turbine"], Decimal("11.0"))
         self.assertEqual(logged_only["piston"], Decimal("1.0"))
         self.assertEqual(logged_only["rotorcraft"], Decimal("12.0"))
+        self.assertEqual(logged_only["total_flight"], Decimal("12.0"))
+        self.assertFalse(logged_only["total_flight_from_rotor"])
+        self.assertEqual(logged_only["total_flight_note"], "Fixed wing and rotor wing.")
         self.assertEqual(logged_only["as_of"], None)
         self.assertEqual(logged_only["last_12_note"], "")
+
+    def test_total_flight_time_adds_every_later_flight_once(self):
+        starting = {
+            "Pilot": "Ron Cline",
+            "As Of": "2026-12-01",
+            "Turbine TT": "100.0",
+            "Piston TT": "50.0",
+            "Last 12 Months": "40.0",
+            "Last 90 Days": "8.0",
+            "Total Flight Time": "200.0",
+            "Timestamp": "2026-12-01 09:00:00",
+        }
+        flights = [
+            _flight("a", date(2026, 11, 1), "Ron Cline", "N480MT", "137", "3.0"),
+            _flight("b", date(2026, 12, 1), "Ron Cline", "N911WF", "91", "4.0"),
+            _flight("c", date(2026, 12, 2), "Ron Cline", "N480ML", "137", "1.5"),
+            _flight("d", date(2026, 12, 10), "Ron Cline", "N893PC", "135", "0.4"),
+            _flight("e", date(2026, 12, 11), "Ron Cline", "N952RB", "91", "9.0"),
+            _flight("f", date(2026, 12, 20), "Ron Cline", "N911WF", "91", "6.0"),
+        ]
+        summary = ft.pilot_time_summary(flights, starting, date(2026, 12, 16))
+        self.assertEqual(summary["rotorcraft"], Decimal("151.9"))
+        self.assertEqual(summary["total_flight"], Decimal("210.9"))
+        self.assertFalse(summary["total_flight_from_rotor"])
+        self.assertIn("Includes the starting total as of 2026-12-01.", summary["total_flight_note"])
+        self.assertNotEqual(summary["total_flight"], Decimal("200.0") + summary["rotorcraft"])
+
+        blank = dict(starting, **{"Total Flight Time": "  "})
+        fallback = ft.pilot_time_summary(flights, blank, date(2026, 12, 16))
+        self.assertTrue(fallback["total_flight_from_rotor"])
+        self.assertEqual(fallback["total_flight"], Decimal("160.9"))
+
+        zero = dict(starting, **{"Total Flight Time": "0.0", "Turbine TT": "0.0", "Piston TT": "0.0"})
+        entered_zero = ft.pilot_time_summary(flights, zero, date(2026, 12, 16))
+        self.assertFalse(entered_zero["total_flight_from_rotor"])
+        self.assertEqual(entered_zero["total_flight"], Decimal("10.9"))
+
+        mixed = [
+            _flight("rotor", date(2026, 12, 2), "Skylar Fingerle", "N480ML", "91", "1.5"),
+            _flight("fixed", date(2026, 12, 3), "Skylar Fingerle", "N911WF", "91", "2.0"),
+        ]
+        logged = ft.pilot_time_summary(mixed, None, date(2026, 12, 16))
+        self.assertEqual(logged["rotorcraft"], Decimal("1.5"))
+        self.assertEqual(logged["total_flight"], Decimal("3.5"))
+
+    def test_old_totals_sheet_keeps_its_rows_when_total_flight_time_is_added(self):
+        class WorksheetNotFound(Exception):
+            pass
+
+        class Sheet:
+            def __init__(self):
+                self.rows = []
+
+            def append_row(self, row, value_input_option=None):
+                self.rows.append(list(row))
+
+            def append_rows(self, rows, value_input_option=None):
+                for row in rows:
+                    self.rows.append(list(row))
+
+            def row_values(self, number):
+                if number < 1 or number > len(self.rows):
+                    return []
+                return list(self.rows[number - 1])
+
+            def get_all_values(self):
+                return [list(row) for row in self.rows]
+
+            def update(self, range_name, values, value_input_option=None):
+                if range_name == "A1":
+                    self.rows[0] = list(values[0])
+
+        class Book:
+            def __init__(self):
+                self.tabs = {}
+
+            def worksheet(self, title):
+                if title not in self.tabs:
+                    raise WorksheetNotFound(title)
+                return self.tabs[title]
+
+            def add_worksheet(self, title, rows, cols):
+                sheet = Sheet()
+                self.tabs[title] = sheet
+                return sheet
+
+        old_header = [name for name in ft.FLIGHT_TOTALS_COLUMNS if name != "Total Flight Time"]
+        old_row = ["FTT-old", "2026-12-01 09:00:00", "Ron Cline", "2026-12-01", "100.0", "50.0", "40.0", "8.0"]
+        book = Book()
+        sheet = Sheet()
+        sheet.rows = [list(old_header), list(old_row)]
+        book.tabs[ft.FLIGHT_TOTALS_SHEET] = sheet
+        loaded = ft.load_totals_records(book)
+        self.assertEqual(loaded[0]["Turbine TT"], "100.0")
+        self.assertEqual(loaded[0]["Piston TT"], "50.0")
+        self.assertEqual(loaded[0]["Total Flight Time"], "")
+        summary = ft.pilot_time_summary([], loaded[0], date(2026, 12, 16))
+        self.assertEqual(summary["total_flight"], Decimal("150.0"))
+        self.assertEqual(summary["rotorcraft"], Decimal("150.0"))
+        self.assertTrue(summary["total_flight_from_rotor"])
+        ft.ensure_totals_worksheet(book)
+        self.assertEqual(sheet.rows[0][-1], "Total Flight Time")
+        self.assertEqual(sheet.rows[1], old_row)
+        saved = ft.build_totals_record(
+            "Ron Cline", date(2026, 12, 1), 100, 50, 40, 8, total=180,
+            when=datetime(2026, 12, 10, 9, 0, tzinfo=ZoneInfo("America/Los_Angeles")),
+        )
+        ft.save_totals_row(saved, book)
+        self.assertEqual(sheet.rows[1], old_row)
+        total_index = sheet.rows[0].index("Total Flight Time")
+        self.assertEqual(sheet.rows[2][total_index], "180.0")
+        latest = ft.latest_pilot_total(ft.load_totals_records(book), "Ron Cline")
+        self.assertEqual(latest["Total Flight Time"], "180.0")
+        self.assertEqual(latest["Turbine TT"], "100.0")
 
     def test_flight_list_csv_has_the_rows_and_a_total(self):
         rows = ft.flight_list_rows([
@@ -625,6 +758,60 @@ ft.render_flight_totals(lambda: st.session_state["book"])
 """
 
 
+OLD_TOTALS_SCRIPT = """
+import streamlit as st
+import flight_time as ft
+
+class WorksheetNotFound(Exception):
+    pass
+
+class Sheet:
+    def __init__(self):
+        self.rows = []
+    def append_row(self, row, value_input_option=None):
+        self.rows.append(list(row))
+    def append_rows(self, rows, value_input_option=None):
+        for row in rows:
+            self.rows.append(list(row))
+    def row_values(self, number):
+        if number < 1 or number > len(self.rows):
+            return []
+        return list(self.rows[number - 1])
+    def get_all_values(self):
+        return [list(row) for row in self.rows]
+
+class Book:
+    def __init__(self):
+        header = list(ft.FLIGHT_COLUMNS)
+        flights = Sheet()
+        flights.rows = [
+            header,
+            ["FLT-1", "2026-12-01 16:05:00", "2026-12-01", "Ron Cline", "N893PC", "91", "2.0", "2026-12-01 16:05:00", "", "Original"],
+            ["FLT-2", "2026-12-02 16:05:00", "2026-12-02", "Ron Cline", "N480ML", "137", "1.5", "2026-12-02 16:05:00", "", "Original"],
+            ["FLT-3", "2026-12-03 16:05:00", "2026-12-03", "Ron Cline", "N911WF", "91", "2.0", "2026-12-03 16:05:00", "", "Original"],
+        ]
+        old_header = [name for name in ft.FLIGHT_TOTALS_COLUMNS if name != "Total Flight Time"]
+        totals = Sheet()
+        totals.rows = [
+            old_header,
+            ["FTT-old", "2026-12-01 09:00:00", "Ron Cline", "2026-12-01", "100.0", "50.0", "40.0", "8.0"],
+        ]
+        self.tabs = {ft.FLIGHT_SHEET: flights, ft.FLIGHT_TOTALS_SHEET: totals}
+    def worksheet(self, title):
+        if title not in self.tabs:
+            raise WorksheetNotFound(title)
+        return self.tabs[title]
+    def add_worksheet(self, title, rows, cols):
+        sheet = Sheet()
+        self.tabs[title] = sheet
+        return sheet
+
+if "book" not in st.session_state:
+    st.session_state["book"] = Book()
+ft.render_flight_totals(lambda: st.session_state["book"])
+"""
+
+
 class FlightTotalsScreenTests(unittest.TestCase):
     def test_save_starting_totals_then_show_the_running_numbers(self):
         at = AppTest.from_string(TOTALS_SAVE_SCRIPT, default_timeout=30).run()
@@ -640,14 +827,22 @@ class FlightTotalsScreenTests(unittest.TestCase):
         at.number_input(key="flight_start_Ron_Cline_piston").set_value(5).run()
         at.number_input(key="flight_start_Ron_Cline_last12").set_value(20).run()
         at.number_input(key="flight_start_Ron_Cline_last90").set_value(8).run()
+        at.number_input(key="flight_start_Ron_Cline_total").set_value(0).run()
+        at.button(key="flight_start_Ron_Cline_save").click().run()
+        self.assertTrue(any("TT rotorcraft" in (item.value or "") for item in at.error))
+        self.assertNotIn(ft.FLIGHT_TOTALS_SHEET, at.session_state["book"].tabs)
+        at.number_input(key="flight_start_Ron_Cline_total").set_value(20).run()
         at.button(key="flight_start_Ron_Cline_save").click().run()
         self.assertFalse(list(at.exception), [str(item) for item in at.exception])
         self.assertTrue(any(item.value == "Starting totals saved." for item in at.success))
         text = " ".join(item.value or "" for item in at.markdown)
+        self.assertIn("Total flight time — 21.5", text)
         self.assertIn("TT turbine rotorcraft — 10.0", text)
         self.assertIn("TT piston rotorcraft — 6.5", text)
         self.assertIn("TT rotorcraft — 16.5", text)
-        self.assertIn("Includes the starting total as of 2026-12-01.", " ".join(item.value or "" for item in at.caption))
+        captions = " ".join(item.value or "" for item in at.caption)
+        self.assertIn("Includes the starting total as of 2026-12-01.", captions)
+        self.assertIn("Fixed wing and rotor wing.", captions)
         self.assertIn("2026-12-09 · N893PC · FAR 91 · 1.5", text)
         self.assertIn("Flights total — 1.5 hours", text)
         self.assertIn("N893PC — 1.5 hours", text)
@@ -656,6 +851,36 @@ class FlightTotalsScreenTests(unittest.TestCase):
         sheet = at.session_state["book"].tabs[ft.FLIGHT_TOTALS_SHEET]
         self.assertEqual(len(sheet.rows), 2)
         self.assertEqual(sheet.rows[0], list(ft.FLIGHT_TOTALS_COLUMNS))
+        self.assertEqual(sheet.rows[1][sheet.rows[0].index("Total Flight Time")], "20.0")
+
+    def test_old_row_shows_rotor_fallback_until_a_total_is_saved(self):
+        at = AppTest.from_string(OLD_TOTALS_SCRIPT, default_timeout=30).run()
+        self.assertFalse(list(at.exception), [str(item) for item in at.exception])
+        at.session_state["flight_totals_pilot"] = "Ron Cline"
+        at.run()
+        self.assertFalse(list(at.exception), [str(item) for item in at.exception])
+        text = " ".join(item.value or "" for item in at.markdown)
+        captions = " ".join(item.value or "" for item in at.caption)
+        self.assertIn("Total flight time — 153.5", text)
+        self.assertIn("TT rotorcraft — 151.5", text)
+        self.assertIn("Starting total flight time is not saved.", captions)
+        self.assertIn("No starting total flight time is saved yet.", captions)
+        self.assertEqual(at.number_input(key="flight_start_Ron_Cline_total").value, 150.0)
+        self.assertEqual(at.number_input(key="flight_start_Ron_Cline_turbine").value, 100.0)
+        sheet = at.session_state["book"].tabs[ft.FLIGHT_TOTALS_SHEET]
+        old_row = list(sheet.rows[1])
+        at.number_input(key="flight_start_Ron_Cline_total").set_value(190).run()
+        at.button(key="flight_start_Ron_Cline_save").click().run()
+        self.assertFalse(list(at.exception), [str(item) for item in at.exception])
+        text = " ".join(item.value or "" for item in at.markdown)
+        self.assertIn("Total flight time — 193.5", text)
+        self.assertIn("TT rotorcraft — 151.5", text)
+        self.assertNotIn("Total flight time — 343.5", text)
+        sheet = at.session_state["book"].tabs[ft.FLIGHT_TOTALS_SHEET]
+        self.assertEqual(sheet.rows[0][-1], "Total Flight Time")
+        self.assertEqual(sheet.rows[1], old_row)
+        self.assertEqual(len(old_row), 8)
+        self.assertEqual(sheet.rows[2][sheet.rows[0].index("Total Flight Time")], "190.0")
 
 
 if __name__ == "__main__":

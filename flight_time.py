@@ -55,6 +55,8 @@ FLIGHT_COLUMNS = (
     "Record Kind",
 )
 
+# Total Flight Time is fixed wing plus rotor wing as of that date.
+# Rows saved before this column existed leave the cell blank.
 FLIGHT_TOTALS_COLUMNS = (
     "Entry ID",
     "Timestamp",
@@ -64,6 +66,7 @@ FLIGHT_TOTALS_COLUMNS = (
     "Piston TT",
     "Last 12 Months",
     "Last 90 Days",
+    "Total Flight Time",
 )
 
 
@@ -383,8 +386,40 @@ def _hours_value(value):
         return Decimal("0.0")
 
 
-def build_totals_record(pilot, as_of, turbine, piston, last_12, last_90, when=None):
-    """One starting-totals row. Hours are stored to a tenth. Rotorcraft is not stored."""
+def _entered_hours(value):
+    """Tenths from a filled cell, or None when that cell was left blank."""
+    text = str(value if value is not None else "").strip()
+    if not text:
+        return None
+    try:
+        return Decimal(format_hours(text))
+    except Exception:
+        return None
+
+
+def _total_flight_cell(total, turbine_text, piston_text):
+    """Blank when total was omitted. A number cannot be under turbine plus piston."""
+    if total is None:
+        return ""
+    if isinstance(total, str) and not total.strip():
+        return ""
+    total_text = _tenths(total, "Total flight time")
+    rotor = Decimal(turbine_text) + Decimal(piston_text)
+    if Decimal(total_text) < rotor:
+        raise ValueError(
+            "Total flight time includes rotor wing, so it cannot be less than TT rotorcraft ("
+            + format_hours(rotor) + ")."
+        )
+    return total_text
+
+
+def build_totals_record(pilot, as_of, turbine, piston, last_12, last_90, when=None, total=None):
+    """One starting-totals row. Hours are stored to a tenth.
+
+    Rotorcraft is turbine plus piston and is not stored. Total flight time is
+    fixed wing plus rotor wing. Omit total, or pass a blank string, to leave
+    that cell empty. The page treats an empty cell as not entered.
+    """
     pilot = " ".join(str(pilot or "").split())
     if pilot not in FLIGHT_PILOTS:
         raise ValueError("Pick a pilot.")
@@ -399,15 +434,18 @@ def build_totals_record(pilot, as_of, turbine, piston, last_12, last_90, when=No
         when = when.replace(tzinfo=PACIFIC)
     else:
         when = when.astimezone(PACIFIC)
+    turbine_text = _tenths(turbine, "Turbine TT")
+    piston_text = _tenths(piston, "Piston TT")
     return {
         "Entry ID": "FTT-" + uuid.uuid4().hex[:12],
         "Timestamp": format_timestamp(when),
         "Pilot": pilot,
         "As Of": as_of.isoformat(),
-        "Turbine TT": _tenths(turbine, "Turbine TT"),
-        "Piston TT": _tenths(piston, "Piston TT"),
+        "Turbine TT": turbine_text,
+        "Piston TT": piston_text,
         "Last 12 Months": _tenths(last_12, "Last 12 months"),
         "Last 90 Days": _tenths(last_90, "Last 90 days"),
+        "Total Flight Time": _total_flight_cell(total, turbine_text, piston_text),
     }
 
 
@@ -447,6 +485,29 @@ def _logged_rotorcraft(flights, predicate):
     return turbine, piston
 
 
+def _logged_hours(flights, predicate):
+    """Every logged hour whose date passes predicate, rotor wing and fixed wing."""
+    total = Decimal("0.0")
+    for record in flights or []:
+        day = _parse_date(record.get("Date"))
+        if day is None or not predicate(day):
+            continue
+        total += _flight_hours(record)
+    return total
+
+
+def _total_flight_note(as_of, from_rotor, has_starting_total):
+    if from_rotor and as_of is not None:
+        return (
+            "Starting total flight time is not saved. This is TT rotorcraft, plus any logged flights after "
+            + as_of.isoformat()
+            + " that are not rotorcraft. Enter a starting total to include fixed-wing hours from before that date."
+        )
+    if has_starting_total and as_of is not None:
+        return "Fixed wing and rotor wing. Includes the starting total as of " + as_of.isoformat() + "."
+    return "Fixed wing and rotor wing."
+
+
 def pilot_time_summary(flights, starting, today):
     """Career and rolling totals for one pilot.
 
@@ -454,12 +515,19 @@ def pilot_time_summary(flights, starting, today):
     Flights after that date are added. A rolling window that still reaches the
     as-of date keeps that window's starting number. Once the window begins
     after the as-of date, only logged flights are used.
+
+    Total flight time starts from the saved fixed-wing-plus-rotor number.
+    Every logged flight after the as-of date is added once. Rotor starting
+    hours are already inside that number, so they are not added again.
+    A blank starting total falls back to TT rotorcraft plus logged flights
+    after the as-of date that are not rotorcraft.
     """
     if isinstance(today, datetime):
         today = today.date()
     as_of = _parse_date((starting or {}).get("As Of")) if starting else None
     start_turbine = _hours_value((starting or {}).get("Turbine TT")) if starting else Decimal("0.0")
     start_piston = _hours_value((starting or {}).get("Piston TT")) if starting else Decimal("0.0")
+    start_total = _entered_hours((starting or {}).get("Total Flight Time")) if starting else None
 
     def after_start(day):
         if as_of is None:
@@ -469,6 +537,16 @@ def pilot_time_summary(flights, starting, today):
     added_turbine, added_piston = _logged_rotorcraft(flights, after_start)
     turbine = start_turbine + added_turbine
     piston = start_piston + added_piston
+    added_all = _logged_hours(flights, after_start)
+    if starting and start_total is not None:
+        total_flight = start_total + added_all
+        total_from_rotor = False
+    elif starting:
+        total_flight = start_turbine + start_piston + added_all
+        total_from_rotor = True
+    else:
+        total_flight = added_all
+        total_from_rotor = False
 
     def window_total(kind, start_field):
         start = window_start(today, kind)
@@ -490,6 +568,9 @@ def pilot_time_summary(flights, starting, today):
         "turbine": turbine,
         "piston": piston,
         "rotorcraft": turbine + piston,
+        "total_flight": total_flight,
+        "total_flight_note": _total_flight_note(as_of, total_from_rotor, start_total is not None),
+        "total_flight_from_rotor": total_from_rotor,
         "last_12_months": last_12,
         "last_90_days": last_90,
         "last_12_note": note if uses_12 else "",
@@ -776,6 +857,9 @@ def _show_time_summary(summary):
     import streamlit as st
 
     st.markdown("**Total time**")
+    st.markdown("**Total flight time — " + format_hours(summary["total_flight"]) + "**")
+    if summary.get("total_flight_note"):
+        st.caption(summary["total_flight_note"])
     lines = (
         ("TT turbine rotorcraft", summary["turbine"]),
         ("TT piston rotorcraft", summary["piston"]),
@@ -804,11 +888,17 @@ def _starting_totals_form(pilot, latest, spreadsheet):
 
     prefix = "flight_start_" + _pilot_key(pilot) + "_"
     saved_as_of = _parse_date((latest or {}).get("As Of")) if latest else None
+    saved_total = _entered_hours((latest or {}).get("Total Flight Time")) if latest else None
+    rotor_default = (
+        _hours_value((latest or {}).get("Turbine TT")) + _hours_value((latest or {}).get("Piston TT"))
+        if latest else Decimal("0.0")
+    )
     defaults = {
         "turbine": float(_hours_value((latest or {}).get("Turbine TT"))) if latest else 0.0,
         "piston": float(_hours_value((latest or {}).get("Piston TT"))) if latest else 0.0,
         "last12": float(_hours_value((latest or {}).get("Last 12 Months"))) if latest else 0.0,
         "last90": float(_hours_value((latest or {}).get("Last 90 Days"))) if latest else 0.0,
+        "total": float(saved_total) if saved_total is not None else float(rotor_default),
         "asof": saved_as_of or datetime.now(PACIFIC).date(),
     }
     for name, value in defaults.items():
@@ -828,6 +918,22 @@ def _starting_totals_form(pilot, latest, spreadsheet):
             "TT rotorcraft — " + format_hours(_hours_value(turbine) + _hours_value(piston))
             + ". Turbine plus piston. Not typed in."
         )
+        total = st.number_input(
+            "Total flight time", min_value=0.0, step=0.1, format="%.1f", key=prefix + "total",
+        )
+        if latest and saved_total is None:
+            st.caption(
+                "No starting total flight time is saved yet. This box starts at TT rotorcraft ("
+                + format_hours(rotor_default)
+                + "). Add fixed-wing hours from before the as-of date if you have them. "
+                + "Flights after that date are added on the page."
+            )
+        else:
+            st.caption(
+                "Fixed wing plus rotor wing, as of this date. "
+                "At least the TT rotorcraft hours above. "
+                "Flights after that date are added on the page."
+            )
         last_12 = st.number_input(
             "TT rotorcraft last 12 months", min_value=0.0, step=0.1, format="%.1f", key=prefix + "last12",
         )
@@ -839,7 +945,9 @@ def _starting_totals_form(pilot, latest, spreadsheet):
                 st.error("Could not open flight time.")
                 return
             try:
-                record = build_totals_record(pilot, as_of, turbine, piston, last_12, last_90)
+                record = build_totals_record(
+                    pilot, as_of, turbine, piston, last_12, last_90, total=total,
+                )
                 save_totals_row(record, spreadsheet)
             except ValueError as exc:
                 st.error(str(exc))
