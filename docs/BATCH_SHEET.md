@@ -37,7 +37,7 @@ Cloudflare sometimes answers the app with a challenge instead of the login page.
 
 Aircraft max load defaults to 64 gal. N893PC is 64 gal.
 
-Jobs in one batch that share the same products, the same rates per acre, and the same GPA are planned as one acre pool. The pool uses that GPA and the aircraft's normal max load (64 gal for N893PC). Each matching field keeps its own row. One bold combined row and one mixing section cover the pool. A job with different products, rates, or GPA stays on its own plan in the same sheet. The screen shows a note for each pool.
+Jobs in one batch that share the same products, the same rates per acre, and the same GPA are planned as one acre pool. The pool uses that GPA and the aircraft's normal max load (64 gal for N893PC). Each matching field keeps its own row. One bold combined row and one mixing section cover the pool. The combined row names the pool, GPA, and max load, so the printed sheet does not repeat that summary above the table. A job with different products, rates, or GPA stays on its own plan in the same sheet. The screen shows a note for each pool.
 
 Washington Bulb is the exception. When every job in a pool is Washington Bulb (the grower or customer name contains "Washington Bulb" or "Wa Bulb"), that pool is planned at 5 GPA, and N893PC's max load is 65 gal. Any other aircraft still uses 5 GPA and keeps its normal max load.
 
@@ -50,5 +50,6 @@ Washington Bulb is the exception. When every job in a pool is Washington Bulb (t
 5. GPA and each product rate should be filled in from Flight Plan Online. Crop and pest fill in when the job page has them. Fix anything that is blank.
 6. Generate the sheet. The PDF link opens in a new tab so an iPhone Home Screen icon is not replaced by the PDF viewer. Swipe or tap Done to come back. The batch stays on the page, and Home does not clear it. The HTML download still works if the PDF step fails.
 7. On a known job, check loads, gallons per load, batch gallons, the pull, and the top-off against the mix you would actually fly.
-8. Mixing order starts with water at least half full, dry products before liquids, and InterLock last. Water is in gallons, never ounces. Dry products say weight ounces. Each product's rate per acre from the loading sheet is printed beside that product's batch amount.
+8. Mixing order is printed once per section. It starts with water at least half full and agitator on, then dry products before liquids, and InterLock last. When batch sizes differ, step 1 lists the starting water for each batch and the last step says fill with water to batch total. Water is in gallons, never ounces. Dry products say weight ounces. Each product's rate per acre from the loading sheet is printed beside that product's batch amount.
 9. REI lists the products that are not adjuvants. Preference, InterLock, Crosshair, and Whetstone have no REI. An unknown product leaves the REI box empty so you can type the hours.
+10. Job comments print in a Comments box, one line each. When a comment belongs to a field, the line starts with that Field #. Application windows print there too.

@@ -32,7 +32,7 @@ DEFAULT_MAX_LOAD_GAL = 64
 # pooled acres are planned at 5 GPA. Other aircraft keep their normal max load.
 WA_BULB_GPA = Decimal(5)
 WA_BULB_N893PC_MAX_LOAD = 65
-WA_BULB_LABEL = "Combined (Washington Bulb, same products and rates)"
+WA_BULB_LABEL_PREFIX = "Combined — Washington Bulb"
 
 # Confirmed REIs. Panoramic 2 SL is left out on purpose: 4 h is not confirmed,
 # so the form leaves that product blank and editable.
@@ -107,16 +107,18 @@ table.mix .rate { font-weight: normal; font-size: 8pt; white-space: nowrap; }
 table.mix td:first-child, table.mix th:first-child { text-align: left; }
 .mix, .load, .rei, .note, .alert { margin: 1px 0; }
 .alert { font-weight: bold; }
+.comments { border: 1px solid #555; margin: 3px 0; padding: 1px 6px 2px; }
+.comments .title { font-weight: bold; }
+.comments ul { margin: 1px 0 1px 16px; padding: 0; }
+.comments li { margin: 2px 0; }
 .foot { margin-top: 1px; }"""
 
 SHEET_FOOTER = """<div class="foot">
 <div class="note"><b>Mixtruck site:</b> clear of obstructions to flight path. Position mixtruck level (≤ 6°, 9:1). Mixtruck platform tipped downslope is better than tipped back.</div>
-<div class="note"><b>Signals:</b> Loader must communicate through radio, hand signal or both before pilot departs mixtruck.</div>
-<div class="note"><b>2. RECONNAISSANCE – EVERY SITE, EVERY TIME FOR FIRST LANDING.</b></div>
+<div class="note"><b>RECONNAISSANCE – EVERY SITE, EVERY TIME FOR FIRST LANDING.</b></div>
 </div>"""
 
 PATRIOT_DRY_NOTE = "Patriot is a dry WDG — amounts are weight ounces, not fluid ounces."
-_FIT_GALLONS = Decimal(20)
 _PRODUCT_RE = re.compile(
     r"^(?P<name>.+?)\s*\(\s*(?P<rate>\d+(?:\.\d+)?)\s*(?P<unit>[A-Za-z][A-Za-z.\s]*?)\s*\)\s*$"
 )
@@ -180,7 +182,6 @@ class JobPlan:
     mixing_body: str
     load_html: str
     rei_html: str
-    alert_html: str
     warnings: list[str]
 
 
@@ -296,7 +297,14 @@ def pooled_washington_bulb_job(jobs):
     return pooled_job(jobs, WA_BULB_GPA, "Washington Bulb Co.")
 
 
-GENERAL_POOL_LABEL = "Combined (same products and rates)"
+GENERAL_POOL_LABEL_PREFIX = "Combined — same products and rates"
+
+
+def pool_row_label(washington_bulb, gpa, max_load_gal):
+    """Combined-row label: GPA pool and aircraft max load, already in the table."""
+    gpa_text = format_acres(gpa)
+    prefix = WA_BULB_LABEL_PREFIX if washington_bulb else GENERAL_POOL_LABEL_PREFIX
+    return f"{prefix} ({gpa_text} GPA pool, {int(max_load_gal)} gal max)"
 
 
 @dataclass
@@ -345,11 +353,7 @@ def plan_sheet_blocks(jobs, mixtruck, aircraft):
             customer = "Washington Bulb Co." if washington else _same_or_join(job.customer for job in group)
             synthetic = pooled_job(group, gpa, customer or "Combined")
             plan, dry_said = plan_job(synthetic, mixtruck, max_load, dry_said)
-            label = WA_BULB_LABEL if washington else GENERAL_POOL_LABEL
-            plan.heading_inner = (
-                escape(label) + " — " + escape(plan.acres_text)
-                + " acres — <b>" + escape(plan.phrase) + "</b>"
-            )
+            label = pool_row_label(washington, gpa, max_load)
             note = _pool_note(plan, tail, max_load, washington, gpa)
             blocks.append(SheetBlock(list(group), plan, True, label, note))
         else:
@@ -457,7 +461,9 @@ def loads_per_batch_text(split):
 def batch_row_label(split, index):
     if len(split) == 1:
         return "1 batch"
-    return f"Batch {index + 1}"
+    count = split[index]
+    load_word = "load" if count == 1 else "loads"
+    return f"Batch {index + 1} ({count} {load_word})"
 
 
 def format_acres(value):
@@ -643,7 +649,10 @@ def plan_job(job, truck_name, max_load_gal, dry_note_already=False):
             gallons=gallons,
             half_text=format_gallons_number(D(gallons) / 2),
             amounts=amounts,
-            fit_note=_fit_note(ordered, job.acres, loads["loads"], count, gallons),
+            fit_note=_fit_note(
+                ordered, job.acres, loads["loads"], count, gallons,
+                label=batch_row_label(loads["split"], index) if len(loads["split"]) > 1 else "",
+            ),
         ))
     dry_note, dry_note_already = _dry_note(ordered, dry_note_already)
     warnings = []
@@ -672,7 +681,6 @@ def plan_job(job, truck_name, max_load_gal, dry_note_already=False):
         mixing_body=_mixing_body(ordered, batches, dry_note),
         load_html=_load_html(loads),
         rei_html=_rei_html(ordered, job),
-        alert_html=_alert_html(job),
         warnings=warnings,
     )
     return plan, dry_note_already
@@ -712,14 +720,11 @@ def render_batch_sheet_html(mixtruck, aircraft, batch_number, jobs, logo_src="fl
     lines.extend([
         "</div>",
     ])
-    for block in blocks:
-        if block.note:
-            lines.append(f'<div class="note"><b>{escape(block.note)}</b></div>')
     lines.extend([
         _jobs_table(blocks),
         "",
     ])
-    sections = [_job_section(block.plan) for block in blocks]
+    sections = [_job_section(block) for block in blocks]
     if sections:
         lines.append("\n\n".join(sections))
         lines.append("")
@@ -1412,7 +1417,8 @@ def _amount_text(product, acres, loads, loads_in_batch):
     return format_fluid_ounces(total)
 
 
-def _fit_note(products, acres, loads, loads_in_batch, batch_gallons):
+def _fit_note(products, acres, loads, loads_in_batch, batch_gallons, label=""):
+    """Warn only when product will not fit, or starting water must be reduced."""
     liquids = []
     for product in products:
         if product.kind != "liquid" or product.base_per_acre is None:
@@ -1422,19 +1428,24 @@ def _fit_note(products, acres, loads, loads_in_batch, batch_gallons):
     if not liquids:
         return ""
     name, largest = max(liquids, key=lambda item: item[1])
-    if largest < _FIT_GALLONS * FL_OZ_PER_GALLON:
-        return ""
     total = sum((amount for _product, amount in liquids), Decimal(0))
+    batch_floz = D(batch_gallons) * FL_OZ_PER_GALLON
+    prefix = f"{label}: " if label else ""
     largest_text = format_gallons_number(largest / FL_OZ_PER_GALLON)
     total_text = format_gallons_number(total / FL_OZ_PER_GALLON)
-    if total <= D(batch_gallons) * FL_OZ_PER_GALLON:
-        ending = "it fits with agitation kept on."
-    else:
-        ending = "that is over the batch size. Check the rates before mixing."
-    return (
-        f"{name.name} is {largest_text} gal of this {batch_gallons} gal batch "
-        f"(~{total_text} gal total product); {ending}"
-    )
+    if total > batch_floz:
+        return (
+            f"{prefix}{name.name} is {largest_text} gal of this {batch_gallons} gal batch "
+            f"(~{total_text} gal total product); that is over the batch size. Check the rates before mixing."
+        )
+    half_floz = batch_floz / 2
+    if total + half_floz > batch_floz:
+        start = format_gallons_number((batch_floz - total) / FL_OZ_PER_GALLON)
+        return (
+            f"{prefix}Start with {start} gal water so {total_text} gal of product fits; "
+            f"fill with water to {batch_gallons} gal."
+        )
+    return ""
 
 
 def _dry_note(products, already_said):
@@ -1468,26 +1479,43 @@ def _heading_inner(job, customer, phrase):
 
 
 def _mixing_body(products, batches, dry_note):
-    if len({portion.gallons for portion in batches}) == 1:
-        body = _mixing_sentence(products, batches[0])
-    else:
-        body = " ".join(
-            f"<b>{escape(portion.label)}:</b> " + _mixing_sentence(products, portion)
-            for portion in batches
-        )
+    """One mixing order for the section, even when batch sizes differ."""
+    steps = [f"1. {_starting_water_step(batches)}, agitator on"]
+    for index, product in enumerate(products, start=2):
+        steps.append(f"{index}. {_mix_step_name(product)}")
+    fill_step = len(products) + 2
+    steps.append(f"{fill_step}. {_fill_step(batches)}")
+    body = " → ".join(steps) + "."
     extras = [note for note in [dry_note] + [portion.fit_note for portion in batches] if note]
     if extras:
         body += " " + " ".join(extras)
     return body
 
 
-def _mixing_sentence(products, portion):
-    steps = [f"1. Fill mixtank at least half full: <b>{portion.half_text} gal</b> water, agitator on"]
-    for index, product in enumerate(products, start=2):
-        steps.append(f"{index}. {_mix_step_name(product)}")
-    fill_step = len(products) + 2
-    steps.append(f"{fill_step}. Fill with water to <b>{portion.gallons} gal</b>")
-    return " → ".join(steps) + ". Keep agitating. Jar-test new tank mixes."
+def _starting_water_step(batches):
+    groups = []
+    for index, portion in enumerate(batches):
+        if groups and groups[-1][2] == portion.half_text:
+            groups[-1][1] = index
+        else:
+            groups.append([index, index, portion.half_text])
+    if len(groups) == 1:
+        return f"Fill mixtank at least half full: <b>{groups[0][2]} gal</b> water"
+    bits = []
+    for start, end, half in groups:
+        if start == end:
+            label = f"Batch {start + 1}"
+        else:
+            label = f"Batches {start + 1}–{end + 1}"
+        bits.append(f"{label}: <b>{half} gal</b> water")
+    return "Fill mixtank at least half full (" + "; ".join(bits) + ")"
+
+
+def _fill_step(batches):
+    gallons = {portion.gallons for portion in batches}
+    if len(gallons) == 1:
+        return f"Fill with water to <b>{batches[0].gallons} gal</b>"
+    return "Fill with water to batch total"
 
 
 def _mix_step_name(product):
@@ -1500,10 +1528,8 @@ def _mix_step_name(product):
 
 
 def _load_html(loads):
-    load_word = "load" if loads["loads"] == 1 else "loads"
     return (
-        f"<b>Loads:</b> <b>{loads['loads']} {load_word}</b> of {loads['acres_per_load_text']} acres. "
-        f"Each load: pull <b>{loads['pull_gal']} gal</b> from batch tank, "
+        f"<b>Each load:</b> Pull <b>{loads['pull_gal']} gal</b> from batch tank, "
         f"top off with <b>{loads['top_off']} gal</b> water. "
         f"Bring water up to <b>{loads['gal_per_load']} gallons</b> in helicopter."
     )
@@ -1532,31 +1558,101 @@ def _rei_html(ordered, job):
     if hours:
         sentences.append(f"Longest REI applies: <b>{escape(format_hours(max(hours)))}</b>.")
     body = " ".join(sentences) if sentences else "none listed."
-    note = (job.note or "").strip()
-    window = (job.application_window or "").strip()
     days = (job.days_to_harvest or "").strip()
     crop = (job.crop or "").strip()
     if crop and days:
         day_text = days if days.endswith(".") else days + "."
         body += f" &nbsp; <b>Days to harvest:</b> {escape(day_text)}"
-    if window and not note and window.casefold() not in body.casefold():
-        shown = window[:-1] if window.endswith(".") else window
-        body += f" App. window {escape(shown)}."
     return "<b>REI:</b> " + body
 
 
-def _alert_html(job):
-    note = (job.note or "").strip()
-    if not note:
+def _clean_note(note):
+    text = " ".join(str(note or "").split())
+    if text.casefold().startswith("note:"):
+        text = text[5:].strip()
+    return text
+
+
+def _note_pieces(note):
+    text = str(note or "").strip()
+    if not text:
+        return []
+    pieces = [part.strip() for part in re.split(r"[\r\n]+", text) if part.strip()]
+    return pieces or [text]
+
+
+def _comment_sentence(text):
+    shown = str(text or "").strip()
+    if shown and shown[-1] not in ".!?":
+        shown += "."
+    return shown
+
+
+def _comment_lines(jobs):
+    """One line per job comment, prefixed with Field # when that field is known."""
+    lines = []
+    seen = set()
+    windows = []
+    notes_blob = []
+    for job in jobs or []:
+        field = (job.fields_text or "").strip()
+        for piece in _note_pieces(job.note):
+            cleaned = _clean_note(piece)
+            if not cleaned:
+                continue
+            shown = _comment_sentence(cleaned)
+            notes_blob.append(shown)
+            key = (field.casefold(), shown.casefold())
+            if key in seen:
+                continue
+            seen.add(key)
+            if field:
+                lines.append(f"<b>{escape(field)}:</b> {escape(shown)}")
+            else:
+                lines.append(escape(shown))
+        window = (job.application_window or "").strip()
+        if window:
+            windows.append((field, window[:-1] if window.endswith(".") else window))
+    joined_notes = " ".join(notes_blob).casefold()
+    distinct_windows = []
+    for field, window in windows:
+        if window.casefold() in joined_notes:
+            continue
+        distinct_windows.append((field, window))
+    unique_window_text = {window.casefold() for _field, window in distinct_windows}
+    if len(unique_window_text) == 1:
+        window = distinct_windows[0][1]
+        line = escape(_comment_sentence(f"App. window {window}"))
+        if line not in lines:
+            lines.append(line)
+    else:
+        seen_windows = set()
+        for field, window in distinct_windows:
+            key = (field.casefold(), window.casefold())
+            if key in seen_windows:
+                continue
+            seen_windows.add(key)
+            shown = _comment_sentence(f"App. window {window}")
+            if field:
+                lines.append(f"<b>{escape(field)}:</b> {escape(shown)}")
+            else:
+                lines.append(escape(shown))
+    return lines
+
+
+def _comments_html(jobs):
+    lines = _comment_lines(jobs)
+    if not lines:
         return ""
-    window = (job.application_window or "").strip()
-    text = note if note.lower().startswith("note:") else f"Note: {note}"
-    if not text.endswith("."):
-        text += "."
-    if window and window.casefold() not in note.casefold():
-        shown = window[:-1] if window.endswith(".") else window
-        text += f" App. window {shown}."
-    return f'<div class="alert">{escape(text)}</div>'
+    items = "\n".join(f"    <li>{line}</li>" for line in lines)
+    return (
+        '<div class="comments">\n'
+        '  <div class="title">Comments</div>\n'
+        "  <ul>\n"
+        f"{items}\n"
+        "  </ul>\n"
+        "</div>"
+    )
 
 
 def _adjuvant_sentence(names):
@@ -1645,16 +1741,20 @@ def _jobs_table(blocks):
     return "\n".join(lines)
 
 
-def _job_section(plan):
-    lines = [
-        f"<h2>{plan.heading_inner}</h2>",
+def _job_section(block):
+    plan = block.plan
+    lines = []
+    if not block.pooled:
+        lines.append(f"<h2>{plan.heading_inner}</h2>")
+    lines.extend([
         _mix_table(plan),
         f'<div class="mix"><b>Mixing order:</b> {plan.mixing_body}</div>',
         f'<div class="load">{plan.load_html}</div>',
         f'<div class="rei">{plan.rei_html}</div>',
-    ]
-    if plan.alert_html:
-        lines.append(plan.alert_html)
+    ])
+    comments = _comments_html(block.jobs)
+    if comments:
+        lines.append(comments)
     for warning in plan.warnings:
         lines.append(f'<div class="alert">{escape(warning)}</div>')
     return "\n".join(lines)
