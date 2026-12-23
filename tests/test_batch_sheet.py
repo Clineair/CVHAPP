@@ -254,10 +254,13 @@ class LayoutTests(unittest.TestCase):
         html = bs.render_batch_sheet_html("Heli2", "N893PC", "10", [job], logo_src="")
         self.assertNotIn("<img", html)
         self.assertIn("<b>2 batches: 8 + 7 loads</b>", html)
-        self.assertIn("<b>Batch 1</b>", html)
-        self.assertIn("<b>Batch 2</b>", html)
+        self.assertIn("<b>Batch 1 (8 loads)</b>", html)
+        self.assertIn("<b>Batch 2 (7 loads)</b>", html)
         self.assertIn("Fill with water to <b>160 gal</b>", html)
         self.assertIn("Fill with water to <b>140 gal</b>", html)
+        self.assertEqual(html.count("<b>Mixing order:</b>"), 1)
+        self.assertIn("Batch 1: <b>80 gal</b> water; Batch 2: <b>70 gal</b> water", html)
+        self.assertIn("Fill with water to batch total.", html)
         self.assertIn("☐", html)
         self.assertEqual(html.count("☐"), 2)
 
@@ -278,6 +281,90 @@ class LayoutTests(unittest.TestCase):
         )
         self.assertIn('<div class="meta">Driver: Robert Rackley</div>', longest)
         self.assertEqual(len(HTML(string=longest).render().pages), 1)
+
+
+class NumberParseTests(unittest.TestCase):
+    def _form(self, **overrides):
+        data = {
+            "job_number": "3417765",
+            "customer": "William Roozen - Washington Bulb Co.",
+            "acres": "21",
+            "gpa": "5",
+            "products": [
+                {"name": "Crosshair", "rate": "4", "unit": "flozs", "rei_hours": None},
+            ],
+            "fields_text": "OO #1",
+        }
+        data.update(overrides)
+        return data
+
+    def test_blank_or_malformed_numbers_raise_plain_english(self):
+        from decimal import Decimal, InvalidOperation
+
+        with self.assertRaises(InvalidOperation) as raw:
+            Decimal("")
+        self.assertEqual(str(raw.exception), "[<class 'decimal.ConversionSyntax'>]")
+        self.assertEqual(
+            bs.user_error_text(raw.exception),
+            "Enter a valid number for acres, GPA, rate, or REI.",
+        )
+        self.assertNotIn("ConversionSyntax", bs.user_error_text(raw.exception))
+
+        with self.assertRaises(ValueError) as blank_acres:
+            bs.job_input_from_form(self._form(acres=""))
+        self.assertEqual(str(blank_acres.exception), "Enter acres.")
+        self.assertNotIn("ConversionSyntax", str(blank_acres.exception))
+
+        with self.assertRaises(ValueError) as blank_gpa:
+            bs.job_input_from_form(self._form(gpa="  "))
+        self.assertEqual(str(blank_gpa.exception), "Enter GPA.")
+
+        with self.assertRaises(ValueError) as bad_rate:
+            bs.job_input_from_form(self._form(products=[
+                {"name": "Crosshair", "rate": "4 fl oz", "unit": "flozs", "rei_hours": None},
+            ]))
+        self.assertEqual(str(bad_rate.exception), "Crosshair rate must be a number.")
+        self.assertNotIn("ConversionSyntax", str(bad_rate.exception))
+
+        with self.assertRaises(ValueError) as bad_rei:
+            bs.product_from_rate("Patriot", "0.1", "ounces", rei_hours="four")
+        self.assertEqual(str(bad_rei.exception), "Patriot REI hours must be a number.")
+
+        parsed = bs.job_input_from_form(self._form(acres="1,234.5", gpa="5.0"))
+        self.assertEqual(parsed.acres, Decimal("1234.5"))
+        self.assertEqual(parsed.gpa, Decimal("5.0"))
+
+    def test_job_form_warning_does_not_show_conversion_syntax(self):
+        from streamlit.testing.v1 import AppTest
+
+        at = AppTest.from_string(BLANK_ACRES_FORM_APP, default_timeout=30).run()
+        self.assertFalse(list(at.exception), [str(item) for item in at.exception])
+        warnings = [item.value or "" for item in at.warning]
+        self.assertTrue(any(text == "Enter acres." for text in warnings), warnings)
+        self.assertFalse(any("ConversionSyntax" in text for text in warnings), warnings)
+
+
+BLANK_ACRES_FORM_APP = """
+import streamlit as st
+import batch_sheet as bs
+
+if not st.session_state.get("_blank_acres_seeded"):
+    st.session_state["batch_sheet_jobs"] = [{
+        "job_number": "3417765",
+        "display_name": "William Roozen - Washington Bulb Co.",
+        "customer": "Wilbur Ellis Mt. Vernon",
+        "grower": "William Roozen - Washington Bulb Co.",
+        "acres": "",
+        "gpa": "5",
+        "products_text": "Crosshair (4 flozs)",
+        "fields_text": "OO #1",
+        "application_window": "Dec 21–Jan 7 (assigned Dec 28)",
+        "note": "",
+    }]
+    st.session_state["batch_sheet_active_number"] = "WB"
+    st.session_state["_blank_acres_seeded"] = True
+bs.render_batch_sheet_panel("Heli4", "N893PC", "Barry Markham")
+"""
 
 
 class ManualEntryTests(unittest.TestCase):
@@ -454,6 +541,7 @@ class ClearBatchTests(unittest.TestCase):
             "batch_sheet_pdf_token": ("a.pdf", 10),
             "batch_sheet_pdf_warnings": ["x"],
             "batch_sheet_uploader_gen": 2,
+            "batch_sheet_max_load": "55",
             "bs_9_1_acres": "10",
             "fpo_session": {"cookie": "x"},
             "inventory_pending_jobs": [{"job_number": "1"}],
@@ -464,6 +552,7 @@ class ClearBatchTests(unittest.TestCase):
         self.assertNotIn("batch_sheet_last_pdf", state)
         self.assertNotIn("batch_sheet_last_html", state)
         self.assertNotIn("batch_sheet_show_output", state)
+        self.assertNotIn("batch_sheet_max_load", state)
         self.assertNotIn("bs_9_1_acres", state)
         self.assertNotIn("fpo_session", state)
         self.assertNotIn("inventory_pending_jobs", state)
@@ -525,16 +614,17 @@ class WashingtonBulbTests(unittest.TestCase):
         self.assertEqual(bs.max_load_for_batch("N893PC", jobs), 65)
         self.assertEqual(bs.max_load_for("N893PC"), 64)
         html = bs.render_batch_sheet_html("Heli2", "N893PC", "WB", jobs, logo_src="", driver="Ron Cline")
-        self.assertIn("Combined (Washington Bulb, same products and rates)", html)
-        self.assertIn("N893PC max load 65 gal", html)
-        self.assertIn("one pool at 5 GPA", html)
-        self.assertEqual(html.count("<h2>"), 1)
+        self.assertIn("Combined — Washington Bulb (5 GPA pool, 65 gal max)", html)
+        self.assertNotIn("N893PC max load 65 gal", html)
+        self.assertNotIn("one pool at 5 GPA", html)
+        self.assertEqual(html.count("<h2>"), 0)
         self.assertIn("<td>1</td>", html)
         self.assertIn("<td>2</td>", html)
         self.assertIn("North", html)
         self.assertIn("South", html)
         self.assertIn(bs.SHEET_FOOTER, html)
-        self.assertIn("2. RECONNAISSANCE", html)
+        self.assertIn("RECONNAISSANCE – EVERY SITE, EVERY TIME FOR FIRST LANDING.", html)
+        self.assertNotIn("2. RECONNAISSANCE", html)
         self.assertIn("2 fl oz/ac", html)
         plan, _said = bs.plan_job(bs.pooled_washington_bulb_job(jobs), "Heli2", 65)
         self.assertEqual(plan.loads, 1)
@@ -553,9 +643,10 @@ class WashingtonBulbTests(unittest.TestCase):
         self.assertEqual(plan.loads, 2)
         self.assertEqual(plan.gal_per_load, 33)
         html = bs.render_batch_sheet_html("Heli4", "N480ML", "WB", jobs, logo_src="")
-        self.assertIn("N480ML max load 64 gal", html)
-        self.assertNotIn("65 gal", html)
-        self.assertEqual(html.count("<h2>"), 1)
+        self.assertIn("Combined — Washington Bulb (5 GPA pool, 64 gal max)", html)
+        self.assertNotIn("N480ML max load 64 gal", html)
+        self.assertNotIn("65 gal max", html)
+        self.assertEqual(html.count("<h2>"), 0)
 
     def test_a_different_customer_with_the_same_mix_pools_at_the_normal_max_load(self):
         jobs = [
@@ -566,12 +657,12 @@ class WashingtonBulbTests(unittest.TestCase):
         self.assertEqual(bs.max_load_for_batch("N893PC", jobs), 64)
         self.assertEqual(bs.washington_bulb_note(jobs, "Heli2", "N893PC"), "")
         html = bs.render_batch_sheet_html("Heli2", "N893PC", "WB", jobs, logo_src="")
-        self.assertIn(bs.GENERAL_POOL_LABEL, html)
-        self.assertNotIn("Combined (Washington Bulb", html)
+        self.assertIn(bs.pool_row_label(False, 5, 64), html)
+        self.assertNotIn("Combined — Washington Bulb", html)
         self.assertNotIn("65 gal", html)
-        self.assertIn("these jobs are one pool at 5 GPA", html)
+        self.assertNotIn("these jobs are one pool at 5 GPA", html)
         self.assertNotIn("Washington Bulb: same products", html)
-        self.assertEqual(html.count("<h2>"), 1)
+        self.assertEqual(html.count("<h2>"), 0)
         plan = bs.plan_sheet_blocks(jobs, "Heli2", "N893PC")[0].plan
         self.assertEqual(plan.loads, 2)
         self.assertEqual(plan.gal_per_load, 33)
@@ -581,7 +672,7 @@ class WashingtonBulbTests(unittest.TestCase):
         self.assertFalse(bs.same_product_rates(jobs))
         self.assertFalse(bs.washington_bulb_combined(jobs))
         html = bs.render_batch_sheet_html("Heli2", "N893PC", "WB", jobs, logo_src="")
-        self.assertNotIn("Combined (Washington Bulb", html)
+        self.assertNotIn("Combined — Washington Bulb", html)
         self.assertEqual(html.count("<h2>"), 2)
         self.assertEqual(bs.max_load_for_batch("N893PC", jobs), 64)
 
@@ -609,17 +700,18 @@ class GeneralPoolTests(unittest.TestCase):
         blocks = bs.plan_sheet_blocks(jobs, "Heli4", "N893PC")
         self.assertEqual(len(blocks), 1)
         self.assertTrue(blocks[0].pooled)
-        self.assertEqual(blocks[0].label, bs.GENERAL_POOL_LABEL)
+        self.assertEqual(blocks[0].label, bs.pool_row_label(False, 4, 64))
         self.assertEqual(blocks[0].plan.loads, 5)
         self.assertEqual(blocks[0].plan.gal_per_load, 56)
         self.assertEqual(blocks[0].plan.acres_text, "70")
         self.assertEqual(blocks[0].plan.gal_per_acre_text, "4.00")
         self.assertEqual(blocks[0].plan.split, [5])
         html = bs.render_batch_sheet_html("Heli4", "N893PC", "G", jobs, logo_src="")
-        self.assertIn("one pool at 4 GPA", html)
-        self.assertIn("N893PC max load 64 gal", html)
+        self.assertIn(bs.pool_row_label(False, 4, 64), html)
+        self.assertNotIn("one pool at 4 GPA", html)
+        self.assertNotIn("N893PC max load 64 gal", html)
         self.assertNotIn("65 gal", html)
-        self.assertEqual(html.count("<h2>"), 1)
+        self.assertEqual(html.count("<h2>"), 0)
         self.assertIn("<td>11</td>", html)
         self.assertIn("<td>12</td>", html)
         note = bs.pooling_note(jobs, "Heli4", "N893PC")
@@ -640,8 +732,8 @@ class GeneralPoolTests(unittest.TestCase):
         self.assertEqual(blocks[1].jobs[0].job_number, "13")
         self.assertEqual(blocks[1].plan.loads, 2)
         html = bs.render_batch_sheet_html("Heli4", "N893PC", "G", jobs, logo_src="")
-        self.assertEqual(html.count("<h2>"), 2)
-        self.assertEqual(html.count(bs.GENERAL_POOL_LABEL), 2)
+        self.assertEqual(html.count("<h2>"), 1)
+        self.assertEqual(html.count(bs.pool_row_label(False, 4, 64)), 1)
         self.assertIn("Job # 13", html)
         self.assertNotIn("65 gal", html)
 
@@ -655,7 +747,7 @@ class GeneralPoolTests(unittest.TestCase):
         self.assertEqual(len(blocks), 2)
         self.assertFalse(any(block.pooled for block in blocks))
         html = bs.render_batch_sheet_html("Heli4", "N893PC", "G", jobs, logo_src="")
-        self.assertNotIn("Combined (", html)
+        self.assertNotIn("Combined —", html)
         self.assertEqual(html.count("<h2>"), 2)
         self.assertEqual(bs.pooling_note(jobs, "Heli4", "N893PC"), "")
 
@@ -796,6 +888,222 @@ if not st.session_state.get("_pdf_seeded"):
     st.session_state["_pdf_seeded"] = True
 bs.render_batch_sheet_panel("Heli4", "N893PC", "Barry Markham")
 """
+
+
+def _comment_job(number, field, note, window="Dec 21–Jan 7 (assigned Dec 28)"):
+    return bs.JobInput(
+        job_number=number,
+        customer="Washington Bulb Co.",
+        acres=Decimal("20"),
+        gpa=Decimal("5"),
+        products=[
+            product("Renegade EA", "1", "flozs"),
+            product("Roundup PRO Concentrate", "1", "flozs"),
+            product("Crosshair", "4", "flozs"),
+        ],
+        crop="Tulips",
+        pest="Weeds",
+        fields=[field],
+        note=note,
+        application_window=window,
+    )
+
+
+class MaxLoadOverrideTests(unittest.TestCase):
+    def test_blank_override_keeps_the_aircraft_and_washington_bulb_defaults(self):
+        self.assertIsNone(bs.parse_max_load_override(""))
+        self.assertIsNone(bs.parse_max_load_override("  "))
+        jobs = [_bulb_job("1", 8), _bulb_job("2", 5)]
+        self.assertEqual(bs.max_load_for_batch("N893PC", jobs, ""), 65)
+        self.assertEqual(bs.max_load_for_batch("N893PC", [_farm_job("21", 55)], None), 64)
+        self.assertEqual(bs.placeholder_max_load("N893PC", [
+            {"display_name": "Washington Bulb Co."},
+            {"customer": "Wa Bulb"},
+        ]), 65)
+
+    def test_custom_max_load_recalculates_an_individual_job(self):
+        job = _farm_job("21", 91, gpa="4")
+        default_plan, _said = bs.plan_job(job, "Heli4", 64)
+        override_plan, _said = bs.plan_job(job, "Heli4", 55)
+        self.assertEqual(default_plan.loads, 6)
+        self.assertEqual(default_plan.gal_per_load, 61)
+        self.assertGreater(override_plan.loads, default_plan.loads)
+        self.assertLessEqual(override_plan.gal_per_load, 55)
+        html = bs.render_batch_sheet_html(
+            "Heli4", "N893PC", "21", [job], logo_src="", max_load_override="55",
+        )
+        self.assertIn("Max load: 55 gal", html)
+        self.assertIn(f'<td class="b">{override_plan.loads}</td>', html)
+        self.assertIn(f"<b>{override_plan.gal_per_load} gallons</b>", html)
+        self.assertEqual(html.count("Max load: 55 gal"), 1)
+        self.assertNotIn("ConversionSyntax", html)
+
+    def test_custom_max_load_overrides_washington_bulb_pooled_jobs(self):
+        jobs = [_bulb_job("1", 8, fields=["North"]), _bulb_job("2", 5, fields=["South"])]
+        self.assertEqual(bs.max_load_for_batch("N893PC", jobs, "55"), 55)
+        default_blocks = bs.plan_sheet_blocks(jobs, "Heli2", "N893PC")
+        override_blocks = bs.plan_sheet_blocks(jobs, "Heli2", "N893PC", "55")
+        self.assertEqual(default_blocks[0].plan.loads, 1)
+        self.assertEqual(default_blocks[0].plan.gal_per_load, 65)
+        self.assertEqual(override_blocks[0].plan.loads, 2)
+        self.assertEqual(override_blocks[0].plan.gal_per_load, 33)
+        self.assertEqual(override_blocks[0].plan.split, [2])
+        html = bs.render_batch_sheet_html(
+            "Heli2", "N893PC", "WB", jobs, logo_src="", max_load_override="55",
+        )
+        self.assertIn("Combined — Washington Bulb (5 GPA pool, 55 gal max)", html)
+        self.assertNotIn("65 gal max", html)
+        self.assertNotIn("Max load: 55 gal", html)
+        note = bs.pooling_note(jobs, "Heli2", "N893PC", "55")
+        self.assertIn("55 gal", note)
+        self.assertNotIn("65 gal", note)
+
+    def test_malformed_max_load_stays_plain_english(self):
+        with self.assertRaises(ValueError) as bad:
+            bs.parse_max_load_override("55 gal")
+        self.assertEqual(str(bad.exception), "Max load must be a number.")
+        self.assertNotIn("ConversionSyntax", str(bad.exception))
+        with self.assertRaises(ValueError) as zero:
+            bs.parse_max_load_override("0")
+        self.assertEqual(str(zero.exception), "Max load must be greater than zero.")
+        with self.assertRaises(ValueError) as fraction:
+            bs.parse_max_load_override("55.5")
+        self.assertEqual(str(fraction.exception), "Max load must be a whole number of gallons.")
+
+    def test_max_load_box_sits_with_generate_and_clears_with_the_batch(self):
+        from streamlit.testing.v1 import AppTest
+
+        at = AppTest.from_string(CLEAR_BATCH_APP, default_timeout=30).run()
+        self.assertFalse(list(at.exception), [str(item) for item in at.exception])
+        box = next(widget for widget in at.text_input if widget.label == "Max load (gal)")
+        self.assertEqual(box.value, "")
+        self.assertTrue(any(widget.key == "batch_sheet_generate" for widget in at.button))
+        box.set_value("55").run()
+        self.assertEqual(at.session_state.get("batch_sheet_max_load"), "55")
+        box.set_value("55 gal").run()
+        warnings = [item.value or "" for item in at.warning]
+        errors = [item.value or "" for item in at.error]
+        self.assertEqual(warnings.count("Max load must be a number."), 1)
+        self.assertFalse(any("Max load must be a number." in text for text in errors))
+        self.assertFalse(any("ConversionSyntax" in text for text in warnings + errors))
+        at.button(key="batch_sheet_clear").click().run()
+        self.assertFalse(list(at.exception), [str(item) for item in at.exception])
+        self.assertFalse(at.session_state.get("batch_sheet_max_load"))
+
+
+class SheetFormatTests(unittest.TestCase):
+    def test_standing_phrases_are_gone_from_every_sheet(self):
+        html = bs.render_batch_sheet_html(
+            "Heli4", "N893PC", "85", batch_85_jobs(), logo_src="flaglogo.png", driver="Ron Cline",
+        )
+        lowered = html.casefold()
+        self.assertNotIn("jar-test", lowered)
+        self.assertNotIn("jar test", lowered)
+        self.assertNotIn("keep agitating", lowered)
+        self.assertNotIn("agitation kept on", lowered)
+        self.assertNotIn("signals:", lowered)
+        self.assertNotIn("loader must communicate", lowered)
+        self.assertIn("agitator on", html)
+        self.assertIn("Each load:</b> Pull <b>20 gal</b>", html)
+        self.assertNotIn("<b>Loads:</b>", html)
+        self.assertIn("RECONNAISSANCE – EVERY SITE, EVERY TIME FOR FIRST LANDING.", html)
+        self.assertNotIn("2. RECONNAISSANCE", html)
+        self.assertNotIn("Note:", html)
+
+    def test_comments_are_separated_and_prefixed_with_the_field(self):
+        jobs = [
+            _comment_job("3417139", "Grants", "Watch Business park to the West"),
+            _comment_job("3417166", "AirPort North 2027 Tul", "Watch WBC Grass field in South West corner, 1 acre."),
+            _comment_job("3417166b", "AirPort North 2027 Tul", "Watch WBC Grass field in South West corner, 1 acre."),
+            _comment_job("3417179", "Jones South", "Daffs open field — Organic Blueberry Field to the East"),
+        ]
+        html = bs.render_batch_sheet_html("Heli4", "N893PC", "WB", jobs, logo_src="", driver="Barry Markham")
+        self.assertIn('<div class="title">Comments</div>', html)
+        self.assertIn("<li><b>Grants:</b> Watch Business park to the West.</li>", html)
+        self.assertIn("<li><b>AirPort North 2027 Tul:</b> Watch WBC Grass field in South West corner, 1 acre.</li>", html)
+        self.assertEqual(html.count("Watch WBC Grass field in South West corner, 1 acre."), 1)
+        self.assertIn("<li><b>Jones South:</b> Daffs open field — Organic Blueberry Field to the East.</li>", html)
+        self.assertIn("<li>App. window Dec 21–Jan 7 (assigned Dec 28).</li>", html)
+        self.assertNotIn("Note:", html)
+        self.assertEqual(html.count("<b>Mixing order:</b>"), 1)
+        self.assertEqual(html.count("<h2>"), 0)
+        self.assertNotIn("Washington Bulb: same products and rates", html)
+
+    def test_combined_pool_states_mixing_order_once_when_batch_sizes_differ(self):
+        acres = [19, 21, 17, 28, 33, 19, 16, 30, 21, 47, 28]
+        fields = [
+            "Grants", "AirPort North 2027 Tul", "Airport Middle, WBC Grass Plantede",
+            "Howard Middle", "PETERSON HORSESHOE", "OO #4", "OO#5", "OO # 8-9",
+            "OO #1", "William #2", "Jones South",
+        ]
+        notes = [
+            "Watch Business park to the West, we have had drift complain in past, Can leave buffer if needed.",
+            "Watch WBC Grass field in South West corner, 1 acre.",
+            "The 1 acre peice in the Northwest of field is a planted Grass field — do not spray and try not to drift on. Spray 17 acres south, ? ask Mike.",
+            "Do Not Spray small 1 acre field Tulip Howard Middle.",
+            "",
+            "Field is in Open, House in West side grower own.",
+            "",
+            "Field in Open Surrounded by Dyke. Watch House in North West Corner of field, we have had drift complaint in past.",
+            "",
+            "",
+            "Daffs open field — Organic Blueberry Field to the East across Lane, Grower is a concern.",
+        ]
+        jobs = [
+            _comment_job(str(3417139 + index), fields[index], notes[index], window="Dec 21–Jan 7 (assigned Dec 28)")
+            for index in range(11)
+        ]
+        for job, acre in zip(jobs, acres):
+            job.acres = Decimal(str(acre))
+        html = bs.render_batch_sheet_html("Heli4", "N893PC", "WB", jobs, logo_src="", driver="Barry Markham")
+        self.assertIn("Combined — Washington Bulb (5 GPA pool, 65 gal max)", html)
+        self.assertIn("<b>Batch 1 (8 loads)</b>", html)
+        self.assertIn("<b>Batch 2 (7 loads)</b>", html)
+        self.assertIn("<b>Batch 3 (7 loads)</b>", html)
+        self.assertEqual(html.count("<b>Mixing order:</b>"), 1)
+        self.assertEqual(html.count("Fill mixtank at least half full"), 1)
+        self.assertIn(
+            "Fill mixtank at least half full (Batch 1: <b>80 gal</b> water; Batches 2–3: <b>70 gal</b> water), agitator on",
+            html,
+        )
+        self.assertIn("Fill with water to batch total.", html)
+        self.assertIn("Each load:</b> Pull <b>20 gal</b> from batch tank, top off with <b>43 gal</b> water.", html)
+        self.assertIn("Bring water up to <b>63 gallons</b> in helicopter.", html)
+        self.assertNotIn("<b>Loads:</b>", html)
+        self.assertNotIn("22 loads of", html)
+        self.assertIn("<li><b>Grants:</b> Watch Business park to the West, we have had drift complain in past, Can leave buffer if needed.</li>", html)
+        self.assertIn("<li><b>Jones South:</b> Daffs open field — Organic Blueberry Field to the East across Lane, Grower is a concern.</li>", html)
+        self.assertIn("<li>App. window Dec 21–Jan 7 (assigned Dec 28).</li>", html)
+        self.assertEqual(html.count("<li>"), 8)
+        from weasyprint import HTML
+        self.assertEqual(len(HTML(string=html).render().pages), 1)
+
+    def test_fit_warning_and_reduced_starting_water_still_print(self):
+        overflow = bs.JobInput(
+            job_number="1",
+            customer="Grower",
+            acres=Decimal("40"),
+            gpa=Decimal("4"),
+            products=[product("Prowl H2O", "20", "pints")],
+            fields=["North"],
+        )
+        html = bs.render_batch_sheet_html("Heli4", "N893PC", "9", [overflow], logo_src="")
+        self.assertIn("over the batch size", html)
+        self.assertNotIn("agitation kept on", html)
+
+        tight = bs.JobInput(
+            job_number="2",
+            customer="Grower",
+            acres=Decimal("40"),
+            gpa=Decimal("4"),
+            products=[product("Prowl H2O", "8", "pints")],
+            fields=["South"],
+        )
+        plan, _said = bs.plan_job(tight, "Heli4", 64)
+        html = bs.render_batch_sheet_html("Heli4", "N893PC", "9", [tight], logo_src="")
+        self.assertIn("Start with", plan.batches[0].fit_note)
+        self.assertIn(plan.batches[0].fit_note, html)
+        self.assertNotIn("Keep agitating", html)
 
 
 if __name__ == "__main__":
