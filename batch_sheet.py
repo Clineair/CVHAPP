@@ -230,9 +230,41 @@ def washington_bulb_combined(jobs):
     return same_product_rates(jobs)
 
 
-def max_load_for_batch(registration, jobs):
-    """65 gal on N893PC when the whole batch is one Washington Bulb pool. Otherwise 64."""
+def max_load_for_batch(registration, jobs, override=None):
+    """65 gal on N893PC when the whole batch is one Washington Bulb pool. Otherwise 64.
+
+    A pilot override replaces that default for every job and pool on the sheet.
+    """
+    custom = parse_max_load_override(override)
+    if custom is not None:
+        return custom
     if washington_bulb_combined(jobs) and tail_number(registration) == "N893PC":
+        return WA_BULB_N893PC_MAX_LOAD
+    return max_load_for(registration)
+
+
+def parse_max_load_override(value):
+    """Blank means use the aircraft default. Malformed text raises a plain-English error."""
+    text = str(value or "").strip()
+    if not text:
+        return None
+    number = parse_number(text, "Max load")
+    if number <= 0:
+        raise ValueError("Max load must be greater than zero.")
+    if number != number.to_integral_value():
+        raise ValueError("Max load must be a whole number of gallons.")
+    return int(number)
+
+
+def placeholder_max_load(registration, jobs):
+    """Default cap shown beside the override box, including the Washington Bulb 65 gal rule."""
+    names = []
+    for job in jobs or []:
+        if isinstance(job, dict):
+            names.append(job.get("display_name") or job.get("grower") or job.get("customer") or job.get("name"))
+        else:
+            names.append(getattr(job, "customer", ""))
+    if names and all(is_washington_bulb(name) for name in names) and tail_number(registration) == "N893PC":
         return WA_BULB_N893PC_MAX_LOAD
     return max_load_for(registration)
 
@@ -334,22 +366,27 @@ def _pool_note(plan, tail, max_load, washington_bulb, gpa):
     )
 
 
-def plan_sheet_blocks(jobs, mixtruck, aircraft):
+def plan_sheet_blocks(jobs, mixtruck, aircraft, max_load_override=None):
     """One block per pool, plus one block per job that does not match any other job.
 
     A pool uses the shared GPA and the aircraft's normal max load. A pool whose
-    jobs are all Washington Bulb uses 5 GPA, and 65 gal on N893PC.
+    jobs are all Washington Bulb uses 5 GPA, and 65 gal on N893PC. A pilot
+    override replaces that cap for every block on the sheet.
     """
     blocks = []
     dry_said = False
     tail = tail_number(aircraft) or "Aircraft"
-    normal_max = max_load_for(aircraft)
+    override = parse_max_load_override(max_load_override)
+    normal_max = override if override is not None else max_load_for(aircraft)
     for group in rate_groups(jobs):
         pooled = _pool_this_group(group, jobs)
         washington = pooled and _group_is_washington_bulb(group)
         if pooled:
             gpa = WA_BULB_GPA if washington else group[0].gpa
-            max_load = WA_BULB_N893PC_MAX_LOAD if washington and tail == "N893PC" else normal_max
+            if override is not None:
+                max_load = override
+            else:
+                max_load = WA_BULB_N893PC_MAX_LOAD if washington and tail == "N893PC" else normal_max
             customer = "Washington Bulb Co." if washington else _same_or_join(job.customer for job in group)
             synthetic = pooled_job(group, gpa, customer or "Combined")
             plan, dry_said = plan_job(synthetic, mixtruck, max_load, dry_said)
@@ -362,16 +399,20 @@ def plan_sheet_blocks(jobs, mixtruck, aircraft):
     return blocks
 
 
-def pooling_note(jobs, mixtruck, aircraft):
+def pooling_note(jobs, mixtruck, aircraft, max_load_override=None):
     """Screen note for every pool on this batch. Empty when nothing is pooled."""
-    return " ".join(block.note for block in plan_sheet_blocks(jobs, mixtruck, aircraft) if block.note)
+    return " ".join(
+        block.note
+        for block in plan_sheet_blocks(jobs, mixtruck, aircraft, max_load_override)
+        if block.note
+    )
 
 
-def washington_bulb_note(jobs, mixtruck, aircraft):
+def washington_bulb_note(jobs, mixtruck, aircraft, max_load_override=None):
     """Note for a batch that is entirely one Washington Bulb pool. Empty otherwise."""
     if not washington_bulb_combined(jobs):
         return ""
-    return pooling_note(jobs, mixtruck, aircraft)
+    return pooling_note(jobs, mixtruck, aircraft, max_load_override)
 
 
 def tail_number(registration):
@@ -713,10 +754,11 @@ def plan_job(job, truck_name, max_load_gal, dry_note_already=False):
     return plan, dry_note_already
 
 
-def render_batch_sheet_html(mixtruck, aircraft, batch_number, jobs, logo_src="flaglogo.png", driver="", revised_at=""):
+def render_batch_sheet_html(mixtruck, aircraft, batch_number, jobs, logo_src="flaglogo.png", driver="", revised_at="", max_load_override=None):
     """Approved one-page mix sheet. logo_src '' omits the image."""
     tail = tail_number(aircraft)
-    blocks = plan_sheet_blocks(jobs, mixtruck, aircraft)
+    override = parse_max_load_override(max_load_override)
+    blocks = plan_sheet_blocks(jobs, mixtruck, aircraft, override)
     title = f"Mixtruck {mixtruck} — {tail} — Batch {batch_number}"
     lines = [
         "<!doctype html>",
@@ -744,6 +786,8 @@ def render_batch_sheet_html(mixtruck, aircraft, batch_number, jobs, logo_src="fl
     revised = str(revised_at or "").strip()
     if revised:
         lines.append(f'  <div class="alert">Revised {escape(revised)}</div>')
+    if override is not None and not any(block.pooled for block in blocks):
+        lines.append(f'  <div class="meta">Max load: {override} gal</div>')
     lines.extend([
         "</div>",
     ])
@@ -1208,21 +1252,47 @@ def _job_forms(drive_name, registration, driver=""):
     if "batch_sheet_form_number" not in st.session_state:
         st.session_state["batch_sheet_form_number"] = active
     st.text_input("Batch # on the sheet", key="batch_sheet_form_number")
+    _init_widget("batch_sheet_max_load", "")
+    override_text = str(st.session_state.get("batch_sheet_max_load") or "")
+    default_max = placeholder_max_load(registration, jobs)
+    preview_max = default_max
+    override_error = ""
+    try:
+        custom_max = parse_max_load_override(override_text)
+        if custom_max is not None:
+            preview_max = custom_max
+    except ValueError as exc:
+        override_error = user_error_text(exc)
     ready = []
     for index, job in enumerate(jobs):
-        form = _one_job_form(index, job, drive_name, registration)
+        form = _one_job_form(index, job, drive_name, registration, preview_max)
         if form is not None:
             ready.append(form)
     if len(ready) == len(jobs) and jobs:
         try:
+            specs_for_note = [job_input_from_form(item) for item in ready]
+            if not override_error:
+                default_max = max_load_for_batch(registration, specs_for_note)
             note = pooling_note(
-                [job_input_from_form(item) for item in ready], drive_name, registration,
+                specs_for_note, drive_name, registration, override_text if not override_error else None,
             )
         except (ValueError, ArithmeticError, InvalidOperation):
             note = ""
         if note:
             st.info(note)
-    if st.button("Generate batch sheet", key="batch_sheet_generate"):
+    max_col, generate_col = st.columns([2, 1], vertical_alignment="bottom")
+    with max_col:
+        st.text_input(
+            "Max load (gal)",
+            key="batch_sheet_max_load",
+            placeholder=f"Default: {default_max} gal (override for DA)",
+            help=f"Default: {default_max} gal (override for DA)",
+        )
+        if override_error:
+            st.warning(override_error)
+    with generate_col:
+        generate_clicked = st.button("Generate batch sheet", key="batch_sheet_generate", use_container_width=True)
+    if generate_clicked:
         st.session_state["batch_sheet_show_output"] = True
     if not st.session_state.get("batch_sheet_show_output"):
         return
@@ -1238,6 +1308,7 @@ def _job_forms(drive_name, registration, driver=""):
         if not specs:
             raise ValueError("Load a batch before generating the sheet.")
         logo = bundled_logo_src()
+        parse_max_load_override(st.session_state.get("batch_sheet_max_load"))
         html = render_batch_sheet_html(
             drive_name,
             registration,
@@ -1245,6 +1316,7 @@ def _job_forms(drive_name, registration, driver=""):
             specs,
             logo_src=logo,
             driver=driver_name,
+            max_load_override=st.session_state.get("batch_sheet_max_load"),
         )
     except (ValueError, ArithmeticError, InvalidOperation) as exc:
         st.error(user_error_text(exc))
@@ -1315,7 +1387,7 @@ def _download_sheet_pdf(pdf_bytes, file_stem):
     st.caption("Saves the PDF file. Open it from your downloads.")
 
 
-def _one_job_form(index, job, drive_name, registration):
+def _one_job_form(index, job, drive_name, registration, max_load_gal=None):
     import streamlit as st
     job_number = str(job.get("job_number") or index)
     prefix = f"bs_{st.session_state.get('batch_sheet_active_number') or 'hand'}_{job_number}"
@@ -1385,7 +1457,11 @@ def _one_job_form(index, job, drive_name, registration):
                 "days_to_harvest": days,
                 "application_window": window,
             })
-            planned, _said = plan_job(preview, drive_name, max_load_for(registration))
+            planned, _said = plan_job(
+                preview,
+                drive_name,
+                max_load_gal if max_load_gal is not None else max_load_for(registration),
+            )
             st.caption(
                 f"{planned.loads} loads, {planned.acres_per_load_text} ac/load, "
                 f"{planned.gal_per_load} gal/load, {planned.gal_per_acre_text} gal/acre, "

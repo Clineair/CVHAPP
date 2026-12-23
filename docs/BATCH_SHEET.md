@@ -35,11 +35,11 @@ Cloudflare sometimes answers the app with a challenge instead of the login page.
 | Heli3 | 200 gal | 25 gal | 8 |
 | Heli4 | 200 gal | 20 gal | 10 |
 
-Aircraft max load defaults to 64 gal. N893PC is 64 gal.
+Aircraft max load defaults to 64 gal. N893PC is 64 gal. Beside **Generate batch sheet**, **Max load (gal)** stays blank and uses that default. Type a lower cap when density altitude requires it. A blank box keeps the default. Clear batch empties the override.
 
 Jobs in one batch that share the same products, the same rates per acre, and the same GPA are planned as one acre pool. The pool uses that GPA and the aircraft's normal max load (64 gal for N893PC). Each matching field keeps its own row. One bold combined row and one mixing section cover the pool. The combined row names the pool, GPA, and max load, so the printed sheet does not repeat that summary above the table. A job with different products, rates, or GPA stays on its own plan in the same sheet. The screen shows a note for each pool.
 
-Washington Bulb is the exception. When every job in a pool is Washington Bulb (the grower or customer name contains "Washington Bulb" or "Wa Bulb"), that pool is planned at 5 GPA, and N893PC's max load is 65 gal. Any other aircraft still uses 5 GPA and keeps its normal max load.
+Washington Bulb is the exception. When every job in a pool is Washington Bulb (the grower or customer name contains "Washington Bulb" or "Wa Bulb"), that pool is planned at 5 GPA, and N893PC's max load is 65 gal. Any other aircraft still uses 5 GPA and keeps its normal max load. A typed max load replaces both the 64 gal and 65 gal defaults.
 
 ## Checklist before the first real batch
 

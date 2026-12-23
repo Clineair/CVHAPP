@@ -541,6 +541,7 @@ class ClearBatchTests(unittest.TestCase):
             "batch_sheet_pdf_token": ("a.pdf", 10),
             "batch_sheet_pdf_warnings": ["x"],
             "batch_sheet_uploader_gen": 2,
+            "batch_sheet_max_load": "55",
             "bs_9_1_acres": "10",
             "fpo_session": {"cookie": "x"},
             "inventory_pending_jobs": [{"job_number": "1"}],
@@ -551,6 +552,7 @@ class ClearBatchTests(unittest.TestCase):
         self.assertNotIn("batch_sheet_last_pdf", state)
         self.assertNotIn("batch_sheet_last_html", state)
         self.assertNotIn("batch_sheet_show_output", state)
+        self.assertNotIn("batch_sheet_max_load", state)
         self.assertNotIn("bs_9_1_acres", state)
         self.assertNotIn("fpo_session", state)
         self.assertNotIn("inventory_pending_jobs", state)
@@ -905,6 +907,82 @@ def _comment_job(number, field, note, window="Dec 21–Jan 7 (assigned Dec 28)")
         note=note,
         application_window=window,
     )
+
+
+class MaxLoadOverrideTests(unittest.TestCase):
+    def test_blank_override_keeps_the_aircraft_and_washington_bulb_defaults(self):
+        self.assertIsNone(bs.parse_max_load_override(""))
+        self.assertIsNone(bs.parse_max_load_override("  "))
+        jobs = [_bulb_job("1", 8), _bulb_job("2", 5)]
+        self.assertEqual(bs.max_load_for_batch("N893PC", jobs, ""), 65)
+        self.assertEqual(bs.max_load_for_batch("N893PC", [_farm_job("21", 55)], None), 64)
+        self.assertEqual(bs.placeholder_max_load("N893PC", [
+            {"display_name": "Washington Bulb Co."},
+            {"customer": "Wa Bulb"},
+        ]), 65)
+
+    def test_custom_max_load_recalculates_an_individual_job(self):
+        job = _farm_job("21", 91, gpa="4")
+        default_plan, _said = bs.plan_job(job, "Heli4", 64)
+        override_plan, _said = bs.plan_job(job, "Heli4", 55)
+        self.assertEqual(default_plan.loads, 6)
+        self.assertEqual(default_plan.gal_per_load, 61)
+        self.assertGreater(override_plan.loads, default_plan.loads)
+        self.assertLessEqual(override_plan.gal_per_load, 55)
+        html = bs.render_batch_sheet_html(
+            "Heli4", "N893PC", "21", [job], logo_src="", max_load_override="55",
+        )
+        self.assertIn("Max load: 55 gal", html)
+        self.assertIn(f'<td class="b">{override_plan.loads}</td>', html)
+        self.assertIn(f"<b>{override_plan.gal_per_load} gallons</b>", html)
+        self.assertEqual(html.count("Max load: 55 gal"), 1)
+        self.assertNotIn("ConversionSyntax", html)
+
+    def test_custom_max_load_overrides_washington_bulb_pooled_jobs(self):
+        jobs = [_bulb_job("1", 8, fields=["North"]), _bulb_job("2", 5, fields=["South"])]
+        self.assertEqual(bs.max_load_for_batch("N893PC", jobs, "55"), 55)
+        default_blocks = bs.plan_sheet_blocks(jobs, "Heli2", "N893PC")
+        override_blocks = bs.plan_sheet_blocks(jobs, "Heli2", "N893PC", "55")
+        self.assertEqual(default_blocks[0].plan.loads, 1)
+        self.assertEqual(default_blocks[0].plan.gal_per_load, 65)
+        self.assertEqual(override_blocks[0].plan.loads, 2)
+        self.assertEqual(override_blocks[0].plan.gal_per_load, 33)
+        self.assertEqual(override_blocks[0].plan.split, [2])
+        html = bs.render_batch_sheet_html(
+            "Heli2", "N893PC", "WB", jobs, logo_src="", max_load_override="55",
+        )
+        self.assertIn("Combined — Washington Bulb (5 GPA pool, 55 gal max)", html)
+        self.assertNotIn("65 gal max", html)
+        self.assertNotIn("Max load: 55 gal", html)
+        note = bs.pooling_note(jobs, "Heli2", "N893PC", "55")
+        self.assertIn("55 gal", note)
+        self.assertNotIn("65 gal", note)
+
+    def test_malformed_max_load_stays_plain_english(self):
+        with self.assertRaises(ValueError) as bad:
+            bs.parse_max_load_override("55 gal")
+        self.assertEqual(str(bad.exception), "Max load must be a number.")
+        self.assertNotIn("ConversionSyntax", str(bad.exception))
+        with self.assertRaises(ValueError) as zero:
+            bs.parse_max_load_override("0")
+        self.assertEqual(str(zero.exception), "Max load must be greater than zero.")
+        with self.assertRaises(ValueError) as fraction:
+            bs.parse_max_load_override("55.5")
+        self.assertEqual(str(fraction.exception), "Max load must be a whole number of gallons.")
+
+    def test_max_load_box_sits_with_generate_and_clears_with_the_batch(self):
+        from streamlit.testing.v1 import AppTest
+
+        at = AppTest.from_string(CLEAR_BATCH_APP, default_timeout=30).run()
+        self.assertFalse(list(at.exception), [str(item) for item in at.exception])
+        box = next(widget for widget in at.text_input if widget.label == "Max load (gal)")
+        self.assertEqual(box.value, "")
+        self.assertTrue(any(widget.key == "batch_sheet_generate" for widget in at.button))
+        box.set_value("55").run()
+        self.assertEqual(at.session_state.get("batch_sheet_max_load"), "55")
+        at.button(key="batch_sheet_clear").click().run()
+        self.assertFalse(list(at.exception), [str(item) for item in at.exception])
+        self.assertFalse(at.session_state.get("batch_sheet_max_load"))
 
 
 class SheetFormatTests(unittest.TestCase):
