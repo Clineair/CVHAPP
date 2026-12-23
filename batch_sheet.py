@@ -1288,10 +1288,10 @@ def _job_forms(drive_name, registration, driver=""):
             placeholder=f"Default: {default_max} gal (override for DA)",
             help=f"Default: {default_max} gal (override for DA)",
         )
-        if override_error:
-            st.warning(override_error)
     with generate_col:
         generate_clicked = st.button("Generate batch sheet", key="batch_sheet_generate", use_container_width=True)
+    if override_error:
+        st.warning(override_error)
     if generate_clicked:
         st.session_state["batch_sheet_show_output"] = True
     if not st.session_state.get("batch_sheet_show_output"):
@@ -1308,6 +1308,8 @@ def _job_forms(drive_name, registration, driver=""):
         if not specs:
             raise ValueError("Load a batch before generating the sheet.")
         logo = bundled_logo_src()
+        if override_error:
+            return
         parse_max_load_override(st.session_state.get("batch_sheet_max_load"))
         html = render_batch_sheet_html(
             drive_name,

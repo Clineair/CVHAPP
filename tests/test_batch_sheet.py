@@ -980,6 +980,12 @@ class MaxLoadOverrideTests(unittest.TestCase):
         self.assertTrue(any(widget.key == "batch_sheet_generate" for widget in at.button))
         box.set_value("55").run()
         self.assertEqual(at.session_state.get("batch_sheet_max_load"), "55")
+        box.set_value("55 gal").run()
+        warnings = [item.value or "" for item in at.warning]
+        errors = [item.value or "" for item in at.error]
+        self.assertEqual(warnings.count("Max load must be a number."), 1)
+        self.assertFalse(any("Max load must be a number." in text for text in errors))
+        self.assertFalse(any("ConversionSyntax" in text for text in warnings + errors))
         at.button(key="batch_sheet_clear").click().run()
         self.assertFalse(list(at.exception), [str(item) for item in at.exception])
         self.assertFalse(at.session_state.get("batch_sheet_max_load"))
