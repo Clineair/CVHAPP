@@ -10,7 +10,7 @@ from __future__ import annotations
 import base64
 import re
 from dataclasses import dataclass, field
-from decimal import Decimal, ROUND_CEILING, ROUND_HALF_UP
+from decimal import Decimal, InvalidOperation, ROUND_CEILING, ROUND_HALF_UP
 from html import escape
 from pathlib import Path
 
@@ -391,7 +391,34 @@ def truck_for(name):
 def D(value):
     if isinstance(value, Decimal):
         return value
-    return Decimal(str(value).strip())
+    return parse_number(value, "This value")
+
+
+def parse_number(value, label="This value"):
+    """Read a form number. Blank or malformed text raises a plain-English ValueError."""
+    if isinstance(value, Decimal):
+        return value
+    text = str(value if value is not None else "").strip().replace(",", "")
+    name = str(label or "This value").strip() or "This value"
+    if not text:
+        raise ValueError(f"Enter {name}.")
+    try:
+        return Decimal(text)
+    except (InvalidOperation, ValueError) as exc:
+        raise ValueError(f"{name} must be a number.") from exc
+
+
+def user_error_text(exc):
+    """Never show a raw Decimal ConversionSyntax warning on the Batch Sheet form."""
+    text = str(exc or "").strip()
+    if (
+        not text
+        or "ConversionSyntax" in text
+        or "InvalidOperation" in text
+        or text.startswith("[<class ")
+    ):
+        return "Enter a valid number for acres, GPA, rate, or REI."
+    return text
 
 
 def plan_loads(acres, gpa, max_load_gal, pull_gal, max_loads_per_batch):
@@ -584,7 +611,7 @@ def parse_product_piece(piece):
 
 def product_from_rate(name, rate, unit, rei_hours=None):
     canonical = normalize_unit(unit)
-    rate_d = D(rate)
+    rate_d = parse_number(rate, f"{name} rate")
     kind = "unknown"
     base = None
     if canonical in _LIQUID_TO_FLOZ:
@@ -600,7 +627,7 @@ def product_from_rate(name, rate, unit, rei_hours=None):
     elif rei_hours is None or str(rei_hours).strip() == "":
         rei = None
     else:
-        rei = D(rei_hours)
+        rei = parse_number(rei_hours, f"{name} REI hours")
     if adjuvant:
         rei = None
     return Product(
@@ -785,8 +812,8 @@ def job_input_from_form(data):
     return JobInput(
         job_number=str(data.get("job_number") or "").strip(),
         customer=str(data.get("customer") or "").strip(),
-        acres=D(data["acres"]),
-        gpa=D(data["gpa"]),
+        acres=parse_number(data.get("acres"), "acres"),
+        gpa=parse_number(data.get("gpa"), "GPA"),
         products=products,
         crop=str(data.get("crop") or "").strip(),
         pest=str(data.get("pest") or "").strip(),
@@ -1191,7 +1218,7 @@ def _job_forms(drive_name, registration, driver=""):
             note = pooling_note(
                 [job_input_from_form(item) for item in ready], drive_name, registration,
             )
-        except (ValueError, ArithmeticError):
+        except (ValueError, ArithmeticError, InvalidOperation):
             note = ""
         if note:
             st.info(note)
@@ -1219,8 +1246,8 @@ def _job_forms(drive_name, registration, driver=""):
             logo_src=logo,
             driver=driver_name,
         )
-    except (ValueError, ArithmeticError) as exc:
-        st.error(str(exc))
+    except (ValueError, ArithmeticError, InvalidOperation) as exc:
+        st.error(user_error_text(exc))
         return
     batch_label = st.session_state.get("batch_sheet_form_number") or active or "batch"
     _remember_inventory_jobs(specs, batch_label)
@@ -1367,8 +1394,8 @@ def _one_job_form(index, job, drive_name, registration):
             )
             for warning in planned.warnings:
                 st.warning(warning)
-        except (ValueError, ArithmeticError) as exc:
-            st.warning(str(exc))
+        except (ValueError, ArithmeticError, InvalidOperation) as exc:
+            st.warning(user_error_text(exc))
             form_ok = False
         if not form_ok:
             return None

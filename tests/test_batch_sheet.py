@@ -283,6 +283,90 @@ class LayoutTests(unittest.TestCase):
         self.assertEqual(len(HTML(string=longest).render().pages), 1)
 
 
+class NumberParseTests(unittest.TestCase):
+    def _form(self, **overrides):
+        data = {
+            "job_number": "3417765",
+            "customer": "William Roozen - Washington Bulb Co.",
+            "acres": "21",
+            "gpa": "5",
+            "products": [
+                {"name": "Crosshair", "rate": "4", "unit": "flozs", "rei_hours": None},
+            ],
+            "fields_text": "OO #1",
+        }
+        data.update(overrides)
+        return data
+
+    def test_blank_or_malformed_numbers_raise_plain_english(self):
+        from decimal import Decimal, InvalidOperation
+
+        with self.assertRaises(InvalidOperation) as raw:
+            Decimal("")
+        self.assertEqual(str(raw.exception), "[<class 'decimal.ConversionSyntax'>]")
+        self.assertEqual(
+            bs.user_error_text(raw.exception),
+            "Enter a valid number for acres, GPA, rate, or REI.",
+        )
+        self.assertNotIn("ConversionSyntax", bs.user_error_text(raw.exception))
+
+        with self.assertRaises(ValueError) as blank_acres:
+            bs.job_input_from_form(self._form(acres=""))
+        self.assertEqual(str(blank_acres.exception), "Enter acres.")
+        self.assertNotIn("ConversionSyntax", str(blank_acres.exception))
+
+        with self.assertRaises(ValueError) as blank_gpa:
+            bs.job_input_from_form(self._form(gpa="  "))
+        self.assertEqual(str(blank_gpa.exception), "Enter GPA.")
+
+        with self.assertRaises(ValueError) as bad_rate:
+            bs.job_input_from_form(self._form(products=[
+                {"name": "Crosshair", "rate": "4 fl oz", "unit": "flozs", "rei_hours": None},
+            ]))
+        self.assertEqual(str(bad_rate.exception), "Crosshair rate must be a number.")
+        self.assertNotIn("ConversionSyntax", str(bad_rate.exception))
+
+        with self.assertRaises(ValueError) as bad_rei:
+            bs.product_from_rate("Patriot", "0.1", "ounces", rei_hours="four")
+        self.assertEqual(str(bad_rei.exception), "Patriot REI hours must be a number.")
+
+        parsed = bs.job_input_from_form(self._form(acres="1,234.5", gpa="5.0"))
+        self.assertEqual(parsed.acres, Decimal("1234.5"))
+        self.assertEqual(parsed.gpa, Decimal("5.0"))
+
+    def test_job_form_warning_does_not_show_conversion_syntax(self):
+        from streamlit.testing.v1 import AppTest
+
+        at = AppTest.from_string(BLANK_ACRES_FORM_APP, default_timeout=30).run()
+        self.assertFalse(list(at.exception), [str(item) for item in at.exception])
+        warnings = [item.value or "" for item in at.warning]
+        self.assertTrue(any(text == "Enter acres." for text in warnings), warnings)
+        self.assertFalse(any("ConversionSyntax" in text for text in warnings), warnings)
+
+
+BLANK_ACRES_FORM_APP = """
+import streamlit as st
+import batch_sheet as bs
+
+if not st.session_state.get("_blank_acres_seeded"):
+    st.session_state["batch_sheet_jobs"] = [{
+        "job_number": "3417765",
+        "display_name": "William Roozen - Washington Bulb Co.",
+        "customer": "Wilbur Ellis Mt. Vernon",
+        "grower": "William Roozen - Washington Bulb Co.",
+        "acres": "",
+        "gpa": "5",
+        "products_text": "Crosshair (4 flozs)",
+        "fields_text": "OO #1",
+        "application_window": "Dec 21–Jan 7 (assigned Dec 28)",
+        "note": "",
+    }]
+    st.session_state["batch_sheet_active_number"] = "WB"
+    st.session_state["_blank_acres_seeded"] = True
+bs.render_batch_sheet_panel("Heli4", "N893PC", "Barry Markham")
+"""
+
+
 class ManualEntryTests(unittest.TestCase):
     def test_rows_become_jobs(self):
         rows = bs.jobs_from_manual_rows([
