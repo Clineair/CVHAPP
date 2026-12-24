@@ -68,7 +68,7 @@ stored in separate `Job` and `Expense Type` columns.
 
 ## Photo reading
 
-- PDF: text read with pypdf (same as the BL2 bulletin pre-fill).
+- PDF: text read with pypdf.
 - Photo (JPEG/PNG/WebP): Tesseract OCR through `pytesseract`. Streamlit Cloud
   installs Tesseract from `packages.txt`. If Tesseract is missing the form says
   so and the employee types the fields.

@@ -717,7 +717,7 @@ def mime_type_for(ext):
 
 
 def extract_pdf_text(data):
-    """Text from a PDF with pypdf, the same reader the BL2 bulletin pre-fill uses."""
+    """Text from a PDF with pypdf."""
     from pypdf import PdfReader
     reader = PdfReader(io.BytesIO(bytes(data)))
     parts = []
