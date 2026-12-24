@@ -43,6 +43,19 @@ KNOWN_REI_HOURS = {
 }
 KNOWN_REI_ORDER = ("patriot", "stinger", "prowl h2o")
 
+COMPLIANCE_OMIT = "Not checked / omit"
+COMPLIANCE_COMPLIANT = "Compliant (Federal Label & ESA/PULA)"
+COMPLIANCE_LIMITS = "Limits apply — see notes"
+COMPLIANCE_STATUS_OPTIONS = (COMPLIANCE_OMIT, COMPLIANCE_COMPLIANT, COMPLIANCE_LIMITS)
+COMPLIANCE_ESA_DEFAULT = "No active PULA restrictions"
+COMPLIANCE_SOURCE_DEFAULT = "Federal EPA Label & ESA/PULA"
+_COMPLIANCE_OMIT_STATUSES = {
+    "",
+    "omit",
+    "not checked",
+    "not checked / omit",
+}
+
 ADJUVANT_NAMES = ("interlock", "preference", "crosshair", "whetstone")
 ADJUVANT_HINTS = ("surfactant", "drift agent", "drift control", "adjuvant", "spreader", "sticker")
 
@@ -111,6 +124,7 @@ table.mix td:first-child, table.mix th:first-child { text-align: left; }
 .comments .title { font-weight: bold; }
 .comments ul { margin: 1px 0 1px 16px; padding: 0; }
 .comments li { margin: 2px 0; }
+.compliance { border-top: 1px solid #1f3a68; margin: 1px 0 0; padding: 1px 0 0; font-size: 9.5pt; line-height: 1.05; }
 .foot { margin-top: 1px; }"""
 
 SHEET_FOOTER = """<div class="foot">
@@ -133,6 +147,15 @@ class Product:
     base_per_acre: Decimal | None
     adjuvant: bool
     rei_hours: Decimal | None = None
+
+
+@dataclass
+class ComplianceInfo:
+    status: str = ""
+    date_checked: str = ""
+    esa_pula: str = ""
+    note: str = ""
+    source: str = COMPLIANCE_SOURCE_DEFAULT
 
 
 @dataclass
@@ -754,7 +777,61 @@ def plan_job(job, truck_name, max_load_gal, dry_note_already=False):
     return plan, dry_note_already
 
 
-def render_batch_sheet_html(mixtruck, aircraft, batch_number, jobs, logo_src="flaglogo.png", driver="", revised_at="", max_load_override=None):
+def today_checked_text(today=None):
+    """Customer-facing date, such as Dec 24, 2026."""
+    from datetime import date as date_cls
+    day = today or date_cls.today()
+    return f"{day.strftime('%b')} {day.day}, {day.year}"
+
+
+def normalize_compliance(compliance):
+    """Return ComplianceInfo when the sheet should print a Compliance block.
+
+    Blank, omitted, or 'Not checked / omit' leaves the sheet unchanged.
+    """
+    if compliance is None:
+        return None
+    if isinstance(compliance, ComplianceInfo):
+        data = {
+            "status": compliance.status,
+            "date_checked": compliance.date_checked,
+            "esa_pula": compliance.esa_pula,
+            "note": compliance.note,
+            "source": compliance.source,
+        }
+    elif isinstance(compliance, dict):
+        data = compliance
+    else:
+        return None
+    status = " ".join(str(data.get("status") or "").split())
+    if status.casefold() in _COMPLIANCE_OMIT_STATUSES:
+        return None
+    date_checked = " ".join(str(data.get("date_checked") or "").split())
+    esa_pula = " ".join(str(data.get("esa_pula") or "").split())
+    note = _clean_note(data.get("note") or "")
+    source = " ".join(str(data.get("source") or "").split()) or COMPLIANCE_SOURCE_DEFAULT
+    return ComplianceInfo(
+        status=status,
+        date_checked=date_checked,
+        esa_pula=esa_pula,
+        note=note,
+        source=source,
+    )
+
+
+def compliance_from_session(state):
+    """Read the optional Compliance widgets. Omit keeps the printed sheet clean."""
+    state = state or {}
+    return normalize_compliance({
+        "status": state.get("batch_sheet_compliance_status") or COMPLIANCE_OMIT,
+        "date_checked": state.get("batch_sheet_compliance_date") or "",
+        "esa_pula": state.get("batch_sheet_compliance_esa") or "",
+        "note": state.get("batch_sheet_compliance_note") or "",
+        "source": state.get("batch_sheet_compliance_source") or COMPLIANCE_SOURCE_DEFAULT,
+    })
+
+
+def render_batch_sheet_html(mixtruck, aircraft, batch_number, jobs, logo_src="flaglogo.png", driver="", revised_at="", max_load_override=None, compliance=None):
     """Approved one-page mix sheet. logo_src '' omits the image."""
     tail = tail_number(aircraft)
     override = parse_max_load_override(max_load_override)
@@ -798,6 +875,10 @@ def render_batch_sheet_html(mixtruck, aircraft, batch_number, jobs, logo_src="fl
     sections = [_job_section(block) for block in blocks]
     if sections:
         lines.append("\n\n".join(sections))
+        lines.append("")
+    compliance_html = _compliance_html(compliance)
+    if compliance_html:
+        lines.append(compliance_html)
         lines.append("")
     lines.extend([SHEET_FOOTER, "</body>", "</html>"])
     return "\n".join(lines) + "\n"
@@ -1280,6 +1361,7 @@ def _job_forms(drive_name, registration, driver=""):
             note = ""
         if note:
             st.info(note)
+    _compliance_form()
     max_col, generate_col = st.columns([2, 1], vertical_alignment="bottom")
     with max_col:
         st.text_input(
@@ -1319,6 +1401,7 @@ def _job_forms(drive_name, registration, driver=""):
             logo_src=logo,
             driver=driver_name,
             max_load_override=st.session_state.get("batch_sheet_max_load"),
+            compliance=compliance_from_session(st.session_state),
         )
     except (ValueError, ArithmeticError, InvalidOperation) as exc:
         st.error(user_error_text(exc))
@@ -1490,6 +1573,57 @@ def _one_job_form(index, job, drive_name, registration, max_load_gal=None):
             "days_to_harvest": days,
             "application_window": window,
         }
+
+
+def _compliance_form():
+    """Optional customer-facing compliance fields. Omit leaves the sheet unchanged."""
+    import streamlit as st
+
+    st.markdown("**Compliance**")
+    st.caption("Optional. Leave on Not checked / omit to keep the printed sheet unchanged.")
+    _init_widget("batch_sheet_compliance_status", COMPLIANCE_OMIT)
+    status = st.selectbox(
+        "Compliance status",
+        COMPLIANCE_STATUS_OPTIONS,
+        key="batch_sheet_compliance_status",
+    )
+    previous = st.session_state.get("batch_sheet_compliance_status_seen")
+    st.session_state["batch_sheet_compliance_status_seen"] = status
+    if status == COMPLIANCE_OMIT:
+        return
+    _init_widget("batch_sheet_compliance_date", today_checked_text())
+    esa_default = COMPLIANCE_ESA_DEFAULT if status == COMPLIANCE_COMPLIANT else ""
+    _init_widget("batch_sheet_compliance_esa", esa_default)
+    current_esa = str(st.session_state.get("batch_sheet_compliance_esa") or "").strip()
+    if previous != status:
+        if status == COMPLIANCE_LIMITS and current_esa == COMPLIANCE_ESA_DEFAULT:
+            st.session_state["batch_sheet_compliance_esa"] = ""
+        elif status == COMPLIANCE_COMPLIANT and not current_esa:
+            st.session_state["batch_sheet_compliance_esa"] = COMPLIANCE_ESA_DEFAULT
+    _init_widget("batch_sheet_compliance_note", "")
+    _init_widget("batch_sheet_compliance_source", COMPLIANCE_SOURCE_DEFAULT)
+    date_col, esa_col = st.columns(2)
+    with date_col:
+        st.text_input("Date checked", key="batch_sheet_compliance_date")
+    with esa_col:
+        esa_placeholder = (
+            COMPLIANCE_ESA_DEFAULT if status == COMPLIANCE_COMPLIANT else "Describe the PULA limits"
+        )
+        st.text_input(
+            "ESA/PULA result",
+            key="batch_sheet_compliance_esa",
+            placeholder=esa_placeholder,
+        )
+    st.text_input(
+        "Source",
+        key="batch_sheet_compliance_source",
+        help="Printed on the customer sheet. Default is the federal label and ESA/PULA check.",
+    )
+    st.text_area(
+        "Compliance note / REI note (optional)",
+        key="batch_sheet_compliance_note",
+        placeholder="Shown on the sheet only when filled in.",
+    )
 
 
 def _init_widget(key, value):
@@ -1758,6 +1892,23 @@ def _comments_html(jobs):
         "  </ul>\n"
         "</div>"
     )
+
+
+def _compliance_html(compliance):
+    """Compact customer-facing Compliance line. Empty when the check was omitted."""
+    info = normalize_compliance(compliance)
+    if info is None:
+        return ""
+    bits = [escape(info.status)]
+    if info.date_checked:
+        bits.append("Checked " + escape(info.date_checked))
+    if info.esa_pula:
+        bits.append("ESA/PULA: " + escape(info.esa_pula))
+    if info.source:
+        bits.append("Source: " + escape(info.source))
+    if info.note:
+        bits.append(escape(_comment_sentence(info.note)))
+    return '<div class="compliance"><b>COMPLIANCE:</b> ' + " · ".join(bits) + "</div>"
 
 
 def _adjuvant_sentence(names):

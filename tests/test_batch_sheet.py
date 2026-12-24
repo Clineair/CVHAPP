@@ -1106,5 +1106,163 @@ class SheetFormatTests(unittest.TestCase):
         self.assertNotIn("Keep agitating", html)
 
 
+def _sample_compliance(**overrides):
+    data = {
+        "status": bs.COMPLIANCE_COMPLIANT,
+        "date_checked": "Dec 24, 2026",
+        "esa_pula": bs.COMPLIANCE_ESA_DEFAULT,
+        "note": "Follow the longest REI on this sheet before re-entry",
+        "source": bs.COMPLIANCE_SOURCE_DEFAULT,
+    }
+    data.update(overrides)
+    return data
+
+
+class ComplianceTests(unittest.TestCase):
+    def test_omitted_compliance_keeps_the_approved_sheet_clean(self):
+        html = bs.render_batch_sheet_html(
+            "Heli4", "N893PC", "85", batch_85_jobs(), logo_src="flaglogo.png", driver="Ron Cline",
+        )
+        self.assertEqual(html, APPROVED.read_text(encoding="utf-8"))
+        self.assertNotIn("COMPLIANCE", html)
+        self.assertNotIn('class="compliance"', html)
+        omitted = bs.render_batch_sheet_html(
+            "Heli4", "N893PC", "85", batch_85_jobs(), logo_src="flaglogo.png", driver="Ron Cline",
+            compliance={"status": bs.COMPLIANCE_OMIT, "date_checked": "Dec 24, 2026"},
+        )
+        self.assertEqual(omitted, html)
+        self.assertIsNone(bs.normalize_compliance(None))
+        self.assertIsNone(bs.normalize_compliance({"status": ""}))
+        self.assertIsNone(bs.normalize_compliance({"status": "omit"}))
+
+    def test_filled_compliance_prints_a_customer_facing_block(self):
+        html = bs.render_batch_sheet_html(
+            "Heli4", "N893PC", "85", batch_85_jobs(), logo_src="flaglogo.png", driver="Ron Cline",
+            compliance=_sample_compliance(),
+        )
+        self.assertIn("<b>COMPLIANCE:</b>", html)
+        self.assertIn("Compliant (Federal Label &amp; ESA/PULA)", html)
+        self.assertIn("Checked Dec 24, 2026", html)
+        self.assertIn("ESA/PULA: No active PULA restrictions", html)
+        self.assertIn("Source: Federal EPA Label &amp; ESA/PULA", html)
+        self.assertIn("Follow the longest REI on this sheet before re-entry.", html)
+        self.assertNotIn("Note:", html)
+        self.assertNotIn("Bulletin ID", html)
+        self.assertNotIn("EPA Reg", html)
+        self.assertNotIn("internal_id", html)
+        lowered = html.casefold()
+        self.assertNotIn("jar test", lowered)
+        self.assertNotIn("keep agitating", lowered)
+        self.assertNotIn("signals:", lowered)
+        self.assertIn("<li><b>3, 5, 7, 9:</b> Please let Bob know a day ahead of time so he can make sure cows aren’t out in a field.</li>", html)
+        from weasyprint import HTML
+        self.assertEqual(len(HTML(string=html, base_url=str(ROOT)).render().pages), 1)
+
+    def test_limits_apply_prints_the_note_and_stays_one_page_on_a_full_pool(self):
+        acres = [19, 21, 17, 28, 33, 19, 16, 30, 21, 47, 28]
+        fields = [
+            "Grants", "AirPort North 2027 Tul", "Airport Middle, WBC Grass Plantede",
+            "Howard Middle", "PETERSON HORSESHOE", "OO #4", "OO#5", "OO # 8-9",
+            "OO #1", "William #2", "Jones South",
+        ]
+        notes = [
+            "Watch Business park to the West, we have had drift complain in past, Can leave buffer if needed.",
+            "Watch WBC Grass field in South West corner, 1 acre.",
+            "The 1 acre peice in the Northwest of field is a planted Grass field — do not spray and try not to drift on. Spray 17 acres south, ? ask Mike.",
+            "Do Not Spray small 1 acre field Tulip Howard Middle.",
+            "",
+            "Field is in Open, House in West side grower own.",
+            "",
+            "Field in Open Surrounded by Dyke. Watch House in North West Corner of field, we have had drift complaint in past.",
+            "",
+            "",
+            "Daffs open field — Organic Blueberry Field to the East across Lane, Grower is a concern.",
+        ]
+        jobs = [
+            _comment_job(str(3417139 + index), fields[index], notes[index], window="Dec 21–Jan 7 (assigned Dec 28)")
+            for index in range(11)
+        ]
+        for job, acre in zip(jobs, acres):
+            job.acres = Decimal(str(acre))
+        html = bs.render_batch_sheet_html(
+            "Heli4", "N893PC", "WB", jobs, logo_src="", driver="Barry Markham",
+            compliance=_sample_compliance(
+                status=bs.COMPLIANCE_LIMITS,
+                esa_pula="Keep the labeled buffer along the creek",
+                note="REI remains 12 hours",
+            ),
+        )
+        self.assertIn("Limits apply — see notes", html)
+        self.assertIn("ESA/PULA: Keep the labeled buffer along the creek", html)
+        self.assertIn("REI remains 12 hours.", html)
+        self.assertEqual(html.count("<b>Mixing order:</b>"), 1)
+        self.assertEqual(html.count("<b>COMPLIANCE:</b>"), 1)
+        from weasyprint import HTML
+        self.assertEqual(len(HTML(string=html).render().pages), 1)
+
+    def test_compliance_fields_default_to_omit_and_print_when_filled(self):
+        from streamlit.testing.v1 import AppTest
+
+        at = AppTest.from_string(COMPLIANCE_FORM_APP, default_timeout=60).run()
+        self.assertFalse(list(at.exception), [str(item) for item in at.exception])
+        status = next(widget for widget in at.selectbox if widget.label == "Compliance status")
+        self.assertEqual(status.value, bs.COMPLIANCE_OMIT)
+        self.assertFalse(any(widget.label == "Date checked" for widget in at.text_input))
+        at.button(key="batch_sheet_generate").click().run()
+        self.assertFalse(list(at.exception), [str(item) for item in at.exception])
+        omitted_html = at.session_state.get("batch_sheet_last_html") or ""
+        self.assertNotIn("COMPLIANCE", omitted_html)
+        status.set_value(bs.COMPLIANCE_COMPLIANT).run()
+        self.assertFalse(list(at.exception), [str(item) for item in at.exception])
+        self.assertTrue(any(widget.label == "Date checked" for widget in at.text_input))
+        self.assertEqual(
+            next(widget for widget in at.text_input if widget.label == "ESA/PULA result").value,
+            bs.COMPLIANCE_ESA_DEFAULT,
+        )
+        self.assertEqual(
+            next(widget for widget in at.text_input if widget.label == "Source").value,
+            bs.COMPLIANCE_SOURCE_DEFAULT,
+        )
+        at.text_input(key="batch_sheet_compliance_date").set_value("Dec 24, 2026").run()
+        at.button(key="batch_sheet_generate").click().run()
+        self.assertFalse(list(at.exception), [str(item) for item in at.exception])
+        filled_html = at.session_state.get("batch_sheet_last_html") or ""
+        self.assertIn("COMPLIANCE", filled_html)
+        self.assertIn("Compliant (Federal Label &amp; ESA/PULA)", filled_html)
+        self.assertIn("No active PULA restrictions", filled_html)
+        self.assertIn("Federal EPA Label &amp; ESA/PULA", filled_html)
+        pdf = at.session_state.get("batch_sheet_last_pdf") or b""
+        self.assertTrue(pdf.startswith(b"%PDF"))
+        self.assertIn("COMPLIANCE", pdf_open.pdf_text(pdf))
+        status.set_value(bs.COMPLIANCE_LIMITS).run()
+        self.assertFalse(list(at.exception), [str(item) for item in at.exception])
+        self.assertEqual(
+            next(widget for widget in at.text_input if widget.label == "ESA/PULA result").value,
+            "",
+        )
+
+
+COMPLIANCE_FORM_APP = """
+import streamlit as st
+import batch_sheet as bs
+
+if not st.session_state.get("_compliance_seeded"):
+    st.session_state["batch_sheet_jobs"] = [{
+        "job_number": "1",
+        "display_name": "North Farm",
+        "acres": "10",
+        "gpa": "4",
+        "products_text": "Stinger (2 flozs)",
+        "fields_text": "North",
+        "crop": "Wheat",
+        "pest": "Weeds",
+    }]
+    st.session_state["batch_sheet_active_number"] = "1"
+    st.session_state["batch_sheet_form_number"] = "1"
+    st.session_state["_compliance_seeded"] = True
+bs.render_batch_sheet_panel("Heli4", "N893PC", "Ron Cline")
+"""
+
+
 if __name__ == "__main__":
     unittest.main()
