@@ -89,6 +89,7 @@ class LocalModuleReloadTests(unittest.TestCase):
                 "loading_sheet_pdf",
                 "inventory",
                 "batch_sheet",
+                "saved_batch_sheets",
                 "photo_count",
                 "sms",
                 "squawk_status",
@@ -109,6 +110,7 @@ class LocalModuleReloadTests(unittest.TestCase):
         import loading_sheet_pdf
         import inventory
         import batch_sheet
+        import saved_batch_sheets
         self.assertTrue(hasattr(employee_receipts, "vendor_choice_from_text"))
         self.assertTrue(hasattr(bnsf_weather, "locate_milepost"))
         self.assertTrue(hasattr(bnsf_daily_report, "gather_daily_report"))
@@ -118,6 +120,7 @@ class LocalModuleReloadTests(unittest.TestCase):
         self.assertTrue(hasattr(loading_sheet_pdf, "parse_loading_sheet_pdf"))
         self.assertTrue(hasattr(inventory, "on_hand"))
         self.assertTrue(hasattr(batch_sheet, "plan_loads"))
+        self.assertTrue(hasattr(saved_batch_sheets, "list_saved_sheets"))
 
     def test_squawk_modules_reload_in_dependency_order(self):
         names = self.s["_LOCAL_HELPER_MODULES"]

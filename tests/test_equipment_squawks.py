@@ -4815,7 +4815,7 @@ def css_without_default_home_nav(markup):
     import re
     keys = (
         "nav_pilot", "nav_driver", "nav_blt", "nav_yearly_items", "nav_employees",
-        "nav_crew_map", "nav_inventory", "nav_sms", "nav_emergency",
+        "nav_crew_map", "nav_inventory", "nav_sms", "nav_saved_batch_sheets", "nav_emergency",
     )
 
     def drop_rule(match):
@@ -5060,6 +5060,7 @@ class HeaderAndEquipmentPageTests(unittest.TestCase):
         self.assertLess(labels.index(employees_label), labels.index("Crew map"))
         self.assertIn("Inventory", labels)
         self.assertIn("SMS", labels)
+        self.assertIn("Saved Batch Sheets", labels)
 
     def test_employees_header_navigation_and_blank_placeholders(self):
 
