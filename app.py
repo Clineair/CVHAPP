@@ -21,6 +21,7 @@ import fpo_client
 import loading_sheet_pdf
 import inventory
 import batch_sheet
+import saved_batch_sheets
 import sms
 import aircraft_squawks
 import squawk_status
@@ -47,6 +48,7 @@ _LOCAL_HELPER_MODULES = (
     "loading_sheet_pdf",
     "inventory",
     "batch_sheet",
+    "saved_batch_sheets",
     "photo_count",
     "sms",
     "squawk_status",
@@ -518,6 +520,9 @@ with header_right:
         _header_btn("Inventory", "Inventory", "nav_inventory")
     with r4c3:
         _header_btn("SMS", "SMS", "nav_sms")
+    r5c1, r5c2, r5c3 = st.columns(3)
+    with r5c1:
+        _header_btn("Saved Batch Sheets", "Saved Batch Sheets", "nav_saved_batch_sheets")
 
 # ────────────────────────────────────────────────
 # Session State
@@ -13991,12 +13996,19 @@ if st.session_state.current_mode == "Pilot":
         if st.button("Batch Sheet", key="pilot_batch_sheet_open_btn", type="primary", use_container_width=True):
             st.session_state.pilot_batch_sheet_open = True
             batch_gate = batch_sheet.pilot_menu_batch_sheet(selected_aircraft, part, opened=True)
+        if st.button("Saved Batch Sheets", key="pilot_saved_batch_sheets_btn", use_container_width=True):
+            st.session_state.current_mode = "Saved Batch Sheets"
+            st.rerun()
         if batch_gate["pages"]:
             batch_sheet.render_batch_sheet_panel(
-                batch_drive, aircraft_data["registration"], batch_driver
+                batch_drive, aircraft_data["registration"], batch_driver,
+                spreadsheet_fn=_gsheets_spreadsheet, secrets=st.secrets,
             )
     else:
         st.session_state.pilot_batch_sheet_open = False
+        if st.button("Saved Batch Sheets", key="pilot_saved_batch_sheets_home_btn", use_container_width=True):
+            st.session_state.current_mode = "Saved Batch Sheets"
+            st.rerun()
     st.subheader(f"Aircraft Configuration – {part}")
     empty_weight = aircraft_empty_weight(aircraft_data, part)
     empty_label = "Aircraft empty weight with spray gear" if part == "Part 137" else "Aircraft empty weight"
@@ -14089,6 +14101,9 @@ if st.session_state.current_mode == "Pilot":
 # ────────────────────────────────────────────────
 elif st.session_state.current_mode == "Driver":
     st.title("🚚 Driver Pre-Trip & Water Load Tool")
+    if st.button("Saved Batch Sheets", key="driver_saved_batch_sheets_btn", use_container_width=True):
+        st.session_state.current_mode = "Saved Batch Sheets"
+        st.rerun()
    
     truck_options = ["Heli2", "Heli3", "Heli4", "Seed1", "C8000"]
     selected = st.selectbox("Select Truck", truck_options, index=0)
@@ -14328,6 +14343,15 @@ elif st.session_state.current_mode == "Driver":
 # ────────────────────────────────────────────────
 elif st.session_state.current_mode == "Inventory":
     inventory.render_inventory(DRIVERS, _gsheets_spreadsheet)
+
+elif st.session_state.current_mode == "Saved Batch Sheets":
+    try:
+        _saved_batch_secrets = st.secrets
+    except Exception:
+        _saved_batch_secrets = None
+    saved_batch_sheets.render_saved_batch_sheets(
+        _gsheets_spreadsheet, secrets=_saved_batch_secrets, drivers=DRIVERS,
+    )
 
 elif st.session_state.current_mode == "SMS":
     sms.render_sms(_gsheets_spreadsheet, _sms_reporting_employee())

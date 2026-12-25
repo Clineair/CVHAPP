@@ -48,9 +48,17 @@ Washington Bulb is the exception. When every job in a pool is Washington Bulb (t
 3. The list should show Number, Schedule Date, Status, Pilot, Total Acres, Customers, and Products. Billed and Paid stay hidden until **Show billed and paid** is on.
 4. Load a batch you already know (Batch 85 is the sample in the tests). Check job numbers, acres, growers, and fields.
 5. GPA and each product rate should be filled in from Flight Plan Online. Crop and pest fill in when the job page has them. Fix anything that is blank.
-6. Generate the sheet. The PDF link opens in a new tab so an iPhone Home Screen icon is not replaced by the PDF viewer. Swipe or tap Done to come back. The batch stays on the page, and Home does not clear it. The HTML download still works if the PDF step fails.
+6. Generate the sheet. The PDF link opens in a new tab so an iPhone Home Screen icon is not replaced by the PDF viewer. Swipe or tap Done to come back. The batch stays on the page, and Home does not clear it. The HTML download still works if the PDF step fails. Each generated sheet is also saved to **Saved Batch Sheets** so it can be opened later from another phone or computer. If that save fails, the sheet on screen and the downloads still work, and the page shows a warning.
 7. On a known job, check loads, gallons per load, batch gallons, the pull, and the top-off against the mix you would actually fly.
 8. Mixing order is printed once per section. It starts with water at least half full and agitator on, then dry products before liquids, and InterLock last. When batch sizes differ, step 1 lists the starting water for each batch and the last step says fill with water to batch total. Water is in gallons, never ounces. Dry products say weight ounces. Each product's rate per acre from the loading sheet is printed beside that product's batch amount.
 9. REI lists the products that are not adjuvants. Preference, InterLock, Crosshair, and Whetstone have no REI. An unknown product leaves the REI box empty so you can type the hours.
 10. Job comments print in a Comments box, one line each. When a comment belongs to a field, the line starts with that Field #. Application windows print there too.
 11. **Compliance** is optional. Leave **Compliance status** on **Not checked / omit** and the printed sheet stays unchanged. Choose **Compliant (Federal Label & ESA/PULA)** or **Limits apply — see notes** to print one compact COMPLIANCE line for the customer: status, date checked, ESA/PULA result, source (default **Federal EPA Label & ESA/PULA**), and any note. Clear batch resets those fields.
+
+## Saved Batch Sheets
+
+**Saved Batch Sheets** is a Home button, and it is also on the Pilot Batch Sheet screen and the Driver screen. It lists every generated sheet, newest first, with batch number, mixtruck, aircraft, driver, growers, acres, and the Pacific date and time. Search by those labels. Open a row to preview the sheet and download the PDF or HTML.
+
+The history is stored on the same spreadsheet as FRAT and inventory (`Batch_Sheets` and `Batch_Sheet_Files` tabs, created on the first save). HTML and PDF files are also copied to the Google Drive folder **CVH Saved Batch Sheets** when the service account can use Drive. The folder link is shown at the top of the page. A PDF dropped into that folder appears in the same list.
+
+**Upload Batch Sheet PDF** saves a sheet that was made outside CVHAPP. Label, batch number, mixtruck, and driver are optional.

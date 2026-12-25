@@ -984,7 +984,7 @@ def clear_batch_state(state):
     state["batch_sheet_just_cleared"] = True
 
 
-def render_batch_sheet_panel(drive_name, registration, driver=""):
+def render_batch_sheet_panel(drive_name, registration, driver="", spreadsheet_fn=None, secrets=None):
     """Pilot panel: Loading Sheets PDF first, then the editable mix form."""
     import streamlit as st
 
@@ -1037,8 +1037,11 @@ def render_batch_sheet_panel(drive_name, registration, driver=""):
             _load_batch_controls()
     with st.expander("Enter a batch by hand"):
         _manual_entry()
+    if st.button("Saved Batch Sheets", key="batch_sheet_open_saved", use_container_width=True):
+        st.session_state.current_mode = "Saved Batch Sheets"
+        st.rerun()
     if st.session_state.get("batch_sheet_jobs"):
-        _job_forms(drive_name, registration, driver)
+        _job_forms(drive_name, registration, driver, spreadsheet_fn=spreadsheet_fn, secrets=secrets)
 
 
 def _apply_loading_sheet_pdf(data):
@@ -1326,7 +1329,7 @@ def sheet_pdf_ok(module, pdf_bytes, specs):
         return True
 
 
-def _job_forms(drive_name, registration, driver=""):
+def _job_forms(drive_name, registration, driver="", spreadsheet_fn=None, secrets=None):
     import streamlit as st
     jobs = st.session_state.get("batch_sheet_jobs") or []
     active = st.session_state.get("batch_sheet_active_number") or ""
@@ -1454,6 +1457,57 @@ def _job_forms(drive_name, registration, driver=""):
         mime="text/html",
         key="batch_sheet_html",
     )
+    if generate_clicked:
+        _persist_generated_sheet(
+            html,
+            st.session_state.get("batch_sheet_last_pdf") or b"",
+            batch_label=batch_label,
+            mixtruck=drive_name,
+            aircraft=registration,
+            driver=driver_name,
+            jobs=specs,
+            file_stem=file_stem,
+            spreadsheet_fn=spreadsheet_fn,
+            secrets=secrets,
+        )
+
+
+def _persist_generated_sheet(
+    html, pdf_bytes, *, batch_label, mixtruck, aircraft, driver, jobs, file_stem,
+    spreadsheet_fn=None, secrets=None,
+):
+    """Save the generated sheet. A storage failure must not hide the download."""
+    import streamlit as st
+
+    if spreadsheet_fn is None and secrets is None:
+        return
+    spreadsheet = None
+    try:
+        if spreadsheet_fn is not None:
+            spreadsheet = spreadsheet_fn()
+    except Exception:
+        spreadsheet = None
+    drive = None
+    try:
+        import saved_batch_sheets
+        drive = saved_batch_sheets.try_open_drive_folder(secrets=secrets, create=True)
+        _record, warning = saved_batch_sheets.try_save_generated_sheet(
+            spreadsheet,
+            html,
+            pdf_bytes or b"",
+            batch_number=batch_label,
+            mixtruck=mixtruck,
+            aircraft=aircraft,
+            driver=driver,
+            jobs=jobs,
+            compliance=compliance_from_session(st.session_state),
+            file_stem=file_stem,
+            drive=drive,
+        )
+    except Exception:
+        warning = "The batch sheet was generated, but it could not be saved to Saved Batch Sheets. Download it now. You can try generating again later."
+    if warning:
+        st.warning(warning)
 
 
 def _download_sheet_pdf(pdf_bytes, file_stem):
