@@ -14,6 +14,7 @@ from decimal import Decimal, InvalidOperation, ROUND_CEILING, ROUND_HALF_UP
 from html import escape
 from pathlib import Path
 
+import acreblitz_client
 import fpo_client
 import loading_sheet_pdf
 
@@ -46,9 +47,18 @@ KNOWN_REI_ORDER = ("patriot", "stinger", "prowl h2o")
 COMPLIANCE_OMIT = "Not checked / omit"
 COMPLIANCE_COMPLIANT = "Compliant (Federal Label & ESA/PULA)"
 COMPLIANCE_LIMITS = "Limits apply — see notes"
-COMPLIANCE_STATUS_OPTIONS = (COMPLIANCE_OMIT, COMPLIANCE_COMPLIANT, COMPLIANCE_LIMITS)
+COMPLIANCE_NONE_ON_RECORD = acreblitz_client.NONE_FOUND_WORDING
+COMPLIANCE_UNKNOWN = acreblitz_client.UNKNOWN_WORDING
+COMPLIANCE_STATUS_OPTIONS = (
+    COMPLIANCE_OMIT,
+    COMPLIANCE_COMPLIANT,
+    COMPLIANCE_LIMITS,
+    COMPLIANCE_NONE_ON_RECORD,
+    COMPLIANCE_UNKNOWN,
+)
 COMPLIANCE_ESA_DEFAULT = "No active PULA restrictions"
 COMPLIANCE_SOURCE_DEFAULT = "Federal EPA Label & ESA/PULA"
+COMPLIANCE_SOURCE_ACREBLITZ = "AcreBlitz ESA/PULA check"
 _COMPLIANCE_OMIT_STATUSES = {
     "",
     "omit",
@@ -1042,6 +1052,9 @@ def render_batch_sheet_panel(drive_name, registration, driver="", spreadsheet_fn
         st.rerun()
     if st.session_state.get("batch_sheet_jobs"):
         _job_forms(drive_name, registration, driver, spreadsheet_fn=spreadsheet_fn, secrets=secrets)
+    else:
+        _acreblitz_section(secrets=secrets)
+        _compliance_form()
 
 
 def _apply_loading_sheet_pdf(data):
@@ -1364,6 +1377,7 @@ def _job_forms(drive_name, registration, driver="", spreadsheet_fn=None, secrets
             note = ""
         if note:
             st.info(note)
+    _acreblitz_section(secrets=secrets)
     _compliance_form()
     max_col, generate_col = st.columns([2, 1], vertical_alignment="bottom")
     with max_col:
@@ -1629,6 +1643,350 @@ def _one_job_form(index, job, drive_name, registration, max_load_gal=None):
         }
 
 
+def products_from_batch_jobs(jobs):
+    """Unique product names and any EPA numbers already on the loaded jobs."""
+    names = []
+    seen_names = set()
+    epa_numbers = []
+    seen_epa = set()
+    for job in jobs or []:
+        texts = []
+        products = []
+        if isinstance(job, dict):
+            texts.append(job.get("products_text") or "")
+            products = parse_products(job.get("products_text") or "")
+            extra = job.get("products") or []
+            if extra and not products:
+                products = extra
+        else:
+            products = list(getattr(job, "products", None) or [])
+            texts.append(getattr(job, "products_text", "") or "")
+        for product in products:
+            name = product.name if hasattr(product, "name") else str((product or {}).get("name") or product or "")
+            name = " ".join(str(name).split())
+            key = name.casefold()
+            if name and key not in seen_names:
+                seen_names.add(key)
+                names.append(name)
+            texts.append(name)
+        for text in texts:
+            for number in acreblitz_client.extract_epa_numbers(text):
+                key = number.casefold()
+                if key not in seen_epa:
+                    seen_epa.add(key)
+                    epa_numbers.append(number)
+    return names, epa_numbers
+
+
+def apply_acreblitz_result_to_state(state, result):
+    """Fill the existing Compliance widgets from an AcreBlitz check.
+
+    none_found and unknown never become the manual Compliant status.
+    """
+    fields = acreblitz_client.sheet_fields_from_result(result)
+    state["batch_sheet_compliance_status"] = fields["status"]
+    state["batch_sheet_compliance_date"] = fields["date_checked"]
+    state["batch_sheet_compliance_esa"] = fields["esa_pula"]
+    state["batch_sheet_compliance_note"] = fields["note"]
+    state["batch_sheet_compliance_source"] = fields["source"]
+    state["batch_sheet_acreblitz_result"] = result
+    return fields
+
+
+def _acreblitz_api_key(secrets=None):
+    mapping = secrets
+    if mapping is None:
+        try:
+            mapping = _secrets_mapping()
+        except Exception:
+            mapping = None
+    return acreblitz_client.api_key_from_sources(secrets=mapping)
+
+
+def _seed_acreblitz_fields(jobs):
+    import streamlit as st
+
+    names, epa_numbers = products_from_batch_jobs(jobs)
+    fingerprint = tuple(names), tuple(epa_numbers)
+    if st.session_state.get("batch_sheet_acreblitz_job_fingerprint") != fingerprint:
+        st.session_state["batch_sheet_acreblitz_job_fingerprint"] = fingerprint
+        st.session_state["batch_sheet_acreblitz_products"] = names
+        if epa_numbers and not str(st.session_state.get("batch_sheet_acreblitz_epa") or "").strip():
+            st.session_state["batch_sheet_acreblitz_epa"] = ", ".join(epa_numbers)
+    _init_widget("batch_sheet_acreblitz_epa", ", ".join(epa_numbers))
+    _init_widget("batch_sheet_acreblitz_lat", "")
+    _init_widget("batch_sheet_acreblitz_lon", "")
+    _init_widget("batch_sheet_acreblitz_distance", str(acreblitz_client.DEFAULT_DISTANCE_M))
+    _init_widget("batch_sheet_acreblitz_boundary", "")
+    _init_widget("batch_sheet_acreblitz_location_note", "")
+    return names
+
+
+def _acreblitz_section(secrets=None):
+    """Mobile-friendly AcreBlitz lookup and aerial compliance check."""
+    import streamlit as st
+
+    jobs = st.session_state.get("batch_sheet_jobs") or []
+    pending_epa = st.session_state.pop("batch_sheet_acreblitz_epa_pending", None)
+    if pending_epa is not None:
+        st.session_state["batch_sheet_acreblitz_epa"] = pending_epa
+    names = _seed_acreblitz_fields(jobs)
+    st.markdown("**AcreBlitz Compliance Check**")
+    st.caption(
+        "Federal pesticide label and ESA/PULA check for aerial application. "
+        "This reports what AcreBlitz has on record. It does not say a field is clear to spray."
+    )
+    st.caption(acreblitz_client.LABEL_REMINDER)
+    api_key = _acreblitz_api_key(secrets)
+    if not api_key:
+        st.info(acreblitz_client.MISSING_KEY_NOTE)
+    if names:
+        st.caption("Loaded products: " + ", ".join(names))
+    else:
+        st.caption("No batch is loaded. Type product names or EPA numbers to check a field on its own.")
+    st.text_area(
+        "EPA registration numbers",
+        key="batch_sheet_acreblitz_epa",
+        placeholder="59639-262, 100-1703",
+        help="One to 10 EPA numbers. Distributor numbers keep the third part, such as 100-816-55467.",
+    )
+    lookup_disabled = not api_key
+    if st.button(
+        "Look up EPA numbers",
+        key="batch_sheet_acreblitz_lookup",
+        use_container_width=True,
+        disabled=lookup_disabled,
+    ):
+        _run_acreblitz_lookup(names, api_key)
+    lookup_notes = st.session_state.get("batch_sheet_acreblitz_lookup_notes") or []
+    for note in lookup_notes:
+        st.caption(note)
+    lookup_choices = st.session_state.get("batch_sheet_acreblitz_lookup_choices") or {}
+    for product_name, options in lookup_choices.items():
+        labels = [
+            f"{item.get('name') or 'Unknown'} ({item.get('epa_number')})"
+            for item in options
+        ]
+        choice = st.selectbox(
+            f"EPA match for {product_name}",
+            labels,
+            key="batch_sheet_acreblitz_choice_" + re.sub(r"[^A-Za-z0-9]+", "_", product_name),
+        )
+        if st.button(f"Use EPA number for {product_name}", key="batch_sheet_acreblitz_use_" + re.sub(r"[^A-Za-z0-9]+", "_", product_name)):
+            picked = options[labels.index(choice)]
+            current = acreblitz_client.parse_epa_text(st.session_state.get("batch_sheet_acreblitz_epa"))
+            epa = str(picked.get("epa_number") or "").strip()
+            if epa and epa not in current:
+                current.append(epa)
+            st.session_state["batch_sheet_acreblitz_epa_pending"] = ", ".join(current)
+            st.rerun()
+    lat_col, lon_col = st.columns(2)
+    with lat_col:
+        st.text_input(
+            "Latitude",
+            key="batch_sheet_acreblitz_lat",
+            placeholder="46.9965",
+            help="Ellensburg is about 47.00. Central Washington fields are often near 46.6 to 47.1.",
+        )
+    with lon_col:
+        st.text_input(
+            "Longitude",
+            key="batch_sheet_acreblitz_lon",
+            placeholder="-120.5478",
+            help="Ellensburg is about -120.55. Use a minus sign for west longitude.",
+        )
+    st.text_input(
+        "County or location note",
+        key="batch_sheet_acreblitz_location_note",
+        placeholder="Kittitas County, Ellensburg",
+        help="Optional reminder for the crew. The check uses the coordinates or boundary.",
+    )
+    st.text_input(
+        "Search distance (meters)",
+        key="batch_sheet_acreblitz_distance",
+        help="Used with a point. Default 400 m, up to 2500 m. Make sure it covers the whole field.",
+    )
+    with st.expander("Field boundary GeoJSON (optional)"):
+        st.caption("A boundary is better than a point. Coordinates are [longitude, latitude].")
+        st.text_area(
+            "GeoJSON boundary",
+            key="batch_sheet_acreblitz_boundary",
+            placeholder='{"type":"Polygon","coordinates":[...]}',
+        )
+    if st.button(
+        "Check AcreBlitz Compliance",
+        key="batch_sheet_acreblitz_check",
+        type="primary",
+        use_container_width=True,
+        disabled=lookup_disabled,
+    ):
+        _run_acreblitz_check(api_key)
+    error = st.session_state.get("batch_sheet_acreblitz_error") or ""
+    if error:
+        st.error(error)
+    result = st.session_state.get("batch_sheet_acreblitz_result")
+    if result:
+        _show_acreblitz_result(result)
+
+
+def _run_acreblitz_lookup(names, api_key):
+    import streamlit as st
+
+    st.session_state["batch_sheet_acreblitz_error"] = ""
+    st.session_state["batch_sheet_acreblitz_lookup_notes"] = []
+    st.session_state["batch_sheet_acreblitz_lookup_choices"] = {}
+    typed = str(st.session_state.get("batch_sheet_acreblitz_epa") or "")
+    search_names = list(names or [])
+    if not search_names:
+        extra = [part.strip() for part in re.split(r"[,;\n]+", typed) if part.strip() and not acreblitz_client.extract_epa_numbers(part)]
+        search_names = extra
+    if not search_names:
+        st.session_state["batch_sheet_acreblitz_error"] = "Load a batch or type a product name to look up."
+        return
+    found = acreblitz_client.parse_epa_text(typed)
+    notes = []
+    choices = {}
+    try:
+        for name in search_names:
+            if len(name) < 2:
+                notes.append(f"{name}: name is too short to search.")
+                continue
+            payload = acreblitz_client.search_products(name, api_key=api_key)
+            products = payload.get("products") or []
+            match = acreblitz_client.best_product_match(name, products)
+            if match and match.get("epa_number"):
+                epa = str(match["epa_number"])
+                if epa not in found:
+                    found.append(epa)
+                notes.append(f"{name}: {match.get('name') or name} ({epa})")
+            elif products:
+                choices[name] = products
+                notes.append(f"{name}: more than one AcreBlitz match. Pick the EPA number.")
+            else:
+                notes.append(f"{name}: AcreBlitz has no product on record for that name.")
+    except acreblitz_client.AcreBlitzError as exc:
+        st.session_state["batch_sheet_acreblitz_error"] = str(exc)
+        return
+    st.session_state["batch_sheet_acreblitz_epa_pending"] = ", ".join(found)
+    st.session_state["batch_sheet_acreblitz_lookup_notes"] = notes
+    st.session_state["batch_sheet_acreblitz_lookup_choices"] = choices
+    st.rerun()
+
+
+def _run_acreblitz_check(api_key):
+    import streamlit as st
+
+    st.session_state["batch_sheet_acreblitz_error"] = ""
+    try:
+        epa_numbers = acreblitz_client.parse_epa_text(st.session_state.get("batch_sheet_acreblitz_epa"))
+        boundary = acreblitz_client.parse_boundary(st.session_state.get("batch_sheet_acreblitz_boundary"))
+        point = None
+        if boundary is None:
+            point = acreblitz_client.build_point(
+                st.session_state.get("batch_sheet_acreblitz_lat"),
+                st.session_state.get("batch_sheet_acreblitz_lon"),
+                st.session_state.get("batch_sheet_acreblitz_distance"),
+            )
+        result = acreblitz_client.compliance_check(
+            epa_numbers,
+            point=point,
+            boundary=boundary,
+            application_method=acreblitz_client.APPLICATION_METHOD_AERIAL,
+            api_key=api_key,
+        )
+    except acreblitz_client.AcreBlitzError as exc:
+        st.session_state["batch_sheet_acreblitz_error"] = str(exc)
+        return
+    apply_acreblitz_result_to_state(st.session_state, result)
+    st.rerun()
+
+
+def _show_acreblitz_result(result):
+    import streamlit as st
+
+    status = acreblitz_client.overall_status(result)
+    wording = acreblitz_client.status_wording(status)
+    if status == acreblitz_client.STATUS_RESTRICTIONS:
+        st.error(wording)
+    elif status == acreblitz_client.STATUS_UNKNOWN:
+        st.warning(wording)
+    else:
+        st.info(wording)
+    st.caption(acreblitz_client.LABEL_REMINDER)
+    location_note = str(st.session_state.get("batch_sheet_acreblitz_location_note") or "").strip()
+    if location_note:
+        st.caption("Location note: " + location_note)
+    pulas = result.get("pulas") or []
+    if pulas:
+        st.markdown("**Active PULAs**")
+        for pula in pulas:
+            if not isinstance(pula, dict):
+                continue
+            bits = [str(pula.get("name") or "PULA")]
+            if pula.get("status"):
+                bits.append(str(pula["status"]))
+            if pula.get("effective_date"):
+                bits.append(str(pula["effective_date"]))
+            if pula.get("codes"):
+                bits.append(str(pula["codes"]))
+            st.write(" · ".join(bits))
+    else:
+        st.caption("No active PULAs on record for this field in AcreBlitz.")
+    for product in result.get("products") or []:
+        if not isinstance(product, dict):
+            continue
+        title = f"{product.get('name') or 'Unknown product'} ({product.get('epa_number') or 'no EPA number'})"
+        product_status = product.get("status") or acreblitz_client.STATUS_UNKNOWN
+        st.markdown(f"**{title}** — {acreblitz_client.status_wording(product_status)}")
+        for note in product.get("notes") or []:
+            st.warning(note)
+        for limitation in product.get("limitations_in_field") or []:
+            if not isinstance(limitation, dict):
+                continue
+            pula_name = limitation.get("pula_name") or "PULA"
+            st.write(f"**{pula_name}**: {limitation.get('text') or ''}")
+        buffers = acreblitz_client.product_aerial_buffers(product)
+        if buffers:
+            st.markdown("Aerial drift buffers")
+            for row in buffers:
+                st.write(acreblitz_client.format_aerial_buffer(row))
+        elif ((product.get("label") or {}).get("drift_buffers")):
+            st.caption("AcreBlitz has drift buffers for this label, but none listed for aerial. Check the container label.")
+        for runoff in product.get("runoff_points") or []:
+            if not isinstance(runoff, dict):
+                continue
+            st.write(
+                "Runoff points: needs {required}, field has {field}, remaining {remaining} ({status})".format(
+                    required=runoff.get("required_points"),
+                    field=runoff.get("field_points"),
+                    remaining=runoff.get("remaining_points"),
+                    status=runoff.get("status") or "unknown",
+                )
+            )
+    field_runoff = result.get("field_runoff")
+    if isinstance(field_runoff, dict):
+        st.caption(
+            "Field runoff: {status}, {points} points, soil group {soil}".format(
+                status=field_runoff.get("status") or "unknown",
+                points=field_runoff.get("points"),
+                soil=field_runoff.get("soil_group") or "unknown",
+            )
+        )
+    checked = acreblitz_client.format_checked_at(result.get("checked_at"))
+    credits = result.get("credits")
+    footer = []
+    if checked:
+        footer.append("Checked " + checked)
+    if credits is not None:
+        footer.append(f"{credits} credits used")
+    not_checked = result.get("not_checked") or []
+    if not_checked:
+        footer.append("Not checked: " + ", ".join(str(item) for item in not_checked))
+    if footer:
+        st.caption(" · ".join(footer))
+    st.caption("The COMPLIANCE line on the batch sheet was filled from this check. Generate the sheet to print it.")
+
+
 def _compliance_form():
     """Optional customer-facing compliance fields. Omit leaves the sheet unchanged."""
     import streamlit as st
@@ -1636,6 +1994,9 @@ def _compliance_form():
     st.markdown("**Compliance**")
     st.caption("Optional. Leave on Not checked / omit to keep the printed sheet unchanged.")
     _init_widget("batch_sheet_compliance_status", COMPLIANCE_OMIT)
+    current_status = st.session_state.get("batch_sheet_compliance_status") or COMPLIANCE_OMIT
+    if current_status not in COMPLIANCE_STATUS_OPTIONS:
+        st.session_state["batch_sheet_compliance_status"] = COMPLIANCE_OMIT
     status = st.selectbox(
         "Compliance status",
         COMPLIANCE_STATUS_OPTIONS,
@@ -1654,15 +2015,28 @@ def _compliance_form():
             st.session_state["batch_sheet_compliance_esa"] = ""
         elif status == COMPLIANCE_COMPLIANT and not current_esa:
             st.session_state["batch_sheet_compliance_esa"] = COMPLIANCE_ESA_DEFAULT
+        elif status == COMPLIANCE_NONE_ON_RECORD and (
+            not current_esa or current_esa == COMPLIANCE_ESA_DEFAULT
+        ):
+            st.session_state["batch_sheet_compliance_esa"] = COMPLIANCE_NONE_ON_RECORD
+        elif status == COMPLIANCE_UNKNOWN and (
+            not current_esa or current_esa == COMPLIANCE_ESA_DEFAULT
+        ):
+            st.session_state["batch_sheet_compliance_esa"] = COMPLIANCE_UNKNOWN
     _init_widget("batch_sheet_compliance_note", "")
     _init_widget("batch_sheet_compliance_source", COMPLIANCE_SOURCE_DEFAULT)
     date_col, esa_col = st.columns(2)
     with date_col:
         st.text_input("Date checked", key="batch_sheet_compliance_date")
     with esa_col:
-        esa_placeholder = (
-            COMPLIANCE_ESA_DEFAULT if status == COMPLIANCE_COMPLIANT else "Describe the PULA limits"
-        )
+        if status == COMPLIANCE_COMPLIANT:
+            esa_placeholder = COMPLIANCE_ESA_DEFAULT
+        elif status == COMPLIANCE_NONE_ON_RECORD:
+            esa_placeholder = COMPLIANCE_NONE_ON_RECORD
+        elif status == COMPLIANCE_UNKNOWN:
+            esa_placeholder = COMPLIANCE_UNKNOWN
+        else:
+            esa_placeholder = "Describe the PULA limits"
         st.text_input(
             "ESA/PULA result",
             key="batch_sheet_compliance_esa",
