@@ -86,6 +86,7 @@ class LocalModuleReloadTests(unittest.TestCase):
                 "bnsf_notice",
                 "driver_checklists",
                 "fpo_client",
+                "acreblitz_client",
                 "loading_sheet_pdf",
                 "inventory",
                 "batch_sheet",
@@ -107,6 +108,7 @@ class LocalModuleReloadTests(unittest.TestCase):
         import bnsf_notice
         import driver_checklists
         import fpo_client
+        import acreblitz_client
         import loading_sheet_pdf
         import inventory
         import batch_sheet
@@ -117,6 +119,7 @@ class LocalModuleReloadTests(unittest.TestCase):
         self.assertTrue(hasattr(bnsf_notice, "parse_ten_day_notice"))
         self.assertTrue(hasattr(driver_checklists, "BNSF_HELI2_SPRAY_CHECKLIST"))
         self.assertTrue(hasattr(fpo_client, "login"))
+        self.assertTrue(hasattr(acreblitz_client, "compliance_check"))
         self.assertTrue(hasattr(loading_sheet_pdf, "parse_loading_sheet_pdf"))
         self.assertTrue(hasattr(inventory, "on_hand"))
         self.assertTrue(hasattr(batch_sheet, "plan_loads"))

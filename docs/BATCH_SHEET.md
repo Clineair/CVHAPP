@@ -10,11 +10,12 @@ The usual path is the Loading Sheets PDF. In Flight Plan Online open the batch, 
 
 Streamlit Community Cloud → the **CVHAPP** app (not a test app) → Settings → Secrets.
 
-Put these two lines at the **very top** of Secrets, above any `[bracket]` line. In TOML, a key written below a `[section]` belongs to that section, and the app used to miss it. Use the AgriSmart login the pilots already use. Do not put the real values in git or in this file.
+Put these keys at the **very top** of Secrets, above any `[bracket]` line. In TOML, a key written below a `[section]` belongs to that section, and the app used to miss it. Use the AgriSmart login the pilots already use. Create the AcreBlitz key at acreblitzconnect.com. Do not put the real values in git or in this file.
 
 ```toml
 FPO_USERNAME = "the FPO username"
 FPO_PASSWORD = "the FPO password"
+ACREBLITZ_API_KEY = "the AcreBlitz API key"
 ```
 
 `secrets.example.toml` has the same keys with placeholders, already above the first `[section]`.
@@ -53,7 +54,8 @@ Washington Bulb is the exception. When every job in a pool is Washington Bulb (t
 8. Mixing order is printed once per section. It starts with water at least half full and agitator on, then dry products before liquids, and InterLock last. When batch sizes differ, step 1 lists the starting water for each batch and the last step says fill with water to batch total. Water is in gallons, never ounces. Dry products say weight ounces. Each product's rate per acre from the loading sheet is printed beside that product's batch amount.
 9. REI lists the products that are not adjuvants. Preference, InterLock, Crosshair, and Whetstone have no REI. An unknown product leaves the REI box empty so you can type the hours.
 10. Job comments print in a Comments box, one line each. When a comment belongs to a field, the line starts with that Field #. Application windows print there too.
-11. **Compliance** is optional. Leave **Compliance status** on **Not checked / omit** and the printed sheet stays unchanged. Choose **Compliant (Federal Label & ESA/PULA)** or **Limits apply — see notes** to print one compact COMPLIANCE line for the customer: status, date checked, ESA/PULA result, source (default **Federal EPA Label & ESA/PULA**), and any note. Clear batch resets those fields.
+11. **AcreBlitz Compliance Check** looks up EPA numbers for the loaded products and runs an aerial ESA/PULA check for the field. Enter latitude and longitude (Ellensburg is about 47.00, -120.55), or paste a GeoJSON boundary. **Look up EPA numbers** uses AcreBlitz product search. **Check AcreBlitz Compliance** fills the COMPLIANCE fields from the answer. `none_found` and `unknown` are not treated as clear to spray: the sheet says what AcreBlitz has on record and reminds the crew to verify the container label and EPA Bulletins Live! Two. If `ACREBLITZ_API_KEY` is missing, Batch Sheet still works and the page asks Ron to add the key.
+12. **Compliance** is optional. Leave **Compliance status** on **Not checked / omit** and the printed sheet stays unchanged. Choose **Compliant (Federal Label & ESA/PULA)**, **Limits apply — see notes**, or one of the AcreBlitz record statuses to print one compact COMPLIANCE line for the customer: status, date checked, ESA/PULA result, source (default **Federal EPA Label & ESA/PULA**), and any note. Clear batch resets those fields.
 
 ## Saved Batch Sheets
 

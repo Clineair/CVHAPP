@@ -45,6 +45,7 @@ _LOCAL_HELPER_MODULES = (
     "bnsf_notice",
     "driver_checklists",
     "fpo_client",
+    "acreblitz_client",
     "loading_sheet_pdf",
     "inventory",
     "batch_sheet",
