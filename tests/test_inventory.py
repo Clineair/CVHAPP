@@ -66,7 +66,9 @@ class HelpTests(unittest.TestCase):
     def test_how_to_follows_the_inventory_order(self):
         lines = inv.inventory_how_to_lines()
         text = " ".join(lines)
-        self.assertEqual(len(lines), 8)
+        self.assertEqual(len(lines), 9)
+        self.assertIn("Adjust acres", text)
+        self.assertIn("acres left", text)
         self.assertLess(text.index("Save delivery once"), text.index("Adjust / correct"))
         self.assertLess(text.index("Adjust / correct"), text.index("open Job sprayed"))
         self.assertLess(text.index("Loading Sheets"), text.index("Log delivery"))
@@ -176,6 +178,25 @@ class OnHandTests(unittest.TestCase):
         waiting = inv.pending_jobs(jobs, usages)
         self.assertEqual([job["job_number"] for job in waiting], ["2"])
         self.assertEqual(inv.last_spray_group(usages)[0]["Job #"], "1")
+
+    def test_partial_job_stays_pending_with_remaining_acres(self):
+        jobs = [
+            {"job_number": "1", "grower": "Casey Nguyen", "acres": "100", "products_text": "Stinger (1 gallons)"},
+            {"job_number": "2", "grower": "Morgan Ellis", "acres": "8", "products_text": "Stinger (1 gallons)"},
+        ]
+        usages = [{
+            "Job #": "1", "Status": "Active", "Timestamp": "2026-12-05 10:00:00",
+            "Acres sprayed": "60", "Source": "FPO email", "Driver": "FPO email", "Truck": "",
+            "Product": "Stinger", "Entry ID": "USE-1",
+        }]
+        waiting = inv.pending_jobs(jobs, usages)
+        self.assertEqual([job["job_number"] for job in waiting], ["1", "2"])
+        progress = inv.job_spray_progress(jobs[0], usages)
+        self.assertTrue(progress["partial"])
+        self.assertFalse(progress["complete"])
+        self.assertEqual(progress["sprayed"], Decimal(60))
+        self.assertEqual(progress["remaining"], Decimal(40))
+        self.assertEqual(progress["label"], "60 / 100 ac sprayed · 40 ac left")
 
     def test_valley_ag_service_maps_to_valley_ag_and_fifo_is_oldest(self):
         self.assertEqual(inv.match_supplier("Valley Ag Service"), "Valley Ag")

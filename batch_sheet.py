@@ -111,7 +111,7 @@ _UNIT_ALIASES = {
 }
 
 SHEET_CSS = """@page { size: letter landscape; margin: 0.15in 0.25in; }
-body { font-family: Arial Narrow, Arial, Helvetica, sans-serif; color: #111; margin: 0; font-size: 11pt; line-height: 1.02; }
+body { font-family: Arial Narrow, Arial, Helvetica, sans-serif; color: #111; margin: 0; font-size: 10pt; line-height: 1.00; }
 .hd { display: flex; align-items: center; border-bottom: 2px solid #1f3a68; padding-bottom: 2px; margin-bottom: 3px; }
 .hd img { height: 28px; margin-right: 8px; }
 .hd .n { font-size: 15pt; font-weight: bold; color: #1f3a68; }
@@ -123,11 +123,12 @@ table.jobs td:nth-child(2), table.jobs th:nth-child(2),
 table.jobs td:nth-child(5), table.jobs th:nth-child(5) { text-align: left; }
 .b { font-weight: bold; }
 h2 { font-size: 12pt; margin: 2px 0 0; border-bottom: 1.5px solid #333; padding-bottom: 0; }
-table.mix { border-collapse: collapse; width: 100%; margin-bottom: 1px; font-size: 10.5pt; }
+table.mix { border-collapse: collapse; width: 100%; margin-bottom: 1px; font-size: 9.5pt; }
 table.mix th, table.mix td { border: 1px solid #888; padding: 0 2px; text-align: center; }
 table.mix th { background: #e8e8e8; font-weight: bold; line-height: 1.05; }
 table.mix .rate { font-weight: normal; font-size: 8pt; white-space: nowrap; }
 table.mix td:first-child, table.mix th:first-child { text-align: left; }
+table.mix tr.total td { font-weight: bold; background: #f4f4f4; }
 .mix, .load, .rei, .note, .alert { margin: 1px 0; }
 .alert { font-weight: bold; }
 .comments { border: 1px solid #555; margin: 3px 0; padding: 1px 6px 2px; }
@@ -216,6 +217,7 @@ class JobPlan:
     load_html: str
     rei_html: str
     warnings: list[str]
+    acres: Decimal = Decimal(0)
 
 
 def pilot_menu_batch_sheet(aircraft, far_part, opened=False):
@@ -594,6 +596,54 @@ def format_dry_oz(amount):
     return f"{shown:.1f} oz"
 
 
+def format_dry_total(amount):
+    """Dry ounces, or pounds plus leftover ounces once the total reaches 1 lb."""
+    shown = D(amount).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)
+    if shown < 16:
+        return format_dry_oz(shown)
+    pounds = int(shown // 16)
+    remainder = shown - (Decimal(pounds) * Decimal(16))
+    if remainder == remainder.to_integral_value():
+        rem_text = str(int(remainder))
+    else:
+        rem_text = f"{remainder:.1f}"
+    return f"{pounds} lb {rem_text} oz"
+
+
+def product_job_amount(product, acres):
+    """Full-job amount for one product, in the same units as the mix table."""
+    if product is None or product.base_per_acre is None:
+        return "—"
+    total = D(product.base_per_acre) * D(acres)
+    if product.kind == "dry":
+        return format_dry_oz(total)
+    return format_fluid_ounces(total)
+
+
+def job_product_total_summary(products, acres):
+    """Liquid and dry totals kept separate. Empty when no product has an amount."""
+    liquid = Decimal(0)
+    dry = Decimal(0)
+    has_liquid = False
+    has_dry = False
+    for product in products or []:
+        if product.base_per_acre is None:
+            continue
+        amount = D(product.base_per_acre) * D(acres)
+        if product.kind == "dry":
+            dry += amount
+            has_dry = True
+        else:
+            liquid += amount
+            has_liquid = True
+    parts = []
+    if has_liquid:
+        parts.append("Liquid " + format_fluid_ounces(liquid))
+    if has_dry:
+        parts.append("Dry " + format_dry_total(dry))
+    return " · ".join(parts)
+
+
 def format_fluid_ounces(total_floz):
     """Whole gallons plus leftover fluid ounces.
 
@@ -783,6 +833,7 @@ def plan_job(job, truck_name, max_load_gal, dry_note_already=False):
         load_html=_load_html(loads),
         rei_html=_rei_html(ordered, job),
         warnings=warnings,
+        acres=D(job.acres),
     )
     return plan, dry_note_already
 
@@ -2485,6 +2536,15 @@ def _mix_table(plan):
         lines.append(f"    <td>Fill with water to <b>{portion.gallons} gal</b></td>")
         lines.append("    <td>☐</td>")
         lines.append("  </tr>")
+    acres = plan.acres if plan.acres else Decimal(0)
+    summary = job_product_total_summary(plan.ordered, acres)
+    lines.append('  <tr class="total">')
+    lines.append("    <td><b>Total</b></td>")
+    for product in plan.ordered:
+        lines.append(f"    <td>{escape(product_job_amount(product, acres))}</td>")
+    lines.append(f"    <td>{escape(summary)}</td>")
+    lines.append("    <td></td>")
+    lines.append("  </tr>")
     lines.append("</table>")
     return "\n".join(lines)
 

@@ -396,15 +396,21 @@ def adjustment_warnings(deliveries, usages, adjustment, pickups=None):
 def build_usage_record(
     product, quantity, unit, truck, batch_number="", job_number="",
     acres_sprayed="", driver="", vendor="", when=None, source="Job sprayed", status="Active",
+    entry_date=None,
 ):
     when = when or datetime.now(PACIFIC)
     quantity = Decimal(str(quantity))
     gallons = to_gallons(quantity, unit)
     pounds = to_pounds(quantity, unit)
+    day = entry_date or pacific_today(when)
+    if hasattr(day, "isoformat"):
+        day_text = day.isoformat()
+    else:
+        day_text = str(day)
     return {
         "Entry ID": "USE-" + uuid.uuid4().hex[:12],
         "Timestamp": format_timestamp(when),
-        "Date": pacific_today(when).isoformat(),
+        "Date": day_text,
         "Product": product,
         "Quantity": format_quantity(quantity),
         "Unit": unit,
@@ -447,6 +453,8 @@ def spray_amounts(products_text, acres):
         unit = _inventory_unit(product)
         if unit is None or product.rate_per_acre is None:
             continue
+        if product.rate_per_acre == 0 and not str(product.unit or "").strip():
+            continue
         rows.append({
             "product": product.name,
             "quantity": product.rate_per_acre * acres_d,
@@ -457,12 +465,42 @@ def spray_amounts(products_text, acres):
     return rows
 
 
-def spray_usage_rows(job, acres, truck, driver, vendors=None, when=None, source="Job sprayed"):
+def spray_amounts_for_job(job, acres):
+    """Rate times acres. A product with no rate uses its planned amount in proportion to acres."""
+    job = job or {}
+    rows = spray_amounts(job.get("products_text"), acres)
+    seen = {_canon_key(item["product"]) for item in rows}
+    planned = _optional_decimal(job.get("acres"))
+    acres_d = _optional_decimal(acres)
+    if planned is None or planned <= 0 or acres_d is None:
+        return rows
+    for line in products_needed(job):
+        key = _canon_key(line.get("product"))
+        if not key or key in seen:
+            continue
+        needed = _optional_decimal(line.get("needed"))
+        unit = str(line.get("unit") or "").strip()
+        if needed is None or not unit:
+            continue
+        quantity = needed * acres_d / planned
+        rate = needed / planned
+        rows.append({
+            "product": line["product"],
+            "quantity": quantity,
+            "unit": unit,
+            "rate": rate,
+            "rate_unit": unit,
+        })
+        seen.add(key)
+    return rows
+
+
+def spray_usage_rows(job, acres, truck, driver, vendors=None, when=None, source="Job sprayed", entry_date=None):
     """Usage rows for one sprayed job. Quantity is rate times acres sprayed."""
     when = when or datetime.now(PACIFIC)
     chosen = {_canon_key(name): value for name, value in (vendors or {}).items()}
     rows = []
-    for item in spray_amounts(job.get("products_text"), acres):
+    for item in spray_amounts_for_job(job, acres):
         rows.append(build_usage_record(
             item["product"], item["quantity"], item["unit"], truck,
             batch_number=job.get("batch_number") or "",
@@ -472,6 +510,7 @@ def spray_usage_rows(job, acres, truck, driver, vendors=None, when=None, source=
             vendor=chosen.get(_canon_key(item["product"]), ""),
             when=when,
             source=source,
+            entry_date=entry_date,
         ))
     return rows
 
@@ -926,11 +965,113 @@ def sprayed_job_numbers(usages):
     }
 
 
+def _spray_pass_key(record):
+    return (
+        str(record.get("Job #") or "").strip(),
+        str(record.get("Timestamp") or ""),
+        str(record.get("Acres sprayed") or ""),
+        str(record.get("Source") or ""),
+        str(record.get("Driver") or ""),
+        str(record.get("Truck") or ""),
+    )
+
+
+def spray_passes_for_job(usages, job_number):
+    """Active spray passes for one job. Each pass is the product rows written together."""
+    number = str(job_number or "").strip()
+    groups = []
+    index = {}
+    rows = [
+        record for record in usages or []
+        if usage_is_active(record) and str(record.get("Job #") or "").strip() == number
+    ]
+    rows.sort(key=lambda record: (record.get("Timestamp") or "", record.get("Entry ID") or ""))
+    for record in rows:
+        key = _spray_pass_key(record)
+        if key not in index:
+            index[key] = []
+            groups.append(index[key])
+        index[key].append(record)
+    return groups
+
+
+def sprayed_acres_for_job(usages, job_number):
+    """Cumulative acres from active spray passes. Blank acres on a pass count as unknown."""
+    total = Decimal(0)
+    unknown = False
+    for group in spray_passes_for_job(usages, job_number):
+        parsed = _optional_decimal(group[0].get("Acres sprayed"))
+        if parsed is None:
+            unknown = True
+            continue
+        total += parsed
+    return total, unknown
+
+
+def job_spray_progress(job, usages):
+    """Sprayed, planned, remaining, and Partial / Completed for one loaded job."""
+    import fpo_completions
+
+    planned = _optional_decimal((job or {}).get("acres"))
+    number = str((job or {}).get("job_number") or "").strip()
+    sprayed, unknown = sprayed_acres_for_job(usages, number)
+    has_spray = bool(spray_passes_for_job(usages, number))
+    if unknown and has_spray:
+        sprayed_for_status = planned if planned is not None else sprayed
+        complete = True
+        partial = False
+        overage = False
+        remaining = Decimal(0)
+    elif not has_spray:
+        sprayed_for_status = Decimal(0)
+        complete = False
+        partial = False
+        overage = False
+        remaining = planned if planned is not None else Decimal(0)
+    else:
+        sprayed_for_status = sprayed
+        complete = fpo_completions.acres_complete(planned, sprayed)
+        partial = has_spray and not complete
+        overage = fpo_completions.acres_over(planned, sprayed)
+        left = fpo_completions.remaining_planned_acres(planned, sprayed)
+        remaining = left if left is not None else Decimal(0)
+    label = ""
+    if partial:
+        label = (
+            format_quantity(sprayed_for_status) + " / " + format_quantity(planned or 0)
+            + " ac sprayed · " + format_quantity(remaining) + " ac left"
+        )
+    elif complete and overage:
+        over = sprayed_for_status - (planned or Decimal(0))
+        label = (
+            format_quantity(sprayed_for_status) + " / " + format_quantity(planned or 0)
+            + " ac sprayed · " + format_quantity(over) + " ac over"
+        )
+    elif complete:
+        if planned is not None:
+            label = format_quantity(sprayed_for_status) + " / " + format_quantity(planned) + " ac sprayed"
+        else:
+            label = format_quantity(sprayed_for_status) + " ac sprayed"
+    return {
+        "planned": planned,
+        "sprayed": sprayed_for_status,
+        "remaining": remaining,
+        "complete": complete,
+        "partial": partial,
+        "overage": overage,
+        "has_spray": has_spray,
+        "label": label,
+    }
+
+
+def job_is_spray_complete(job, usages):
+    return bool(job_spray_progress(job, usages).get("complete"))
+
+
 def pending_jobs(jobs, usages):
-    done = sprayed_job_numbers(usages)
     return [
         job for job in jobs or []
-        if str(job.get("job_number") or "") not in done and not job_is_cancelled(job)
+        if not job_is_spray_complete(job, usages) and not job_is_cancelled(job)
     ]
 
 
@@ -941,12 +1082,8 @@ def last_spray_group(usages):
         return []
     active.sort(key=lambda record: (record.get("Timestamp") or "", record.get("Entry ID") or ""))
     latest = active[-1]
-    stamp = latest.get("Timestamp") or ""
-    job_number = latest.get("Job #") or ""
-    return [
-        record for record in active
-        if (record.get("Timestamp") or "") == stamp and (record.get("Job #") or "") == job_number
-    ]
+    key = _spray_pass_key(latest)
+    return [record for record in active if _spray_pass_key(record) == key]
 
 
 def negative_warnings(deliveries, usages, new_rows, pickups=None):
@@ -1270,7 +1407,15 @@ def _ready_store():
 
 
 def _sheet_key(spreadsheet, title):
-    ident = getattr(spreadsheet, "id", None) or id(spreadsheet)
+    ident = getattr(spreadsheet, "id", None)
+    if not ident:
+        ident = getattr(spreadsheet, "_cvh_cache_id", None)
+        if not ident:
+            ident = uuid.uuid4().hex
+            try:
+                spreadsheet._cvh_cache_id = ident
+            except Exception:
+                ident = id(spreadsheet)
     return (str(ident), title)
 
 
@@ -1844,9 +1989,10 @@ AUDIT_COLUMNS = (
     "Inventory delta",
 )
 JOB_CHANGE_NOTE = (
-    "A sprayed job is what inventory subtracted. Cancelling it marks that spray undone, "
-    "so the product is on hand again at the mix site. A job that was delivered but not sprayed "
-    "was never subtracted, so the product stays on hand and is not added a second time."
+    "A sprayed job is what inventory subtracted. A partial job has some acres sprayed and acres left. "
+    "Cancelling it marks every spray pass undone, so the product is on hand again at the mix site. "
+    "A job that was delivered but not sprayed was never subtracted, so the product stays on hand "
+    "and is not added a second time. Adjust acres changes the actual sprayed acres and moves inventory by the difference."
 )
 
 
@@ -2144,11 +2290,13 @@ def edit_loaded_job(jobs, job_number, who, spreadsheet, acres=None, products=Non
         fallback = next((record.get("Vendor") for record in active if record.get("Vendor")), "")
         truck = active[0].get("Truck") or ""
         driver = active[0].get("Driver") or ""
+        sprayed, unknown = sprayed_acres_for_job(usages, job.get("job_number"))
+        rewrite_acres = job.get("acres") or "0" if unknown or sprayed <= 0 else sprayed
         chosen = {}
-        for item in spray_amounts(job.get("products_text"), job.get("acres") or "0"):
+        for item in spray_amounts_for_job(job, rewrite_acres):
             chosen[item["product"]] = vendors.get(item["product"]) or fallback
         new_rows = spray_usage_rows(
-            job, job.get("acres") or "0", truck, driver, vendors=chosen, when=when,
+            job, rewrite_acres, truck, driver, vendors=chosen, when=when,
             source=active[0].get("Source") or "Job sprayed",
         )
         deliveries = load_deliveries(spreadsheet)
@@ -2278,32 +2426,173 @@ def save_usage_rows(rows, spreadsheet):
     return list(rows)
 
 
-def mark_job_sprayed(job, acres, truck, driver, spreadsheet, vendors=None, when=None, source="Job sprayed"):
-    """Write the spray and return (rows, warnings). Refuses a job that is already active."""
+def _unique_usage_when(spreadsheet, when=None):
+    """Keep each spray pass on its own timestamp so Undo last spray can separate passes."""
+    from datetime import timedelta
+
+    when = when or datetime.now(PACIFIC)
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=PACIFIC)
+    else:
+        when = when.astimezone(PACIFIC)
+    taken = {str(record.get("Timestamp") or "") for record in load_usage(spreadsheet)}
+    stamp = format_timestamp(when)
+    while stamp in taken:
+        when = when + timedelta(seconds=1)
+        stamp = format_timestamp(when)
+    return when
+
+
+def mark_job_sprayed(
+    job, acres, truck, driver, spreadsheet, vendors=None, when=None, source="Job sprayed",
+    entry_date=None, allow_additional=False,
+):
+    """Write the spray and return (rows, warnings). A completed job is refused unless allow_additional."""
     deliveries = load_deliveries(spreadsheet)
     usages = load_usage(spreadsheet)
     pickups = load_pickups(spreadsheet)
     job_number = str(job.get("job_number") or "").strip()
-    if job_number in sprayed_job_numbers(usages):
+    if job_is_spray_complete(job, usages) and not allow_additional:
         raise ValueError(f"Job {job_number} is already marked sprayed.")
+    acres_d = _optional_decimal(acres)
+    if acres_d is None or acres_d <= 0:
+        raise ValueError("Enter the acres sprayed.")
     chosen = dict(vendors or {})
     if not chosen:
-        for item in spray_amounts(job.get("products_text"), acres):
+        for item in spray_amounts_for_job(job, acres):
             chosen[item["product"]] = choose_vendor(item["product"], job, deliveries, usages, pickups)
-    rows = spray_usage_rows(job, acres, truck, driver, vendors=chosen, when=when, source=source)
+    when = _unique_usage_when(spreadsheet, when or datetime.now(PACIFIC))
+    rows = spray_usage_rows(
+        job, acres, truck, driver, vendors=chosen, when=when, source=source, entry_date=entry_date,
+    )
     warnings = negative_warnings(deliveries, usages, rows, pickups)
     save_usage_rows(rows, spreadsheet)
     return rows, warnings
 
 
-def fpo_completion_mark(usages, job_number):
-    """Completed badge for a job. via_email is true when an FPO email wrote the spray."""
+def _rewrite_job_spray(job, usages, new_acres, spreadsheet, when, source):
+    """Undo the active spray and write one replacement pass at new_acres. Zero clears the spray."""
+    active = active_usage_for_job(usages, job.get("job_number"))
+    if not active:
+        return [], [], "No spray was on this job."
+    set_usage_status(spreadsheet, [record.get("Entry ID") for record in active], "Undone")
+    new_acres_d = _optional_decimal(new_acres) or Decimal(0)
+    if new_acres_d <= 0:
+        delta = "Returned: " + "; ".join(_usage_phrase(record) for record in active) + ". No spray remains."
+        return active, [], delta
+    vendors = {}
+    for record in active:
+        vendors[record.get("Product") or ""] = record.get("Vendor") or ""
+    fallback = next((record.get("Vendor") for record in active if record.get("Vendor")), "")
+    truck = active[0].get("Truck") or ""
+    driver = active[0].get("Driver") or ""
+    chosen = {}
+    for item in spray_amounts_for_job(job, new_acres_d):
+        chosen[item["product"]] = vendors.get(item["product"]) or fallback
+    when = _unique_usage_when(spreadsheet, when)
+    new_rows = spray_usage_rows(
+        job, new_acres_d, truck, driver, vendors=chosen, when=when, source=source,
+        entry_date=active[0].get("Date") or None,
+    )
+    save_usage_rows(new_rows, spreadsheet)
+    delta = (
+        "Returned: " + "; ".join(_usage_phrase(record) for record in active)
+        + ". Deducted: " + "; ".join(_usage_phrase(record) for record in new_rows)
+    )
+    return active, new_rows, delta
+
+
+def adjust_job_acres(
+    jobs, job_number, who, spreadsheet, delta=None, new_total=None, reason="",
+    batch_number="", when=None,
+):
+    """Add, subtract, or set actual sprayed acres. Inventory moves by the product difference."""
+    job = _find_loaded_job(jobs, job_number, batch_number)
+    if job is None:
+        raise ValueError("Job " + str(job_number) + " is not on a loaded batch.")
+    if job_is_cancelled(job):
+        raise ValueError("Undo the cancel before adjusting acres on job " + str(job.get("job_number")) + ".")
+    if not str(who or "").strip():
+        raise ValueError("Sign in with your PIN before changing a job.")
+    reason = " ".join(str(reason or "").split())
+    if not reason:
+        raise ValueError("Enter a reason for the acre adjustment.")
+    when = when or datetime.now(PACIFIC)
+    usages = load_usage(spreadsheet)
+    progress = job_spray_progress(job, usages)
+    if not progress["has_spray"]:
+        raise ValueError("Mark job " + str(job.get("job_number")) + " sprayed before adjusting acres.")
+    current = progress["sprayed"]
+    if new_total is not None and str(new_total).strip() != "":
+        target = _optional_decimal(new_total)
+        if target is None:
+            raise ValueError("Actual sprayed acres must be a number.")
+    elif delta is not None and str(delta).strip() != "":
+        change = _optional_decimal(delta)
+        if change is None:
+            raise ValueError("Acre adjustment must be a number.")
+        target = current + change
+    else:
+        raise ValueError("Enter acres to add or subtract, or a new actual sprayed acres total.")
+    if target < 0:
+        raise ValueError("Sprayed acres cannot go below zero.")
+    if target == current:
+        raise ValueError("The sprayed acres are already " + format_quantity(current) + ".")
+    before = (
+        format_quantity(current) + " acres sprayed"
+        + (" (Partial)" if progress["partial"] else " (Completed)" if progress["complete"] else "")
+        + ". " + job_amount_text(job)
+    )
+    active, new_rows, delta_text = _rewrite_job_spray(
+        job, usages, target, spreadsheet, when, source="Acre adjustment",
+    )
+    deliveries = load_deliveries(spreadsheet)
+    pickups = load_pickups(spreadsheet)
+    remaining_usage = [
+        record for record in load_usage(spreadsheet)
+        if usage_is_active(record)
+    ]
+    warnings = negative_warnings(deliveries, remaining_usage, [], pickups) if new_rows else []
+    after_progress = job_spray_progress(job, load_usage(spreadsheet))
+    after = (
+        format_quantity(after_progress["sprayed"]) + " acres sprayed"
+        + (" (Partial)" if after_progress["partial"] else " (Completed)" if after_progress["complete"] else " (unsprayed)")
+        + ". Reason: " + reason + ". " + job_amount_text(job)
+    )
+    audit = _audit_record("Adjust acres", who, job, before, after, delta_text, when)
+    save_job_audit(audit, spreadsheet)
+    return {
+        "job": job,
+        "audit": audit,
+        "on_hand": on_hand_lines(deliveries, load_usage(spreadsheet), pickups),
+        "delta": delta_text,
+        "warnings": warnings,
+        "before_acres": current,
+        "after_acres": after_progress["sprayed"],
+        "progress": after_progress,
+    }
+
+
+def fpo_completion_mark(usages, job_number, job=None):
+    """Spray badge for a job. via_email is true when an FPO email wrote a spray pass."""
     rows = active_usage_for_job(usages, job_number)
     if not rows:
         return None
     import fpo_completions
     via = any(str(record.get("Source") or "").strip() == fpo_completions.SOURCE for record in rows)
-    return {"date": str(rows[0].get("Date") or "").strip(), "via_email": via}
+    rows_sorted = sorted(rows, key=lambda record: (record.get("Timestamp") or "", record.get("Entry ID") or ""))
+    progress = job_spray_progress(job or {"job_number": job_number}, usages)
+    return {
+        "date": str(rows_sorted[-1].get("Date") or "").strip(),
+        "via_email": via,
+        "partial": progress["partial"],
+        "complete": progress["complete"],
+        "overage": progress["overage"],
+        "label": progress["label"],
+        "sprayed": progress["sprayed"],
+        "planned": progress["planned"],
+        "remaining": progress["remaining"],
+    }
 
 
 def _completion_records_from_values(values):
@@ -2344,29 +2633,50 @@ def process_fpo_completions(spreadsheet, jobs, create=False):
     if not header:
         return {"missing": False, "unmatched": [], "mismatch": [], "acted": []}
     live = [record for record in records if record]
-    actions = fpo_completions.plan_completion_actions(records, jobs, sprayed_job_numbers(load_usage(spreadsheet)))
+    usages = load_usage(spreadsheet)
+    sprayed_acres = {}
+    cancelled = set()
+    for job in jobs or []:
+        number = str(job.get("job_number") or "").strip()
+        if not number:
+            continue
+        if job_is_cancelled(job):
+            cancelled.add(number)
+        progress = job_spray_progress(job, usages)
+        if progress["has_spray"]:
+            sprayed_acres[number] = progress["sprayed"]
+    actions = fpo_completions.plan_completion_actions(
+        records, jobs, sprayed_acres, cancelled_job_numbers=cancelled,
+    )
     acted = []
     for action in actions:
         record = records[action["index"]]
         if action.get("spray"):
             job = action["job"]
-            acres = action.get("acres") or job.get("acres") or "0"
-            if not spray_amounts(job.get("products_text"), acres):
+            acres = action.get("acres")
+            if acres in ("", None):
+                acres = job.get("acres") or "0"
+            if not spray_amounts_for_job(job, acres):
                 action = dict(action)
                 action["spray"] = False
                 action["status"] = fpo_completions.STATUS_MISMATCH
                 action["note"] = "Job has no planned product amounts, so it was not marked sprayed."
             else:
-                when = action.get("when") or datetime.now(PACIFIC)
+                when = datetime.now(PACIFIC)
+                entry_date = None
+                application = action.get("when")
+                if application is not None:
+                    entry_date = application.date() if hasattr(application, "date") else application
                 try:
                     mark_job_sprayed(
                         job, acres, "", "FPO email", spreadsheet,
-                        when=when, source=fpo_completions.SOURCE,
+                        when=when, source=fpo_completions.SOURCE, entry_date=entry_date,
+                        allow_additional=True,
                     )
-                except ValueError:
+                except ValueError as exc:
                     action = dict(action)
                     action["spray"] = False
-                    action["note"] = (action.get("note") or "Already completed.") + " No second usage was written."
+                    action["note"] = (action.get("note") or str(exc) or "Already completed.") + " No second usage was written."
         row_number = action["index"] + 2
         blocks = []
         if "status" in header:
@@ -2465,17 +2775,18 @@ INVENTORY_MODE_HELP = (
     "Residual product: product left in the mix tank or aircraft after a job. "
     "It stays on hand until the vendor's person picks it up. "
     "Adjust / correct: add or subtract when a ticket photo was read wrong. "
-    "Batch jobs: cancel or edit one job on a loaded batch."
+    "Batch jobs: cancel, edit, or adjust acres on one job on a loaded batch."
 )
 INVENTORY_HOW_TO = (
     "Upload the FPO Loading Sheets PDF. Those jobs show up under Log delivery and Job sprayed.",
     "When a delivery arrives, stay on Log delivery. Tap the job, add the ticket photo, tap Count from photo, check the amounts, and tap Save delivery once.",
     "A product that is not on the job goes under Add a product not on a job.",
     "If the photo count was wrong, open Adjust / correct. Pick that delivery, enter plus or minus in its unit, and save. The reason starts as Photo misread.",
-    "After the job is sprayed, open Job sprayed. Set the acres, the vendor, the truck, and the driver, then tap Mark sprayed. That stock goes down.",
+    "After the job is sprayed, open Job sprayed. Set the acres, the vendor, the truck, and the driver, then tap Mark sprayed. That stock goes down. A partial job stays listed, and Acres sprayed starts at the acres left.",
     "Leftovers are under Residual product, listed by vendor. Tap Picked up when the vendor's person takes product back.",
     "Open On hand any time to see what is still in stock.",
     "To cancel or change one job, open Batch jobs. Cancel keeps the row. Sprayed product goes back on hand. A job that was only delivered stays on hand.",
+    "If a completion email or a later pass changes the acres, open Batch jobs and use Adjust acres. Add or subtract acres, or set the actual total, and enter a reason.",
 )
 
 HELP = {
@@ -2514,13 +2825,18 @@ HELP = {
     "adjust_save": "Writes one adjustment row. The original delivery and its photo stay as they are.",
     "adjust_anyway": "Saves even though on hand would go below zero. Read the warning first.",
     "spray_pdf": "Loading Sheets PDF for the jobs you are about to mark sprayed.",
-    "spray_job": "Tap the job that was sprayed. A job already sprayed is not listed.",
-    "acres": "Acres actually sprayed. It starts at the job acres. Amount used is rate times these acres.",
+    "spray_job": "Tap the job that was sprayed. A completed job is not listed. A partial job stays listed.",
+    "acres": "Acres actually sprayed on this pass. It starts at the acres left. Amount used is rate times these acres.",
     "vendor": "Whose product was sprayed. The sheet picks one when it can. You can change it.",
     "truck": "Which helicopter the product came out of: Heli2, Heli3, or Heli4.",
     "spray_driver": "Who flew or ran the job.",
     "mark_sprayed": "Subtracts the sprayed amounts from on hand. Generating a batch sheet does not do this.",
-    "undo_spray": "Puts the most recent sprayed job back into on hand.",
+    "undo_spray": "Puts the most recent spray pass back into on hand. Earlier passes on the same job stay.",
+    "adjust_acres": "Add or subtract sprayed acres, or set the actual total. Inventory moves by the product difference.",
+    "adjust_acres_delta": "Plus acres add a spray. Minus acres return product. Example: 5 or -8.",
+    "adjust_acres_total": "The actual acres sprayed after this correction.",
+    "adjust_acres_reason": "Why the acres changed. Required.",
+    "adjust_acres_save": "Updates sprayed acres, on hand, and the audit log.",
     "picked_up": "The vendor's person is taking this leftover. It comes out of amount left.",
     "pickup_name": "Name of the vendor's person who picked it up. Required.",
     "pickup_initials": "That person's initials, 2 to 4 letters. Required.",
@@ -2629,7 +2945,7 @@ def _render_batch_jobs(drivers, spreadsheet_fn):
         st.warning(st.session_state.pop("inventory_job_warning"))
     who = _pin_user()
     if not who:
-        st.info("Sign in with your time-sheet PIN before cancelling or editing a job. The list below is only a preview until then.")
+        st.info("Sign in with your time-sheet PIN before cancelling, editing, or adjusting acres on a job. The list below is only a preview until then.")
     jobs = list(st.session_state.get("inventory_pending_jobs") or [])
     try:
         spreadsheet = _sheet_call(spreadsheet_fn)
@@ -2658,9 +2974,17 @@ def _render_batch_jobs(drivers, spreadsheet_fn):
             acres = job.get("acres") or "—"
             status = job_status(job)
             st.markdown("**Job " + number + " — " + grower + "**")
-            mark = fpo_completion_mark(usages, number)
+            mark = fpo_completion_mark(usages, number, job)
+            progress = job_spray_progress(job, usages)
             if mark:
-                badge = "Completed " + (mark["date"] or "")
+                if mark.get("partial"):
+                    badge = "Partial · " + (mark.get("label") or "")
+                elif mark.get("overage"):
+                    badge = "Completed · " + (mark.get("label") or "")
+                else:
+                    badge = "Completed " + (mark["date"] or "")
+                    if mark.get("label"):
+                        badge += " · " + mark["label"]
                 if mark["via_email"]:
                     badge += " · via FPO email"
                 st.markdown("**" + badge + "**")
@@ -2690,21 +3014,35 @@ def _render_batch_jobs(drivers, spreadsheet_fn):
                                 st.session_state["inventory_job_warning"] = " ".join(result["warnings"])
                             st.rerun()
                 continue
-            cancel_col, edit_col = st.columns(2)
+            show_adjust = bool(progress.get("has_spray"))
+            if show_adjust:
+                cancel_col, edit_col, adjust_col = st.columns(3)
+            else:
+                cancel_col, edit_col = st.columns(2)
+                adjust_col = None
             with cancel_col:
                 if st.button("Cancel job", key=key_base + "_cancel", use_container_width=True):
                     st.session_state["inventory_cancel_target"] = key_base
                     st.session_state.pop("inventory_edit_target", None)
+                    st.session_state.pop("inventory_adjust_target", None)
                     st.rerun()
             with edit_col:
                 if st.button("Edit job", key=key_base + "_edit", use_container_width=True):
                     st.session_state["inventory_edit_target"] = key_base
                     st.session_state.pop("inventory_cancel_target", None)
+                    st.session_state.pop("inventory_adjust_target", None)
                     st.rerun()
+            if adjust_col is not None:
+                with adjust_col:
+                    if st.button("Adjust acres", key=key_base + "_adjust", use_container_width=True, help=HELP["adjust_acres"]):
+                        st.session_state["inventory_adjust_target"] = key_base
+                        st.session_state.pop("inventory_cancel_target", None)
+                        st.session_state.pop("inventory_edit_target", None)
+                        st.rerun()
             if st.session_state.get("inventory_cancel_target") == key_base:
                 st.warning(
                     "Cancel job " + number + "? The row stays on the batch. "
-                    "If it was marked sprayed, that product goes back on hand."
+                    "If it was marked sprayed, every spray pass goes back on hand."
                 )
                 yes_col, no_col = st.columns(2)
                 with yes_col:
@@ -2730,6 +3068,8 @@ def _render_batch_jobs(drivers, spreadsheet_fn):
                         st.rerun()
             if st.session_state.get("inventory_edit_target") == key_base:
                 _edit_job_form(job, jobs, who, spreadsheet, key_base)
+            if st.session_state.get("inventory_adjust_target") == key_base:
+                _adjust_acres_form(job, jobs, who, spreadsheet, key_base, progress)
         _revised_sheet_form(batch, batch_jobs, drivers, key_base if batch_jobs else batch)
 
     st.subheader("Audit log")
@@ -2739,7 +3079,7 @@ def _render_batch_jobs(drivers, spreadsheet_fn):
         st.error(_sheet_message(exc))
         return
     if not rows:
-        st.caption("No cancels or edits yet.")
+        st.caption("No cancels, edits, or acre adjustments yet.")
         return
     for record in reversed(rows):
         st.markdown(
@@ -2796,6 +3136,74 @@ def _edit_job_form(job, jobs, who, spreadsheet, key_base):
         st.session_state["inventory_pending_jobs"] = jobs
         st.session_state.pop("inventory_edit_target", None)
         note = "Edited job " + str(job.get("job_number")) + ". " + result["delta"]
+        if result.get("on_hand"):
+            note += " On hand: " + "; ".join(result["on_hand"])
+        st.session_state["inventory_job_saved"] = note
+        if result.get("warnings"):
+            st.session_state["inventory_job_warning"] = "Short in inventory. " + " ".join(result["warnings"])
+        st.rerun()
+
+
+def _adjust_acres_form(job, jobs, who, spreadsheet, key_base, progress):
+    import streamlit as st
+
+    sprayed = progress.get("sprayed") or 0
+    planned = progress.get("planned")
+    st.caption(
+        "Sprayed acres now: " + format_quantity(sprayed)
+        + ((" of " + format_quantity(planned) + " planned") if planned is not None else "")
+        + ". Edit job changes the plan. Adjust acres changes what was actually sprayed."
+    )
+    mode_key = key_base + "_adjust_mode"
+    if mode_key not in st.session_state:
+        st.session_state[mode_key] = "Add or subtract acres"
+    mode = st.segmented_control(
+        "Adjust acres",
+        ["Add or subtract acres", "Set actual sprayed acres"],
+        key=mode_key,
+        required=True,
+    )
+    delta = None
+    new_total = None
+    if mode == "Set actual sprayed acres":
+        total_key = key_base + "_adjust_total"
+        if total_key not in st.session_state:
+            try:
+                st.session_state[total_key] = float(sprayed)
+            except (TypeError, ValueError):
+                st.session_state[total_key] = 0.0
+        new_total = st.number_input(
+            "Actual sprayed acres", min_value=0.0, step=0.25, key=total_key, help=HELP["adjust_acres_total"],
+        )
+    else:
+        delta_key = key_base + "_adjust_delta"
+        if delta_key not in st.session_state:
+            st.session_state[delta_key] = 0.0
+        delta = st.number_input(
+            "Acres to add or subtract", step=0.25, key=delta_key, help=HELP["adjust_acres_delta"],
+        )
+    reason = st.text_input("Reason", key=key_base + "_adjust_reason", help=HELP["adjust_acres_reason"])
+    if st.button("Save acre adjustment", key=key_base + "_save_adjust", type="primary", use_container_width=True, help=HELP["adjust_acres_save"]):
+        if not who:
+            st.error("Sign in with your time-sheet PIN first.")
+            return
+        try:
+            result = adjust_job_acres(
+                jobs, job.get("job_number"), who, spreadsheet,
+                delta=delta, new_total=new_total, reason=reason,
+                batch_number=job.get("batch_number") or "",
+            )
+        except Exception as exc:
+            st.error(str(exc))
+            return
+        st.session_state["inventory_pending_jobs"] = jobs
+        st.session_state.pop("inventory_adjust_target", None)
+        note = (
+            "Adjusted acres on job " + str(job.get("job_number"))
+            + " from " + format_quantity(result["before_acres"])
+            + " to " + format_quantity(result["after_acres"])
+            + ". " + result["delta"]
+        )
         if result.get("on_hand"):
             note += " On hand: " + "; ".join(result["on_hand"])
         st.session_state["inventory_job_saved"] = note
@@ -3464,6 +3872,7 @@ def _render_job_sprayed(drivers, spreadsheet_fn):
                     st.error(_sheet_message(exc))
                 else:
                     st.session_state.pop("inventory_spray_job", None)
+                    st.session_state.pop("inventory_spray_acres_" + str(label), None)
                     st.success(f"Undid the spray for job {label}.")
                     st.rerun()
     waiting = pending_jobs(jobs, usages)
@@ -3475,8 +3884,12 @@ def _render_job_sprayed(drivers, spreadsheet_fn):
     for job in waiting:
         number = str(job.get("job_number") or "")
         grower = job.get("grower") or "Grower"
+        progress = job_spray_progress(job, usages)
+        label = f"{number} — {grower}"
+        if progress.get("partial"):
+            label += " · " + progress.get("label")
         if st.button(
-            f"{number} — {grower}",
+            label,
             key="inventory_job_btn_" + number,
             help=HELP["spray_job"],
             use_container_width=True,
@@ -3488,13 +3901,17 @@ def _render_job_sprayed(drivers, spreadsheet_fn):
     if job is None:
         return
     acres_key = "inventory_spray_acres_" + selected
+    progress = job_spray_progress(job, usages)
     if acres_key not in st.session_state:
+        default_acres = progress.get("remaining") if progress.get("partial") else (job.get("acres") or 0)
         try:
-            st.session_state[acres_key] = float(job.get("acres") or 0)
+            st.session_state[acres_key] = float(default_acres or 0)
         except (TypeError, ValueError):
             st.session_state[acres_key] = 0.0
+    if progress.get("partial"):
+        st.caption("Partial · " + (progress.get("label") or "") + ". Acres sprayed starts at the acres left.")
     acres = st.number_input("Acres sprayed", min_value=0.0, step=0.25, key=acres_key, help=HELP["acres"])
-    amounts = spray_amounts(job.get("products_text"), acres)
+    amounts = spray_amounts_for_job(job, acres)
     deliveries, pickups = _load_stock(spreadsheet_fn)
     if amounts:
         st.dataframe(
@@ -3553,11 +3970,19 @@ def _render_job_sprayed(drivers, spreadsheet_fn):
             st.error(_sheet_message(exc.__cause__ if isinstance(exc, RuntimeError) and exc.__cause__ else exc))
             return
         st.session_state.pop("inventory_spray_job", None)
+        st.session_state.pop(acres_key, None)
         if warnings:
             st.session_state["inventory_spray_warning"] = "Saved, and on hand went negative. " + " ".join(warnings)
-        st.session_state["inventory_spray_saved"] = (
-            f"Marked job {selected} sprayed. {format_quantity(acres)} acres subtracted."
-        )
+        saved = f"Marked job {selected} sprayed. {format_quantity(acres)} acres subtracted."
+        try:
+            after = job_spray_progress(job, load_usage(_sheet_call(spreadsheet_fn)))
+        except Exception:
+            after = {}
+        if after.get("partial"):
+            saved += " Partial · " + (after.get("label") or "") + "."
+        elif after.get("overage"):
+            saved += " " + (after.get("label") or "") + "."
+        st.session_state["inventory_spray_saved"] = saved
         st.rerun()
 
 

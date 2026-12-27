@@ -85,29 +85,37 @@ Recent deliveries list the supplier on each row. An adjustment is labeled Adjust
 
 ## Batch jobs
 
-**Batch jobs** lists every job on a loaded batch: job number, customer, field, acres, and the product amounts. Each job has **Cancel job** and **Edit job**.
+**Batch jobs** lists every job on a loaded batch: job number, customer, field, acres, and the product amounts. Each job has **Cancel job** and **Edit job**. A job that already has a spray also has **Adjust acres**.
 
-Cancel asks you to confirm. The row stays. It is not deleted. If that job was marked sprayed, those usage rows are marked undone, which is the same subtraction in reverse, and the product is on hand again at the mix site. If the job was delivered but never sprayed, nothing was subtracted, so the product stays on hand and is not added a second time. **Undo cancel** puts the job back and, when a spray was released, deducts it again.
+A job with some acres sprayed, and more than 1 acre still left against the plan, shows **Partial** with the sprayed acres, the planned acres, and the acres left, such as **Partial · 60 / 100 ac sprayed · 40 ac left**. When cumulative sprayed acres reach the plan within 1 acre, or go above it, the job shows **Completed**. If sprayed acres exceed the plan by more than 1 acre, the job is still Completed and the overage is on the badge, such as **Completed · 103 / 100 ac sprayed · 3 ac over**.
 
-Edit changes a product name, its rate per acre, or the acres. The job's amount is rate times acres. If the job was sprayed, the old spray is undone and the new amount is deducted, so inventory moves by the difference. A short product is still saved, with a warning. A job that was not sprayed only changes the plan. On hand does not move until it is sprayed.
+Cancel asks you to confirm. The row stays. It is not deleted. If that job was marked sprayed, every active spray pass is marked undone, which is the same subtraction in reverse, and the product is on hand again at the mix site. If the job was delivered but never sprayed, nothing was subtracted, so the product stays on hand and is not added a second time. **Undo cancel** puts the job back and, when spray passes were released, deducts those same rows again.
 
-Every cancel, undo, and edit is an `Inventory_Job_Audit` row: the PIN user, Pacific time, the job, the amounts before and after, and the inventory change. The log is on the Batch jobs screen.
+Edit changes a product name, its rate per acre, or the planned acres. The job's amount is rate times acres. If the job was sprayed, the old spray is undone and the new rate is deducted for the acres already sprayed, so a partial job stays partial and inventory moves by the difference. A short product is still saved, with a warning. A job that was not sprayed only changes the plan. On hand does not move until it is sprayed.
 
-**Build revised sheet** reprints that batch in the approved batch-sheet layout, without cancelled jobs and with the edits. Loads are planned again. The sheet says **Revised** with the date and time. Total product plus the initial mixtank water still has to fit the batch tank. Each product shows its rate per acre beside the batch amount, and liquid amounts are gallons plus leftover ounces.
+**Adjust acres** is for the actual acres sprayed, after a Partial or Completed spray. Sign in with the time-sheet PIN. Add or subtract acres, such as +5 or -8, or set a new actual sprayed acres total, and enter a short reason. Saving rewrites that job's spray at the new acre total: more product is deducted when acres go up, and product returns to On hand when acres go down. A short product is still saved, with a warning. The job's Partial or Completed badge follows the new total. A job that has not been sprayed yet is marked sprayed under **Job sprayed**, then acres can be adjusted. Edit job still changes the plan.
+
+Every cancel, undo, edit, and acre adjustment is an `Inventory_Job_Audit` row: the PIN user, Pacific time, the job, the amounts before and after, the reason when acres were adjusted, and the inventory change. The log is on the Batch jobs screen.
+
+**Build revised sheet** reprints that batch in the approved batch-sheet layout, without cancelled jobs and with the edits. Loads are planned again. The sheet says **Revised** with the date and time. Total product plus the initial mixtank water still has to fit the batch tank. Each product shows its rate per acre beside the batch amount, and liquid amounts are gallons plus leftover ounces. The last row of each job's product table is **Total**, with each product's full-job amount and separate liquid and dry totals.
 
 Sign in with the time-sheet PIN first. The name on the audit row is that PIN user.
 
 ## FPO job completed emails
 
-A routine outside the app appends one row per email to the **FPO_Completions** tab on the same spreadsheet as inventory (`frat_sheet_id`, or the sheet named in `frat_sheet_name`, otherwise CVH FRAT Log). Opening Inventory processes rows whose status is `new`. **Sync FPO completions** on Batch jobs does the same thing again. A matching FPO job number is marked sprayed with the job's planned amounts and the email's application date. The job then shows **Completed**, the date, and **via FPO email**. If the applied acres differ from the plan by more than 1 acre, it is still completed and the row is `mismatch`. A job number that is not loaded stays `unmatched`. The same job number and message id are not processed twice.
+A routine outside the app appends one row per email to the **FPO_Completions** tab on the same spreadsheet as inventory (`frat_sheet_id`, or the sheet named in `frat_sheet_name`, otherwise CVH FRAT Log). Opening Inventory processes rows whose status is `new`. **Sync FPO completions** on Batch jobs does the same thing again.
+
+Each new email deducts product for that email's `acres_applied`, at the job's rate per acre. A product with no rate uses its planned amount in proportion to those acres. The usage date is the email's application date. A first email for 60 acres on a 100 acre job leaves the job **Partial · 60 / 100 ac sprayed · 40 ac left**. A later email for the same job number with a different message id deducts that email's acres and adds them to the sprayed total. When the cumulative acres reach the plan within 1 acre, the job shows **Completed**, the date, and **via FPO email**.
+
+If `acres_applied` is blank or cannot be read, the remaining planned acres are used and the row is `mismatch`, so the fallback is visible and the same acres are not deducted twice. If the job is already complete and a later email still has positive acres, those acres are deducted and the row is `mismatch`, with a note that an additional pass was applied. If cumulative sprayed acres exceed the plan by more than 1 acre, the applied acres are still deducted, the job stays Completed, and the overage is noted. A cancelled job is not sprayed. A job number that is not loaded stays `unmatched`. The same job number and message id are not processed twice.
 
 ## Job sprayed
 
 Generating a batch sheet does not subtract anything. After a batch sheet is generated, or after the Loading Sheets PDF is uploaded under **Job sprayed**, each waiting job is a button (job number and grower).
 
-Open one, set **Acres sprayed** (it starts at the job acres), and the amounts recompute as rate per acre times acres. Each product shows a vendor button row. The app picks the vendor from the Loading Sheet customer or Product Provided By (`Valley Ag Service` matches Valley Ag; other names match a supplier when the text contains that name or starts with it). If nothing matches, it uses the oldest delivery that still has that product. The pilot can change the vendor. Pick Heli2, Heli3, or Heli4 and the driver, then **Mark sprayed**. That writes `Inventory_Usage`, including the vendor, and On hand goes down. If a product would go negative, the rows are still saved and a warning is shown.
+Open one, set **Acres sprayed** (it starts at the job acres, or at the acres left on a Partial job), and the amounts recompute as rate per acre times acres. Each product shows a vendor button row. The app picks the vendor from the Loading Sheet customer or Product Provided By (`Valley Ag Service` matches Valley Ag; other names match a supplier when the text contains that name or starts with it). If nothing matches, it uses the oldest delivery that still has that product. The pilot can change the vendor. Pick Heli2, Heli3, or Heli4 and the driver, then **Mark sprayed**. That writes `Inventory_Usage`, including the vendor, and On hand goes down. If a product would go negative, the rows are still saved and a warning is shown.
 
-A job that is already sprayed is not offered again. **Undo last spray** puts the most recent one back.
+A Partial job stays listed so the remaining acres can be recorded. A Completed job is not offered again. **Undo last spray** puts the most recent spray pass back. Earlier passes on the same job stay, so undoing the finishing pass returns a Partial job to the list.
 
 ## Residual product
 
