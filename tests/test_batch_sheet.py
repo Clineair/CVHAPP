@@ -223,6 +223,94 @@ class ProductOrderTests(unittest.TestCase):
         self.assertEqual(plan.batches[0].amounts[1], "0 gal 64 oz")
 
 
+class ProductTotalRowTests(unittest.TestCase):
+    def _html(self, products, acres="10"):
+        job = bs.JobInput(
+            job_number="1",
+            customer="Grower",
+            acres=Decimal(str(acres)),
+            gpa=Decimal("4"),
+            products=products,
+        )
+        return bs.render_batch_sheet_html("Heli4", "N893PC", "10", [job], logo_src="")
+
+    def test_single_product_total_row(self):
+        html = self._html([product("Stinger", "1", "pints")])
+        self.assertEqual(html.count('<tr class="total">'), 1)
+        self.assertIn("<td><b>Total</b></td>", html)
+        self.assertIn("<td>1 gal 32 oz</td>", html)
+        self.assertIn("<td>Liquid 1 gal 32 oz</td>", html)
+        self.assertNotIn("Dry ", html)
+        self.assertNotIn("Jar test", html)
+        self.assertNotIn("Keep agitating", html)
+        self.assertNotIn("Signals", html)
+
+    def test_multiple_liquid_products_sum_in_gallons_and_ounces(self):
+        html = self._html([
+            product("Stinger", "1", "pints"),
+            product("Preference", "2", "flozs"),
+        ])
+        self.assertIn("<td>1 gal 32 oz</td>", html)
+        self.assertIn("<td>0 gal 20 oz</td>", html)
+        self.assertIn("<td>Liquid 1 gal 52 oz</td>", html)
+        self.assertEqual(bs.job_product_total_summary(
+            [product("Stinger", "1", "pints"), product("Preference", "2", "flozs")],
+            Decimal("10"),
+        ), "Liquid 1 gal 52 oz")
+
+    def test_mixed_liquid_and_dry_totals_stay_separate(self):
+        html = self._html([
+            product("Patriot", "0.1", "ounces"),
+            product("Stinger", "1", "pints"),
+        ])
+        self.assertIn("<td>1.0 oz</td>", html)
+        self.assertIn("<td>1 gal 32 oz</td>", html)
+        self.assertIn("<td>Liquid 1 gal 32 oz · Dry 1.0 oz</td>", html)
+        heavy = self._html([product("Patriot", "1", "ounces")], acres="20")
+        self.assertIn("<td>20.0 oz</td>", heavy)
+        self.assertIn("<td>Dry 1 lb 4 oz</td>", heavy)
+        self.assertEqual(bs.format_dry_total(Decimal("20")), "1 lb 4 oz")
+        self.assertEqual(bs.format_dry_total(Decimal("9.1")), "9.1 oz")
+
+    def test_two_batch_total_is_the_full_job_not_one_batch(self):
+        job = bs.JobInput(
+            job_number="9",
+            customer="Grower",
+            acres=Decimal("225"),
+            gpa=Decimal("4"),
+            products=[product("Stinger", "1", "pints")],
+        )
+        html = bs.render_batch_sheet_html("Heli2", "N893PC", "10", [job], logo_src="")
+        self.assertIn("<b>Batch 1 (8 loads)</b>", html)
+        self.assertIn("<b>Batch 2 (7 loads)</b>", html)
+        self.assertIn('<tr class="total">', html)
+        self.assertIn("<td>Liquid 28 gal 16 oz</td>", html)
+        plan, _said = bs.plan_job(job, "Heli2", 64)
+        self.assertNotEqual(plan.batches[0].amounts[0], plan.batches[1].amounts[0])
+        self.assertEqual(bs.product_job_amount(job.products[0], job.acres), "28 gal 16 oz")
+
+    def test_revised_sheet_keeps_the_total_row(self):
+        jobs = [{
+            "job_number": "1003",
+            "grower": "Casey Nguyen",
+            "customer": "Casey Nguyen",
+            "acres": "10",
+            "gpa": "3",
+            "fields_text": "North 40",
+            "batch_number": "85",
+            "products_text": "Stinger (1 gallons)",
+            "products": [{
+                "name": "Stinger", "rate": "1", "unit": "gallons",
+                "total_volume": "", "total_unit": "", "gallons": "",
+            }],
+            "status": "Active",
+        }]
+        html, _stamp = inv.revised_batch_html(jobs, "85", "Heli4", "N893PC", "Ron Cline")
+        self.assertIn('<tr class="total">', html)
+        self.assertIn("<td><b>Total</b></td>", html)
+        self.assertIn("Liquid 10 gal 0 oz", html)
+
+
 class LayoutTests(unittest.TestCase):
     def test_approved_batch_85_html(self):
         html = bs.render_batch_sheet_html(
@@ -263,6 +351,9 @@ class LayoutTests(unittest.TestCase):
         self.assertIn("Fill with water to batch total.", html)
         self.assertIn("☐", html)
         self.assertEqual(html.count("☐"), 2)
+        self.assertIn('<tr class="total">', html)
+        self.assertIn("<td><b>Total</b></td>", html)
+        self.assertIn("Liquid 28 gal 16 oz", html)
 
     def test_logo_embeds_when_the_flag_file_is_present(self):
         src = bs.bundled_logo_src()

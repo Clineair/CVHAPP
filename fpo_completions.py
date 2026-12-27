@@ -140,6 +140,44 @@ def acres_mismatch(planned, applied, tolerance=ACRES_TOLERANCE):
     return abs(planned_d - applied_d) > Decimal(str(tolerance))
 
 
+def acres_short(planned, sprayed, tolerance=ACRES_TOLERANCE):
+    """True when sprayed acres are more than 1 acre below the plan."""
+    planned_d = parse_acres(planned)
+    sprayed_d = parse_acres(sprayed) or Decimal(0)
+    if planned_d is None:
+        return False
+    return planned_d - sprayed_d > Decimal(str(tolerance))
+
+
+def acres_over(planned, sprayed, tolerance=ACRES_TOLERANCE):
+    """True when sprayed acres are more than 1 acre above the plan."""
+    planned_d = parse_acres(planned)
+    sprayed_d = parse_acres(sprayed) or Decimal(0)
+    if planned_d is None:
+        return False
+    return sprayed_d - planned_d > Decimal(str(tolerance))
+
+
+def acres_complete(planned, sprayed, tolerance=ACRES_TOLERANCE):
+    """True when cumulative sprayed acres reach the plan within 1 acre, or above."""
+    planned_d = parse_acres(planned)
+    sprayed_d = parse_acres(sprayed) or Decimal(0)
+    if sprayed_d <= 0:
+        return False
+    if planned_d is None or planned_d <= 0:
+        return True
+    return not acres_short(planned_d, sprayed_d, tolerance)
+
+
+def remaining_planned_acres(planned, sprayed):
+    planned_d = parse_acres(planned)
+    sprayed_d = parse_acres(sprayed) or Decimal(0)
+    if planned_d is None:
+        return None
+    left = planned_d - sprayed_d
+    return left if left > 0 else Decimal(0)
+
+
 def _pair(record):
     return (_cell(record.get("job_number")), _cell(record.get("email_message_id")))
 
@@ -148,18 +186,34 @@ def _is_new(record):
     return _cell(record.get("status")).casefold() in ("", STATUS_NEW)
 
 
-def plan_completion_actions(records, jobs, sprayed_job_numbers):
+def _acres_text(value):
+    parsed = parse_acres(value)
+    if parsed is None:
+        return _cell(value) or "blank"
+    text = format(parsed.quantize(Decimal("0.001")), "f").rstrip("0").rstrip(".")
+    return text or "0"
+
+
+def plan_completion_actions(records, jobs, sprayed_acres=None, cancelled_job_numbers=None):
     """Decide each new row. Does not write. Safe to run again.
 
-    A job number plus message id is processed once. A job that already has
-    an active spray is not sprayed again.
+    A job number plus message id is processed once. Each new email deducts
+    that email's acres_applied. A later email for the same job with a
+    different message id adds another pass.
     """
     jobs_by_number = {}
     for job in jobs or []:
         number = _cell(job.get("job_number"))
         if number and number not in jobs_by_number:
             jobs_by_number[number] = job
-    sprayed = {str(number).strip() for number in (sprayed_job_numbers or set()) if str(number).strip()}
+    cumulative = {}
+    for number, acres in (sprayed_acres or {}).items():
+        key = _cell(number)
+        if not key:
+            continue
+        parsed = parse_acres(acres)
+        cumulative[key] = parsed if parsed is not None else Decimal(0)
+    cancelled = {_cell(number) for number in (cancelled_job_numbers or set()) if _cell(number)}
     seen = set()
     actions = []
     for index, record in enumerate(records or []):
@@ -197,45 +251,115 @@ def plan_completion_actions(records, jobs, sprayed_job_numbers):
                 "spray": False,
             })
             continue
-        planned = _cell(job.get("acres"))
-        applied = _cell(record.get("acres_applied"))
-        off = acres_mismatch(planned, applied)
-        if number in sprayed:
-            note = "Already completed. No second usage was written."
-            if off:
-                note = (
-                    "Already completed. Acres applied "
-                    + (applied or "blank")
-                    + " vs planned "
-                    + (planned or "blank")
-                    + ". No second usage was written."
-                )
+        if number in cancelled:
             actions.append({
                 "index": index,
-                "status": STATUS_MISMATCH if off else STATUS_PROCESSED,
-                "note": note,
+                "status": STATUS_MISMATCH,
+                "note": "Job is cancelled. No usage was written.",
                 "spray": False,
             })
             continue
-        note = ""
+        planned = _cell(job.get("acres"))
+        applied_raw = _cell(record.get("acres_applied"))
+        applied = parse_acres(applied_raw)
+        already = cumulative.get(number, Decimal(0))
+        already_complete = acres_complete(planned, already)
+        remaining = remaining_planned_acres(planned, already)
+        fallback = False
+        if applied is None:
+            if remaining is not None and remaining > 0:
+                applied = remaining
+                fallback = True
+            elif parse_acres(planned) is None and already <= 0:
+                applied = None
+                fallback = True
+            else:
+                actions.append({
+                    "index": index,
+                    "status": STATUS_MISMATCH,
+                    "note": (
+                        "Acres applied "
+                        + (applied_raw or "blank")
+                        + " could not be read, and no planned acres remain. No usage was written."
+                    ),
+                    "spray": False,
+                    "job": job,
+                })
+                continue
+        elif applied <= 0:
+            actions.append({
+                "index": index,
+                "status": STATUS_MISMATCH,
+                "note": "Acres applied " + _acres_text(applied) + " is not a positive amount. No usage was written.",
+                "spray": False,
+                "job": job,
+            })
+            continue
+        if applied is None:
+            actions.append({
+                "index": index,
+                "status": STATUS_MISMATCH,
+                "note": "Acres applied is blank and the job has no planned acres. No usage was written.",
+                "spray": False,
+                "job": job,
+            })
+            continue
+        after = already + applied
+        notes = []
         status = STATUS_PROCESSED
-        if off:
+        if fallback:
             status = STATUS_MISMATCH
-            note = (
+            notes.append(
                 "Acres applied "
-                + (applied or "blank")
-                + " differs from planned "
+                + (applied_raw or "blank")
+                + " could not be read. Used remaining planned acres "
+                + _acres_text(applied)
+                + "."
+            )
+        if already_complete:
+            status = STATUS_MISMATCH
+            notes.append(
+                "Job was already complete at "
+                + _acres_text(already)
+                + " of "
                 + (planned or "blank")
-                + " by more than 1 acre. Marked complete with the planned amounts."
+                + " acres. Applied this additional pass of "
+                + _acres_text(applied)
+                + " acres."
+            )
+        if acres_short(planned, after):
+            left = remaining_planned_acres(planned, after) or Decimal(0)
+            notes.append(
+                "Partial: "
+                + _acres_text(after)
+                + " / "
+                + (planned or "blank")
+                + " ac sprayed · "
+                + _acres_text(left)
+                + " ac left."
+            )
+        elif acres_over(planned, after):
+            status = STATUS_MISMATCH
+            over = after - (parse_acres(planned) or Decimal(0))
+            notes.append(
+                "Overage: "
+                + _acres_text(after)
+                + " / "
+                + (planned or "blank")
+                + " ac sprayed · "
+                + _acres_text(over)
+                + " ac over. Deducted the applied acres."
             )
         actions.append({
             "index": index,
             "status": status,
-            "note": note,
+            "note": " ".join(notes),
             "spray": True,
             "job": job,
-            "acres": planned,
+            "acres": applied,
             "when": application_when(record.get("application_date")),
+            "partial": acres_short(planned, after),
+            "overage": acres_over(planned, after),
         })
-        sprayed.add(number)
+        cumulative[number] = after
     return actions

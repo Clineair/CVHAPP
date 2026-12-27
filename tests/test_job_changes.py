@@ -189,9 +189,113 @@ class CancelAndEditTests(unittest.TestCase):
         self.assertIn("gal", html)
         self.assertIn("oz", html)
         self.assertIn("Revised 2026-12-15 10:05:00", html)
+        self.assertIn('<tr class="total">', html)
+        self.assertIn("<td><b>Total</b></td>", html)
 
     def test_pin_name_is_required(self):
         book = Book()
         jobs = _jobs()
         with self.assertRaisesRegex(ValueError, "PIN"):
             inv.cancel_loaded_job(jobs, "1004", "  ", book, when=WHEN)
+
+    def _book_with_partial_sprays(self):
+        book = Book()
+        jobs = _jobs()
+        inv.save_loaded_jobs(jobs, book, loaded_at="2026-12-15 09:00:00")
+        delivery = inv.build_delivery_record(
+            "Valley Ag", "Stinger", 20, "gal", "Heli4", "CVH-owned", received_by="Ron Cline",
+        )
+        inv.save_delivery(delivery, book)
+        inv.mark_job_sprayed(
+            jobs[0], "6", "Heli4", "Ron Cline", book, vendors={"Stinger": "Valley Ag"},
+            when=WHEN,
+        )
+        inv.mark_job_sprayed(
+            jobs[0], "4", "Heli4", "Ron Cline", book, vendors={"Stinger": "Valley Ag"},
+            when=WHEN,
+        )
+        return book, jobs
+
+    def test_cancel_and_undo_cancel_restore_every_spray_pass(self):
+        book, jobs = self._book_with_partial_sprays()
+        self.assertEqual(len(inv.load_usage(book)), 2)
+        self.assertEqual(inv.job_spray_progress(jobs[0], inv.load_usage(book))["sprayed"], Decimal(10))
+        on_hand_before = inv.on_hand(inv.load_deliveries(book), inv.load_usage(book))[0]["gallons"]
+        self.assertEqual(on_hand_before, Decimal(10))
+        result = inv.cancel_loaded_job(jobs, "1003", "Ron Cline", book, batch_number="85", when=WHEN)
+        self.assertTrue(inv.job_is_cancelled(jobs[0]))
+        self.assertEqual(inv.sprayed_job_numbers(inv.load_usage(book)), set())
+        self.assertEqual(len(jobs[0]["released_usage_ids"]), 2)
+        on_hand = inv.on_hand(inv.load_deliveries(book), inv.load_usage(book))[0]
+        self.assertEqual(on_hand["gallons"], Decimal(20))
+        self.assertIn("Returned to on hand", result["delta"])
+        restored = inv.undo_cancel_loaded_job(jobs, "1003", "Ron Cline", book, when=WHEN)
+        self.assertFalse(inv.job_is_cancelled(jobs[0]))
+        usage = inv.load_usage(book)
+        self.assertEqual(inv.sprayed_job_numbers(usage), {"1003"})
+        self.assertEqual(inv.job_spray_progress(jobs[0], usage)["sprayed"], Decimal(10))
+        self.assertTrue(inv.job_spray_progress(jobs[0], usage)["complete"])
+        on_hand = inv.on_hand(inv.load_deliveries(book), usage)[0]
+        self.assertEqual(on_hand["gallons"], Decimal(10))
+        self.assertIn("Deducted again", restored["delta"])
+        self.assertEqual(len([row for row in usage if inv.usage_is_active(row)]), 2)
+
+    def test_adjust_acres_up_and_down_updates_usage_on_hand_and_audit(self):
+        book, jobs = self._book_with_spray()
+        on_hand = inv.on_hand(inv.load_deliveries(book), inv.load_usage(book))[0]
+        self.assertEqual(on_hand["gallons"], Decimal(10))
+        added = inv.adjust_job_acres(
+            jobs, "1003", "Ron Cline", book, delta="5", reason="Extra strip", when=WHEN,
+        )
+        self.assertEqual(added["before_acres"], Decimal(10))
+        self.assertEqual(added["after_acres"], Decimal(15))
+        self.assertTrue(added["progress"]["complete"])
+        self.assertTrue(added["progress"]["overage"])
+        usage = [row for row in inv.load_usage(book) if inv.usage_is_active(row)]
+        self.assertEqual(len(usage), 1)
+        self.assertEqual(usage[0]["Acres sprayed"], "15")
+        self.assertEqual(Decimal(usage[0]["Quantity"]), Decimal(15))
+        on_hand = inv.on_hand(inv.load_deliveries(book), inv.load_usage(book))[0]
+        self.assertEqual(on_hand["gallons"], Decimal(5))
+        audit = inv.load_job_audit(book)[-1]
+        self.assertEqual(audit["Action"], "Adjust acres")
+        self.assertEqual(audit["Who"], "Ron Cline")
+        self.assertEqual(audit["Timestamp"], "2026-12-15 10:05:00")
+        self.assertIn("10 acres sprayed", audit["Before"])
+        self.assertIn("15 acres sprayed", audit["After"])
+        self.assertIn("Extra strip", audit["After"])
+        self.assertIn("Stinger", audit["Inventory delta"])
+
+        lowered = inv.adjust_job_acres(
+            jobs, "1003", "Ron Cline", book, new_total="8", reason="GPS overlap", when=WHEN,
+        )
+        self.assertEqual(lowered["after_acres"], Decimal(8))
+        self.assertTrue(lowered["progress"]["partial"])
+        self.assertEqual(lowered["progress"]["label"], "8 / 10 ac sprayed · 2 ac left")
+        usage = [row for row in inv.load_usage(book) if inv.usage_is_active(row)]
+        self.assertEqual(usage[0]["Acres sprayed"], "8")
+        on_hand = inv.on_hand(inv.load_deliveries(book), inv.load_usage(book))[0]
+        self.assertEqual(on_hand["gallons"], Decimal(12))
+        residual = inv.residual_groups(inv.load_deliveries(book), inv.load_usage(book))
+        self.assertEqual(residual[0]["products"][0]["left_quantity"], Decimal(12))
+        audit = inv.load_job_audit(book)[-1]
+        self.assertIn("GPS overlap", audit["After"])
+        self.assertIn("8 acres sprayed", audit["After"])
+
+    def test_adjust_acres_warns_when_short_and_refuses_unsprayed(self):
+        book, jobs = self._book_with_spray()
+        result = inv.adjust_job_acres(
+            jobs, "1003", "Ron Cline", book, delta="20", reason="Measured again", when=WHEN,
+        )
+        self.assertTrue(result["warnings"])
+        self.assertIn("Stinger", result["warnings"][0])
+        on_hand = inv.on_hand(inv.load_deliveries(book), inv.load_usage(book))[0]
+        self.assertTrue(on_hand["gallons"] < 0)
+        with self.assertRaisesRegex(ValueError, "sprayed"):
+            inv.adjust_job_acres(
+                jobs, "1004", "Ron Cline", book, delta="1", reason="Too soon", when=WHEN,
+            )
+        with self.assertRaisesRegex(ValueError, "reason"):
+            inv.adjust_job_acres(
+                jobs, "1003", "Ron Cline", book, delta="-1", reason="  ", when=WHEN,
+            )

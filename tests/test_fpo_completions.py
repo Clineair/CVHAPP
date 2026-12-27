@@ -1,4 +1,4 @@
-"""FPO Job Completed rows mark the matching job sprayed once. No live Sheets."""
+"""FPO Job Completed rows deduct each email's acres_applied. No live Sheets."""
 import unittest
 from datetime import datetime
 from decimal import Decimal
@@ -142,13 +142,18 @@ class ProcessTests(unittest.TestCase):
         self.assertEqual(result["unmatched"][0]["job_number"], "999999")
         usage = inv.load_usage(book)
         self.assertEqual(len(usage), 4)
-        self.assertTrue(all(row["Acres sprayed"] == "55" for row in usage))
+        self.assertTrue(all(row["Acres sprayed"] == "58" for row in usage))
         self.assertGreater(abs(Decimal("58") - Decimal("55")), 1)
+        progress = inv.job_spray_progress(job, usage)
+        self.assertTrue(progress["complete"])
+        self.assertTrue(progress["overage"])
+        self.assertIn("3 ac over", progress["label"])
         rows = book.tabs[fpo.SHEET_TITLE].rows
         header = rows[0]
         statuses = [row[header.index("status")] for row in rows[1:]]
         self.assertEqual(statuses, ["mismatch", "unmatched", "processed"])
         self.assertIn("Not processed again", rows[3][header.index("note")])
+        self.assertIn("Overage", rows[1][header.index("note")])
 
     def test_missing_sheet_is_not_created_until_sync_asks(self):
         book = Book()
@@ -158,3 +163,141 @@ class ProcessTests(unittest.TestCase):
         created = inv.process_fpo_completions(book, [_job()], create=True)
         self.assertFalse(created["missing"])
         self.assertEqual(book.tabs[fpo.SHEET_TITLE].rows[0], list(fpo.COLUMNS))
+
+    def test_two_and_three_pass_partial_completions_sum_to_planned_acres(self):
+        book = Book()
+        job = _job()
+        job["acres"] = "100"
+        _append(book, fpo.completion_row("msg-a", "3416714", "2026-12-14", acres_applied="60"))
+        first = inv.process_fpo_completions(book, [job])
+        self.assertEqual(first["mismatch"], [])
+        usage = inv.load_usage(book)
+        self.assertEqual(len(usage), 4)
+        self.assertTrue(all(row["Acres sprayed"] == "60" for row in usage))
+        progress = inv.job_spray_progress(job, usage)
+        self.assertTrue(progress["partial"])
+        self.assertEqual(progress["label"], "60 / 100 ac sprayed · 40 ac left")
+        self.assertEqual(inv.pending_jobs([job], usage)[0]["job_number"], "3416714")
+        preference = next(row for row in usage if row["Product"] == "Preference")
+        self.assertEqual(Decimal(preference["Quantity"]), Decimal("2.813") * Decimal(60))
+
+        _append(book, fpo.completion_row("msg-b", "3416714", "2026-12-15", acres_applied="25"))
+        second = inv.process_fpo_completions(book, [job])
+        self.assertEqual(second["mismatch"], [])
+        usage = inv.load_usage(book)
+        self.assertEqual(len(usage), 8)
+        progress = inv.job_spray_progress(job, usage)
+        self.assertTrue(progress["partial"])
+        self.assertEqual(progress["sprayed"], Decimal(85))
+        self.assertEqual(progress["remaining"], Decimal(15))
+
+        _append(book, fpo.completion_row("msg-c", "3416714", "2026-12-16", acres_applied="15"))
+        third = inv.process_fpo_completions(book, [job])
+        self.assertEqual(third["mismatch"], [])
+        usage = inv.load_usage(book)
+        self.assertEqual(len(usage), 12)
+        progress = inv.job_spray_progress(job, usage)
+        self.assertTrue(progress["complete"])
+        self.assertFalse(progress["partial"])
+        self.assertEqual(progress["sprayed"], Decimal(100))
+        self.assertEqual(inv.pending_jobs([job], usage), [])
+        mark = inv.fpo_completion_mark(usage, "3416714", job)
+        self.assertTrue(mark["complete"])
+        self.assertTrue(mark["via_email"])
+        stamps = {row["Timestamp"] for row in usage}
+        self.assertEqual(len(stamps), 3)
+        acres_by_stamp = {}
+        for row in usage:
+            acres_by_stamp.setdefault(row["Timestamp"], row["Acres sprayed"])
+        self.assertEqual(sorted(acres_by_stamp.values()), ["15", "25", "60"])
+
+    def test_partial_fpo_then_manual_spray_finishes_remaining_acres(self):
+        book = Book()
+        job = _job()
+        job["acres"] = "100"
+        _append(book, fpo.completion_row("msg-partial", "3416714", "2026-12-14", acres_applied="60"))
+        inv.process_fpo_completions(book, [job])
+        usage = inv.load_usage(book)
+        self.assertTrue(inv.job_spray_progress(job, usage)["partial"])
+        rows, warnings = inv.mark_job_sprayed(job, "40", "Heli4", "Ron Cline", book)
+        self.assertEqual(warnings, [])
+        self.assertTrue(all(row["Acres sprayed"] == "40" for row in rows))
+        usage = inv.load_usage(book)
+        progress = inv.job_spray_progress(job, usage)
+        self.assertTrue(progress["complete"])
+        self.assertEqual(progress["sprayed"], Decimal(100))
+        self.assertEqual(inv.pending_jobs([job], usage), [])
+        undone = inv.undo_last_spray(book)
+        self.assertTrue(all(row["Acres sprayed"] == "40" for row in undone))
+        usage = inv.load_usage(book)
+        progress = inv.job_spray_progress(job, usage)
+        self.assertTrue(progress["partial"])
+        self.assertEqual(progress["sprayed"], Decimal(60))
+        self.assertEqual(inv.pending_jobs([job], usage)[0]["job_number"], "3416714")
+
+    def test_duplicate_message_id_is_not_processed_twice(self):
+        book = Book()
+        job = _job()
+        job["acres"] = "100"
+        _append(book, fpo.completion_row("msg-same", "3416714", "2026-12-14", acres_applied="60"))
+        inv.process_fpo_completions(book, [job])
+        _append(book, fpo.completion_row("msg-same", "3416714", "2026-12-14", acres_applied="60"))
+        again = inv.process_fpo_completions(book, [job])
+        self.assertEqual(len(inv.load_usage(book)), 4)
+        rows = book.tabs[fpo.SHEET_TITLE].rows
+        header = rows[0]
+        self.assertEqual(rows[2][header.index("status")], "processed")
+        self.assertIn("Not processed again", rows[2][header.index("note")])
+        self.assertEqual(again["acted"][0]["spray"], False)
+
+    def test_blank_acres_use_remaining_planned_and_flag_mismatch(self):
+        book = Book()
+        job = _job()
+        job["acres"] = "100"
+        _append(book, fpo.completion_row("msg-first", "3416714", "2026-12-14", acres_applied="60"))
+        inv.process_fpo_completions(book, [job])
+        _append(book, fpo.completion_row("msg-blank", "3416714", "2026-12-15", acres_applied=""))
+        result = inv.process_fpo_completions(book, [job])
+        self.assertEqual(len(result["mismatch"]), 1)
+        usage = inv.load_usage(book)
+        progress = inv.job_spray_progress(job, usage)
+        self.assertTrue(progress["complete"])
+        self.assertEqual(progress["sprayed"], Decimal(100))
+        blank_rows = [row for row in usage if row["Acres sprayed"] == "40"]
+        self.assertEqual(len(blank_rows), 4)
+        again = inv.process_fpo_completions(book, [job])
+        self.assertEqual(again["acted"], [])
+        self.assertEqual(len(inv.load_usage(book)), 8)
+
+    def test_extra_email_after_complete_applies_positive_acres(self):
+        book = Book()
+        job = _job()
+        _append(book, fpo.completion_row("msg-full", "3416714", "2026-12-14", acres_applied="55"))
+        inv.process_fpo_completions(book, [job])
+        _append(book, fpo.completion_row("msg-extra", "3416714", "2026-12-15", acres_applied="6"))
+        result = inv.process_fpo_completions(book, [job])
+        self.assertEqual(len(result["mismatch"]), 1)
+        self.assertIn("additional pass", result["mismatch"][0]["note"])
+        usage = inv.load_usage(book)
+        progress = inv.job_spray_progress(job, usage)
+        self.assertEqual(progress["sprayed"], Decimal(61))
+        self.assertTrue(progress["overage"])
+        self.assertEqual(len(usage), 8)
+
+    def test_product_without_rate_uses_planned_amount_in_proportion(self):
+        job = {
+            "job_number": "3416714",
+            "grower": "Tyler Deaton",
+            "acres": "100",
+            "batch_number": "85",
+            "products_text": "TankMix",
+            "products": [{
+                "name": "TankMix", "rate": "", "unit": "",
+                "total_volume": "50", "total_unit": "gallons", "gallons": "50",
+            }],
+        }
+        amounts = inv.spray_amounts_for_job(job, "60")
+        self.assertEqual(len(amounts), 1)
+        self.assertEqual(amounts[0]["product"], "TankMix")
+        self.assertEqual(amounts[0]["quantity"], Decimal(30))
+        self.assertEqual(amounts[0]["unit"], "gal")
