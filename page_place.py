@@ -24,6 +24,7 @@ PAGES = {
     "inventory": "Inventory",
     "sms": "SMS",
     "saved-batch-sheets": "Saved Batch Sheets",
+    "checklists": "Checklists",
 }
 MODE_TO_PAGE = {mode: slug for slug, mode in PAGES.items()}
 

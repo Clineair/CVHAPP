@@ -516,7 +516,6 @@ with header_right:
             type="primary",
             width="stretch",
         )
-        st.caption(MAPS_CREW_MAP_CAPTION)
     with r4c2:
         _header_btn("Inventory", "Inventory", "nav_inventory")
     with r4c3:
@@ -524,6 +523,9 @@ with header_right:
     r5c1, r5c2, r5c3 = st.columns(3)
     with r5c1:
         _header_btn("Saved Batch Sheets", "Saved Batch Sheets", "nav_saved_batch_sheets")
+    with r5c2:
+        _header_btn("Checklists", "Checklists", "nav_checklists")
+    st.caption(MAPS_CREW_MAP_CAPTION)
 
 # ────────────────────────────────────────────────
 # Session State
@@ -3563,6 +3565,35 @@ def show_wsda_inspection_pdf():
             )
 
 
+# Job-type packing lists that used to live on the Driver page.
+JOB_TYPE_CHECKLISTS = [
+    "Forestry",
+    "Mt. Vernon",
+    "Seeding",
+    "Local Spraying",
+    driver_checklists.BNSF_HELI2_SPRAY_LABEL,
+    "Survey",
+]
+CHECKLIST_PAGE_GROUPS = ("Job Type", "Emergency Response", "WSDA Inspection")
+
+
+def show_wsda_inspection_for_year():
+    """Year picker and the same WSDA self-inspection form used on Yearly Items."""
+    today = datetime.now(ZoneInfo("America/Los_Angeles")).date()
+    try:
+        records = load_yearly_item_records_readonly()
+    except Exception as exc:
+        st.error("Could not load yearly items: " + friendly_sheets_error_message(exc))
+        records = []
+    years = yearly_item_years(records, today=today)
+    if st.session_state.get("yearly_items_year") not in years:
+        st.session_state.yearly_items_year = today.year
+    year = st.selectbox("Year", years, key="yearly_items_year")
+    if st.session_state.get("yearly_item_saved"):
+        st.success(st.session_state.pop("yearly_item_saved"))
+    show_wsda_inspection_checklist(records, year)
+
+
 def show_wsda_inspection_checklist(records, year):
     """One self-inspection for the selected year: date, inspector, aircraft, and the six groups."""
     st.markdown(WSDA_INSPECTION_TITLE)
@@ -3672,6 +3703,226 @@ def show_wsda_inspection_checklist(records, year):
                 )
                 st.session_state["wsda_form_gen_" + str(year)] = gen + 1
                 st.rerun()
+
+
+def show_emergency_response_checklist():
+    """Quick-reference emergency steps and local contacts."""
+    st.subheader("🚨 Emergency Response Checklist")
+    st.markdown("### Priority (PILOT): Aviate → Navigate → Communicate")
+    st.markdown("""
+    1. **Declare emergency / Call 911 / First aid**
+       - Turn fuel shut-off off, battery switch off.
+       - Evacuate upwind if fire or chemical risk.
+       - Check for spray/fuel contamination; give SDS to responders.
+       - Follow Spill Response Procedure.
+       - Preserve wreckage and documents.
+    2. **Witnesses & Scene Control**
+       - Secure scene with spill response team.
+       - Do NOT speak to media or officials.
+       - Say only: "Company has contacted appropriate authorities for full investigation to determine root cause and prevent recurrence."
+       - Do NOT speculate on cause.
+    3. **Media & Press Inquiries**
+       - Refer all calls to informed management.
+       - Management will notify FAA and NTSB.
+       - Direct inquiries to informed managers.
+       - Contact local law enforcement.
+       - Arrange wreckage preservation.
+    4. **Additional Immediate Steps**
+       - Is ELT activated?
+       - Treat injuries (first aid kit); assure area is protected.
+       - Call 911 or local: Kittitas County Sheriff 509-962-1234
+    """)
+    st.markdown("**Local Emergency Contacts**")
+    st.markdown("- **Emergency**: **911**")
+    st.markdown("- **Poison Control**: **1-800-222-1222**")
+    st.markdown("[Call 911 (Emergency)](tel:911)", unsafe_allow_html=True)
+    st.info("Quick-reference only. Follow your company Emergency Response Plan.")
+
+
+def show_job_type_checklists():
+    """Job-type packing lists, completion log, and the same checkbox wording as before."""
+    st.subheader("📋 Saved Job Type Checklists")
+    if st.session_state.get("job_type_checklist") not in JOB_TYPE_CHECKLISTS:
+        st.session_state.job_type_checklist = JOB_TYPE_CHECKLISTS[0]
+    checklist_type = st.segmented_control(
+        "Select Job Type Checklist",
+        JOB_TYPE_CHECKLISTS,
+        key="job_type_checklist",
+        help="Load your pre-defined checklist for this job",
+        required=True,
+        wrap=True,
+    )
+    if checklist_type not in JOB_TYPE_CHECKLISTS:
+        checklist_type = JOB_TYPE_CHECKLISTS[0]
+
+    with st.expander(f"✅ {checklist_type} Checklist", expanded=True):
+
+        if checklist_type == "Survey":
+            st.checkbox("Fuel for Aircraft/Vehicle – Full")
+            st.checkbox("Fuel Filter / Aircraft tanks & Vehicle – 1 each")
+            st.checkbox("Covers for Aircraft, Wheels, Blade Tie Downs")
+            st.checkbox("Oil: Aircraft/Vehicle – 4 each")
+            st.checkbox("Radios & Chargers – 2 each")
+            st.checkbox("Plexus & White Cloth Rags – 1 & 6")
+            st.checkbox("Portable Tool Box – Full")
+            st.checkbox("Hearing Protection – 1")
+            st.checkbox("Gloves (Fuel & Work) – 1 each")
+            st.checkbox("Battery Start Pack (24 volt) – 1")
+            st.checkbox("Jumper Cables – 1")
+            st.checkbox("Jump Box (12 volt) – 1")
+            st.checkbox("Drinking Water – 6")
+            st.checkbox("Grease Gun & Grease (480 t/r AeroShell) – 1 each")
+            st.checkbox("Cell Phones & Chargers – 1 each")
+            st.checkbox("Six-Outlet Surge Protector – 1")
+            st.checkbox("Paper Towels – 1 Roll")
+            st.checkbox("Red Devil Heater / Propane Bottle Half to Full / Heating Hose – 1 each")
+            st.checkbox("Ladder – 1")
+            st.checkbox("50' Extension Cord – 1")
+
+        elif checklist_type == "Forestry":
+            st.checkbox("Fuel: Aircraft / Vehicle / 2-Gal Fuel Can for Pump (1 per truck) – Full")
+            st.checkbox("Oil: Aircraft & Vehicle – 4 qt. ea.")
+            st.checkbox("Fuel Filters: Aircraft & Vehicle – 1 each")
+            st.checkbox("Portable Tool Box – Full")
+            st.checkbox("Torque Wrenches – 2")
+            st.checkbox("Radios w headsets & Chargers – 3")
+            st.checkbox("Six-Outlet Surge Protector – 1")
+            st.checkbox("Covers for Aircraft: Bubble / Head / Tail Rotor – 3")
+            st.checkbox("Wheels for Aircraft – 2")
+            st.checkbox("Hearing Protection – 2")
+            st.checkbox("Gloves: Chemical & Work / Mix Coats – 4 each")
+            st.checkbox("Tire chains / per Helitruck – 1 set")
+            st.checkbox("Battery Start Pack (24 volt) – 1")
+            st.checkbox("Jumper Cables – 1")
+            st.checkbox("Jump Box (12 volt) – 1")
+            st.checkbox("Battery Charger (12 volt) – 1")
+            st.checkbox("Grease Gun & Grease (480 t/r Aeroshell) – 1 each")
+            st.checkbox("Plexus & White Cloth Rags – 1 & 1 pack")
+            st.checkbox("Paper Towels – 1 Roll")
+            st.checkbox("Drinking Water – 12")
+            st.checkbox("Dry Brake & Load Hoses & suction screen / per truck – 1 each")
+            st.checkbox("Cell Phones & Chargers – 1 each")
+            st.checkbox("Pilot Gel Cushions – 2")
+            st.checkbox("ELD, iPad – 1 each")
+            st.checkbox("Spill Kit per truck – Full")
+            st.checkbox("Extra Spray Nozzle Parts – All")
+            st.checkbox("Extra Pull Rope & Spark Plug for Pumps – 1 each")
+            st.checkbox("Load Secured Properly – All")
+            st.checkbox("Pre-Check Vehicles: Lights/Wipers/Heat/Horn/Tires-Air Pressure – All")
+            st.checkbox("Fire Extinguisher: HeliTruck & Aircraft – 2 each & 1")
+            st.checkbox("Triangles / per truck – 1 set")
+            st.checkbox("Ice Scraper – 1")
+            st.checkbox("Drill – 1")
+            st.checkbox("Di-electrical grease (Check Jet Fuel electrical connections) – 1")
+
+        elif checklist_type == "Mt. Vernon":
+            st.checkbox("Fuel: Aircraft / Vehicle / 2-Gal Fuel Can for Pump – Full")
+            st.checkbox("Oil: Aircraft & Vehicle – 4 qt. ea.")
+            st.checkbox("Fuel Filters: Aircraft & Vehicle – 1 each")
+            st.checkbox("Portable Tool Box – Full")
+            st.checkbox("Torque Wrenches – 2")
+            st.checkbox("Radios & Chargers – 2")
+            st.checkbox("Six-Outlet Surge Protector – 1")
+            st.checkbox("Covers for Aircraft: Bubble / Head / Tail Rotor – 3")
+            st.checkbox("Wheels for Aircraft – 2")
+            st.checkbox("Hearing Protection – 2")
+            st.checkbox("Gloves: Chemical & Work – 1 each")
+            st.checkbox("Battery Start Pack (24 volt) – 1")
+            st.checkbox("Jumper Cables – 1")
+            st.checkbox("Jump Box (12 volt) – 1")
+            st.checkbox("Battery Charger (12 volt) – 1")
+            st.checkbox("Grease Gun & Grease (480 t/r Aeroshell) – 1 each")
+            st.checkbox("Plexus & White Cloth Rags – 1 & 6")
+            st.checkbox("Paper Towels – 1 Roll")
+            st.checkbox("Extra Fuel Tank & Filter (As Needed) – 1 each")
+            st.checkbox("Drinking Water – 12")
+            st.checkbox("Fill Tanker with Water & Chemical as Required – Full")
+            st.checkbox("Dry Brake / Load Hoses – 1 & 2")
+            st.checkbox("Cell Phones & Chargers – 1 each")
+            st.checkbox("Pilot Gel Cushions – 2")
+            st.checkbox("Red Devil Heater / Propane Bottle Half to Full – 1 each")
+            st.checkbox("ELD, iPad – 1")
+            st.checkbox("Spill Kit – Full")
+            st.checkbox("Extra Spray Nozzle Parts – All")
+            st.checkbox("Extra Pull Rope & Spark Plug for Pumps – 1 each")
+            st.checkbox("Load Secured Properly – All")
+            st.checkbox("Pre-Check Vehicles: Lights/Wipers/Heat/Horn/Tires-Air Pressure – All")
+            st.checkbox("Winter Chains – 2")
+            st.checkbox("Fire Extinguisher: HeliTruck & Aircraft – 2 & 1")
+            st.checkbox("Triangles – 1 set")
+            st.checkbox("Ice Scraper – 1")
+            st.checkbox("Drill – 1")
+            st.checkbox("Di-electrical grease (Check Jet Fuel electrical connections) – 1")
+            st.checkbox("Temp Gun – 1")
+            st.checkbox("Wind Meter – 1")
+
+        elif checklist_type == driver_checklists.BNSF_HELI2_SPRAY_LABEL:
+            st.markdown("**" + driver_checklists.BNSF_HELI2_SPRAY_TITLE + "**")
+            st.markdown(driver_checklists.must_check_legend_html(), unsafe_allow_html=True)
+            for item in driver_checklists.BNSF_HELI2_SPRAY_CHECKLIST:
+                label = driver_checklists.format_checklist_item_label(item)
+                key = driver_checklists.checklist_item_key(item)
+                if driver_checklists.is_must_check(item):
+                    box_col, text_col = st.columns([0.12, 0.88])
+                    with box_col:
+                        st.checkbox(label, key=key, label_visibility="collapsed")
+                    with text_col:
+                        st.markdown(driver_checklists.must_check_item_html(item), unsafe_allow_html=True)
+                else:
+                    st.checkbox(label, key=key)
+                if item.get("note"):
+                    st.caption(item["note"])
+
+        elif checklist_type in ["Seeding", "Local Spraying"]:
+            st.checkbox("Load Secured Properly – All")
+            st.checkbox("Pre-Check Vehicles – All")
+            st.checkbox("Fire Extinguisher – Checked")
+            st.checkbox("Spill Kit – Full")
+            if checklist_type == "Seeding":
+                st.checkbox("Check seed hopper calibration and rate")
+                st.checkbox("Verify seed type and quantity")
+            else:
+                st.checkbox("Verify local spraying permits")
+                st.checkbox("Confirm spray mixture and rate for local job")
+                st.checkbox("Check for buffer zones and no-drift requirements")
+
+        # Mark as completed button (works for all checklists)
+        if st.button(f"✅ Mark {checklist_type} Checklist as Completed"):
+            st.success(f"✅ {checklist_type} Checklist completed and logged!")
+            if 'completed_checklists' not in st.session_state:
+                st.session_state.completed_checklists = []
+            st.session_state.completed_checklists.append(f"{checklist_type} – {datetime.now().strftime('%Y-%m-%d %H:%M')}")
+
+    # Show completed checklists
+    if st.session_state.get('completed_checklists'):
+        st.subheader("Completed Checklists")
+        for item in st.session_state.completed_checklists:
+            st.success(item)
+
+
+def show_checklists_page():
+    """One phone-friendly home for every checklist in the app."""
+    st.title("Checklists")
+    if st.button("Back to Home", key="checklists_back_home", use_container_width=True):
+        st.session_state.current_mode = "Pilot"
+        st.session_state.selected_heli = None
+        st.rerun()
+    if st.session_state.get("checklists_group") not in CHECKLIST_PAGE_GROUPS:
+        st.session_state.checklists_group = CHECKLIST_PAGE_GROUPS[0]
+    group = st.segmented_control(
+        "Checklists",
+        list(CHECKLIST_PAGE_GROUPS),
+        key="checklists_group",
+        required=True,
+        wrap=True,
+    )
+    if group == "Emergency Response":
+        show_emergency_response_checklist()
+        return
+    if group == "WSDA Inspection":
+        show_wsda_inspection_for_year()
+        return
+    show_job_type_checklists()
 
 
 def show_placeholder_page(title):
@@ -14000,6 +14251,9 @@ if st.session_state.current_mode == "Pilot":
         if st.button("Saved Batch Sheets", key="pilot_saved_batch_sheets_btn", use_container_width=True):
             st.session_state.current_mode = "Saved Batch Sheets"
             st.rerun()
+        if st.button("Checklists", key="pilot_checklists_btn", use_container_width=True):
+            st.session_state.current_mode = "Checklists"
+            st.rerun()
         if batch_gate["pages"]:
             batch_sheet.render_batch_sheet_panel(
                 batch_drive, aircraft_data["registration"], batch_driver,
@@ -14009,6 +14263,9 @@ if st.session_state.current_mode == "Pilot":
         st.session_state.pilot_batch_sheet_open = False
         if st.button("Saved Batch Sheets", key="pilot_saved_batch_sheets_home_btn", use_container_width=True):
             st.session_state.current_mode = "Saved Batch Sheets"
+            st.rerun()
+        if st.button("Checklists", key="pilot_checklists_home_btn", use_container_width=True):
+            st.session_state.current_mode = "Checklists"
             st.rerun()
     st.subheader(f"Aircraft Configuration – {part}")
     empty_weight = aircraft_empty_weight(aircraft_data, part)
@@ -14105,6 +14362,10 @@ elif st.session_state.current_mode == "Driver":
     if st.button("Saved Batch Sheets", key="driver_saved_batch_sheets_btn", use_container_width=True):
         st.session_state.current_mode = "Saved Batch Sheets"
         st.rerun()
+    if st.button("Checklists", key="driver_checklists_btn", use_container_width=True):
+        st.session_state.current_mode = "Checklists"
+        st.session_state.checklists_group = "Job Type"
+        st.rerun()
    
     truck_options = ["Heli2", "Heli3", "Heli4", "Seed1", "C8000"]
     selected = st.selectbox("Select Truck", truck_options, index=0)
@@ -14184,164 +14445,12 @@ elif st.session_state.current_mode == "Driver":
         if st.session_state.get("last_max_water_gal", 0) > 0 and current_weight + (st.session_state.last_max_water_gal * 8.34) > 48000 and product_weight > 0:
             st.markdown("""<div style="animation: flash 1s infinite; background:#ff4444; color:white; padding:15px; text-align:center; font-size:18px; font-weight:bold; border-radius:8px;">⚠️ Put Drop Axle Down for weight exceeding 48,000 lbs.</div><style>@keyframes flash {0% {opacity:1;} 50% {opacity:0.3;} 100% {opacity:1;}}</style>""", unsafe_allow_html=True)
 
-    # ────────────────────────────────────────────────
-    # CHECKLISTS – ALL WORKING (including Survey)
-    # ────────────────────────────────────────────────
-    st.markdown("---")
-    st.subheader("📋 Saved Job Type Checklists")
-    checklist_type = st.selectbox(
-        "Select Job Type Checklist",
-        ["Forestry", "Mt. Vernon", "Seeding", "Local Spraying", driver_checklists.BNSF_HELI2_SPRAY_LABEL, "Survey"],
-        help="Load your pre-defined checklist for this job"
-    )
-
-    with st.expander(f"✅ {checklist_type} Checklist", expanded=True):
-        
-        if checklist_type == "Survey":
-            st.checkbox("Fuel for Aircraft/Vehicle – Full")
-            st.checkbox("Fuel Filter / Aircraft tanks & Vehicle – 1 each")
-            st.checkbox("Covers for Aircraft, Wheels, Blade Tie Downs")
-            st.checkbox("Oil: Aircraft/Vehicle – 4 each")
-            st.checkbox("Radios & Chargers – 2 each")
-            st.checkbox("Plexus & White Cloth Rags – 1 & 6")
-            st.checkbox("Portable Tool Box – Full")
-            st.checkbox("Hearing Protection – 1")
-            st.checkbox("Gloves (Fuel & Work) – 1 each")
-            st.checkbox("Battery Start Pack (24 volt) – 1")
-            st.checkbox("Jumper Cables – 1")
-            st.checkbox("Jump Box (12 volt) – 1")
-            st.checkbox("Drinking Water – 6")
-            st.checkbox("Grease Gun & Grease (480 t/r AeroShell) – 1 each")
-            st.checkbox("Cell Phones & Chargers – 1 each")
-            st.checkbox("Six-Outlet Surge Protector – 1")
-            st.checkbox("Paper Towels – 1 Roll")
-            st.checkbox("Red Devil Heater / Propane Bottle Half to Full / Heating Hose – 1 each")
-            st.checkbox("Ladder – 1")
-            st.checkbox("50' Extension Cord – 1")
-
-        elif checklist_type == "Forestry":
-            st.checkbox("Fuel: Aircraft / Vehicle / 2-Gal Fuel Can for Pump (1 per truck) – Full")
-            st.checkbox("Oil: Aircraft & Vehicle – 4 qt. ea.")
-            st.checkbox("Fuel Filters: Aircraft & Vehicle – 1 each")
-            st.checkbox("Portable Tool Box – Full")
-            st.checkbox("Torque Wrenches – 2")
-            st.checkbox("Radios w headsets & Chargers – 3")
-            st.checkbox("Six-Outlet Surge Protector – 1")
-            st.checkbox("Covers for Aircraft: Bubble / Head / Tail Rotor – 3")
-            st.checkbox("Wheels for Aircraft – 2")
-            st.checkbox("Hearing Protection – 2")
-            st.checkbox("Gloves: Chemical & Work / Mix Coats – 4 each")
-            st.checkbox("Tire chains / per Helitruck – 1 set")
-            st.checkbox("Battery Start Pack (24 volt) – 1")
-            st.checkbox("Jumper Cables – 1")
-            st.checkbox("Jump Box (12 volt) – 1")
-            st.checkbox("Battery Charger (12 volt) – 1")
-            st.checkbox("Grease Gun & Grease (480 t/r Aeroshell) – 1 each")
-            st.checkbox("Plexus & White Cloth Rags – 1 & 1 pack")
-            st.checkbox("Paper Towels – 1 Roll")
-            st.checkbox("Drinking Water – 12")
-            st.checkbox("Dry Brake & Load Hoses & suction screen / per truck – 1 each")
-            st.checkbox("Cell Phones & Chargers – 1 each")
-            st.checkbox("Pilot Gel Cushions – 2")
-            st.checkbox("ELD, iPad – 1 each")
-            st.checkbox("Spill Kit per truck – Full")
-            st.checkbox("Extra Spray Nozzle Parts – All")
-            st.checkbox("Extra Pull Rope & Spark Plug for Pumps – 1 each")
-            st.checkbox("Load Secured Properly – All")
-            st.checkbox("Pre-Check Vehicles: Lights/Wipers/Heat/Horn/Tires-Air Pressure – All")
-            st.checkbox("Fire Extinguisher: HeliTruck & Aircraft – 2 each & 1")
-            st.checkbox("Triangles / per truck – 1 set")
-            st.checkbox("Ice Scraper – 1")
-            st.checkbox("Drill – 1")
-            st.checkbox("Di-electrical grease (Check Jet Fuel electrical connections) – 1")
-
-        elif checklist_type == "Mt. Vernon":
-            st.checkbox("Fuel: Aircraft / Vehicle / 2-Gal Fuel Can for Pump – Full")
-            st.checkbox("Oil: Aircraft & Vehicle – 4 qt. ea.")
-            st.checkbox("Fuel Filters: Aircraft & Vehicle – 1 each")
-            st.checkbox("Portable Tool Box – Full")
-            st.checkbox("Torque Wrenches – 2")
-            st.checkbox("Radios & Chargers – 2")
-            st.checkbox("Six-Outlet Surge Protector – 1")
-            st.checkbox("Covers for Aircraft: Bubble / Head / Tail Rotor – 3")
-            st.checkbox("Wheels for Aircraft – 2")
-            st.checkbox("Hearing Protection – 2")
-            st.checkbox("Gloves: Chemical & Work – 1 each")
-            st.checkbox("Battery Start Pack (24 volt) – 1")
-            st.checkbox("Jumper Cables – 1")
-            st.checkbox("Jump Box (12 volt) – 1")
-            st.checkbox("Battery Charger (12 volt) – 1")
-            st.checkbox("Grease Gun & Grease (480 t/r Aeroshell) – 1 each")
-            st.checkbox("Plexus & White Cloth Rags – 1 & 6")
-            st.checkbox("Paper Towels – 1 Roll")
-            st.checkbox("Extra Fuel Tank & Filter (As Needed) – 1 each")
-            st.checkbox("Drinking Water – 12")
-            st.checkbox("Fill Tanker with Water & Chemical as Required – Full")
-            st.checkbox("Dry Brake / Load Hoses – 1 & 2")
-            st.checkbox("Cell Phones & Chargers – 1 each")
-            st.checkbox("Pilot Gel Cushions – 2")
-            st.checkbox("Red Devil Heater / Propane Bottle Half to Full – 1 each")
-            st.checkbox("ELD, iPad – 1")
-            st.checkbox("Spill Kit – Full")
-            st.checkbox("Extra Spray Nozzle Parts – All")
-            st.checkbox("Extra Pull Rope & Spark Plug for Pumps – 1 each")
-            st.checkbox("Load Secured Properly – All")
-            st.checkbox("Pre-Check Vehicles: Lights/Wipers/Heat/Horn/Tires-Air Pressure – All")
-            st.checkbox("Winter Chains – 2")
-            st.checkbox("Fire Extinguisher: HeliTruck & Aircraft – 2 & 1")
-            st.checkbox("Triangles – 1 set")
-            st.checkbox("Ice Scraper – 1")
-            st.checkbox("Drill – 1")
-            st.checkbox("Di-electrical grease (Check Jet Fuel electrical connections) – 1")
-            st.checkbox("Temp Gun – 1")
-            st.checkbox("Wind Meter – 1")
-
-        elif checklist_type == driver_checklists.BNSF_HELI2_SPRAY_LABEL:
-            st.markdown("**" + driver_checklists.BNSF_HELI2_SPRAY_TITLE + "**")
-            st.markdown(driver_checklists.must_check_legend_html(), unsafe_allow_html=True)
-            for item in driver_checklists.BNSF_HELI2_SPRAY_CHECKLIST:
-                label = driver_checklists.format_checklist_item_label(item)
-                key = driver_checklists.checklist_item_key(item)
-                if driver_checklists.is_must_check(item):
-                    box_col, text_col = st.columns([0.12, 0.88])
-                    with box_col:
-                        st.checkbox(label, key=key, label_visibility="collapsed")
-                    with text_col:
-                        st.markdown(driver_checklists.must_check_item_html(item), unsafe_allow_html=True)
-                else:
-                    st.checkbox(label, key=key)
-                if item.get("note"):
-                    st.caption(item["note"])
-
-        elif checklist_type in ["Seeding", "Local Spraying"]:
-            st.checkbox("Load Secured Properly – All")
-            st.checkbox("Pre-Check Vehicles – All")
-            st.checkbox("Fire Extinguisher – Checked")
-            st.checkbox("Spill Kit – Full")
-            if checklist_type == "Seeding":
-                st.checkbox("Check seed hopper calibration and rate")
-                st.checkbox("Verify seed type and quantity")
-            else:
-                st.checkbox("Verify local spraying permits")
-                st.checkbox("Confirm spray mixture and rate for local job")
-                st.checkbox("Check for buffer zones and no-drift requirements")
-
-        # Mark as completed button (works for all checklists)
-        if st.button(f"✅ Mark {checklist_type} Checklist as Completed"):
-            st.success(f"✅ {checklist_type} Checklist completed and logged!")
-            if 'completed_checklists' not in st.session_state:
-                st.session_state.completed_checklists = []
-            st.session_state.completed_checklists.append(f"{checklist_type} – {datetime.now().strftime('%Y-%m-%d %H:%M')}")
-
-    # Show completed checklists
-    if st.session_state.get('completed_checklists'):
-        st.subheader("Completed Checklists")
-        for item in st.session_state.completed_checklists:
-            st.success(item) 
-
 # ────────────────────────────────────────────────
 # HEADER PAGES (Equipment, Monthly Safety Meeting, Yearly Items, DOM, EMPLOYEES)
 # ────────────────────────────────────────────────
+elif st.session_state.current_mode == "Checklists":
+    show_checklists_page()
+
 elif st.session_state.current_mode == "Inventory":
     inventory.render_inventory(DRIVERS, _gsheets_spreadsheet)
 
@@ -14376,36 +14485,7 @@ elif st.session_state.current_mode == "EMPLOYEES":
 # EMERGENCY CHECKLIST
 # ────────────────────────────────────────────────
 elif st.session_state.current_mode == "Emergency":
-    st.subheader("🚨 Emergency Response Checklist")
-    st.markdown("### Priority (PILOT): Aviate → Navigate → Communicate")
-    st.markdown("""
-    1. **Declare emergency / Call 911 / First aid**
-       - Turn fuel shut-off off, battery switch off.
-       - Evacuate upwind if fire or chemical risk.
-       - Check for spray/fuel contamination; give SDS to responders.
-       - Follow Spill Response Procedure.
-       - Preserve wreckage and documents.
-    2. **Witnesses & Scene Control**
-       - Secure scene with spill response team.
-       - Do NOT speak to media or officials.
-       - Say only: "Company has contacted appropriate authorities for full investigation to determine root cause and prevent recurrence."
-       - Do NOT speculate on cause.
-    3. **Media & Press Inquiries**
-       - Refer all calls to informed management.
-       - Management will notify FAA and NTSB.
-       - Direct inquiries to informed managers.
-       - Contact local law enforcement.
-       - Arrange wreckage preservation.
-    4. **Additional Immediate Steps**
-       - Is ELT activated?
-       - Treat injuries (first aid kit); assure area is protected.
-       - Call 911 or local: Kittitas County Sheriff 509-962-1234
-    """)
-    st.markdown("**Local Emergency Contacts**")
-    st.markdown("- **Emergency**: **911**")
-    st.markdown("- **Poison Control**: **1-800-222-1222**")
-    st.markdown("[Call 911 (Emergency)](tel:911)", unsafe_allow_html=True)
-    st.info("Quick-reference only. Follow your company Emergency Response Plan.")
+    show_emergency_response_checklist()
 
 # Keep the open page in the address after every rerun, including a field edit
 # on a receipt. The next reload or websocket reconnect reads it back.

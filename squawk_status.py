@@ -148,6 +148,7 @@ HOME_NAV_KEYS = (
     "nav_crew_map",
     "nav_inventory",
     "nav_sms",
+    "nav_checklists",
 )
 HOME_NAV_EMERGENCY_KEY = "nav_emergency"
 HOME_NAV_EMERGENCY_BORDER = "#dc2626"

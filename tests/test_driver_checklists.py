@@ -1,4 +1,4 @@
-"""BNSF HELI2 spray checklist under Driver > Checklists. Mocks only; no Sheets."""
+"""BNSF HELI2 spray checklist under Checklists. Mocks only; no Sheets."""
 import unittest
 from pathlib import Path
 
@@ -96,7 +96,15 @@ class BnsfHeli2SprayChecklistTests(unittest.TestCase):
         self.assertIn("driver_checklists.BNSF_HELI2_SPRAY_LABEL", source)
         self.assertIn("driver_checklists.BNSF_HELI2_SPRAY_CHECKLIST", source)
         self.assertIn("driver_checklists.BNSF_HELI2_SPRAY_TITLE", source)
-        self.assertIn('["Forestry", "Mt. Vernon", "Seeding", "Local Spraying", driver_checklists.BNSF_HELI2_SPRAY_LABEL, "Survey"]', source)
+        self.assertIn("JOB_TYPE_CHECKLISTS = [", source)
+        self.assertIn('"Forestry"', source)
+        self.assertIn('"Mt. Vernon"', source)
+        self.assertIn('"Seeding"', source)
+        self.assertIn('"Local Spraying"', source)
+        self.assertIn("driver_checklists.BNSF_HELI2_SPRAY_LABEL", source)
+        self.assertIn('"Survey"', source)
+        self.assertIn('"nav_checklists"', source)
+        self.assertIn('current_mode == "Checklists"', source)
         self.assertNotIn('elif checklist_type == "BNSF":', source)
         for placeholder in OLD_PLACEHOLDERS:
             self.assertNotIn(placeholder, source)

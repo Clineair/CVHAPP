@@ -40,6 +40,10 @@ class PagePlaceTests(unittest.TestCase):
         self.assertIsNone(place.mode_from_params({"page": "not-a-page"}))
         state = {}
         self.assertEqual(place.params_for_state(state, EMPLOYEES), {"page": "pilot"})
+        self.assertEqual(place.mode_from_params({"page": "checklists"}), "Checklists")
+        self.assertEqual(place.params_for_state({"current_mode": "Checklists"}, EMPLOYEES), {"page": "checklists"})
+        self.assertEqual(place.mode_from_params({"page": "emergency"}), "Emergency")
+        self.assertEqual(place.mode_from_params({"page": "driver"}), "Driver")
 
     def test_receipt_address_reopens_roberts_draft(self):
         params = {
