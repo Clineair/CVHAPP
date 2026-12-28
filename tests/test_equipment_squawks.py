@@ -96,7 +96,7 @@ def _exec_equipment_helpers():
         "load_anthony_timesheet_records_readonly", "save_anthony_timesheet_record",
         "anthony_timesheet_pdf_filename", "anthony_timesheet_xlsx_filename",
         "build_anthony_timesheet_xlsx", "build_anthony_timesheet_pdf",
-        "timesheet_day_column", "timesheet_location_columns", "timesheet_location_column", "_timesheet_pacific", "timesheet_location_stamp", "timesheet_stamp_from_geolocation", "timesheet_apply_location_stamps", "timesheet_location_stamps_from_record", "timesheet_day_label_for_date", "timesheet_columns", "timesheet_leave_columns", "ensure_timesheet_location_columns", "timesheet_leave_hours", "timesheet_weekly_hour_totals", "timesheet_hour_total_lines", "timesheet_day_hour_breakdown", "timesheet_hour_summary_rows", "timesheet_hour_summary_display_rows", "timesheet_hour_summary_short_date", "timesheet_hour_summary_html", "timesheet_day_expander_title", "timesheet_today_banner", "ensure_timesheet_leave_columns", "timesheet_parse_number",
+        "timesheet_day_column", "timesheet_location_columns", "timesheet_location_column", "timesheet_late_columns", "_timesheet_pacific", "timesheet_location_stamp", "timesheet_stamp_from_geolocation", "timesheet_apply_location_stamps", "timesheet_location_stamps_from_record", "timesheet_day_label_for_date", "timesheet_columns", "timesheet_leave_columns", "ensure_timesheet_location_columns", "ensure_timesheet_late_columns", "timesheet_leave_hours", "timesheet_weekly_hour_totals", "timesheet_hour_total_lines", "timesheet_day_hour_breakdown", "timesheet_hour_summary_rows", "timesheet_hour_summary_display_rows", "timesheet_hour_summary_short_date", "timesheet_hour_summary_html", "timesheet_day_expander_title", "timesheet_today_banner", "ensure_timesheet_leave_columns", "timesheet_parse_number",
         "timesheet_format_hours", "timesheet_format_money", "timesheet_format_rate", "timesheet_format_mileage_rate", "timesheet_mileage_amount",
         "timesheet_irs_business_mileage_period", "timesheet_irs_business_mileage_rate",
         "timesheet_irs_mileage_supported_range_text", "timesheet_irs_mileage_unsupported_reason",
@@ -1225,6 +1225,7 @@ class PlaceholderAndLogicTests(unittest.TestCase):
 
         pdf = s["build_timesheet_pdf"](rec)
         self.assertTrue(pdf.startswith(b"%PDF"))
+        Path("/tmp/timesheet_tpl").mkdir(parents=True, exist_ok=True)
         Path("/tmp/timesheet_tpl/filled_sample.pdf").write_bytes(pdf)
         doc = fitz.open(stream=pdf, filetype="pdf")
         self.assertEqual(doc.page_count, 1)
@@ -1704,7 +1705,7 @@ class PlaceholderAndLogicTests(unittest.TestCase):
         self.assertIn("0.76", text)
         self.assertIn("76.00", text)
         self.assertIn("148.50", text)
-        self.assertIn("later rates are not invented", text)
+        self.assertIn("later rates are not invented", " ".join(text.split()))
         self.assertNotIn("0.65.5 based on 2023 IRS reimb rate", text)
         xlsx = s["build_timesheet_xlsx"](rec)
         joined = " ".join(str(c.value) for row in load_workbook(BytesIO(xlsx)).active.iter_rows() for c in row if c.value)
@@ -3468,7 +3469,7 @@ class FakeSheetBehaviorTests(unittest.TestCase):
         logo = self.s["safety_meeting_report_logo_path"]()
         self.assertTrue(logo)
         self.assertTrue(logo.endswith("flaglogo.png") or logo.endswith("flaglogo_report.png"))
-        pdf = self.s["build_safety_meeting_pdf"](later, logo_path="/workspace/invoices/logo/flaglogo.png")
+        pdf = self.s["build_safety_meeting_pdf"](later, logo_path=logo)
         self.assertGreater(len(pdf), 1000)
         self.assertTrue(pdf.startswith(b"%PDF"))
         doc = fitz.open(stream=pdf, filetype="pdf")
@@ -4005,7 +4006,7 @@ class FakeSheetBehaviorTests(unittest.TestCase):
         self.assertTrue(any(row[4] == "TOTAL" and row[2] == "Fleet" for row in rows[1:]))
         self.assertEqual(self.s["ifta_summary_pdf_filename"](summary), "CVH_IFTA_Heli2_Q4_2026.pdf")
 
-        pdf = self.s["build_ifta_summary_pdf"](summary, logo_path="/workspace/invoices/logo/flaglogo.png")
+        pdf = self.s["build_ifta_summary_pdf"](summary, logo_path=self.s["safety_meeting_report_logo_path"]())
         self.assertTrue(pdf.startswith(b"%PDF"))
         doc = fitz.open(stream=pdf, filetype="pdf")
         self.assertEqual(doc.page_count, 1)
@@ -4692,7 +4693,12 @@ class FakeSheetBehaviorTests(unittest.TestCase):
 
     def test_timesheet_ensure_does_not_alter_an_existing_custom_header(self):
         ws = self.book.add_worksheet("Time Sheets", 20, 20)
-        custom = list(self.s["timesheet_columns"]()) + ["Extra"]
+        custom = (
+            list(self.s["timesheet_columns"]())
+            + list(self.s["timesheet_leave_columns"]())
+            + list(self.s["timesheet_late_columns"]())
+            + ["Extra"]
+        )
         ws.append_row(custom)
         writes = list(ws.writes)
         out, created = self.s["ensure_timesheets_worksheet"](self.book)
@@ -4815,7 +4821,7 @@ def css_without_default_home_nav(markup):
     import re
     keys = (
         "nav_pilot", "nav_driver", "nav_blt", "nav_yearly_items", "nav_employees",
-        "nav_crew_map", "nav_inventory", "nav_sms", "nav_saved_batch_sheets", "nav_emergency",
+        "nav_crew_map", "nav_inventory", "nav_sms", "nav_saved_batch_sheets", "nav_checklists", "nav_emergency",
     )
 
     def drop_rule(match):
@@ -5061,6 +5067,10 @@ class HeaderAndEquipmentPageTests(unittest.TestCase):
         self.assertIn("Inventory", labels)
         self.assertIn("SMS", labels)
         self.assertIn("Saved Batch Sheets", labels)
+        self.assertIn("Checklists", labels)
+        self.assertLess(labels.index("Saved Batch Sheets"), labels.index("Checklists"))
+        self.assertIn(".st-key-nav_checklists", css)
+        self.assertTrue(any(getattr(b, "key", "") == "pilot_checklists_home_btn" for b in at.button))
 
     def test_employees_header_navigation_and_blank_placeholders(self):
 
@@ -6299,7 +6309,7 @@ class HeaderAndEquipmentPageTests(unittest.TestCase):
             secrets_singleton._secrets = None
 
     def test_hidden_day_keeps_saved_cvh_hours_on_a_fresh_session(self):
-        from datetime import time
+        from datetime import date, time
         from streamlit.testing.v1 import AppTest
         import timesheet_pin
         from streamlit.runtime.secrets import secrets_singleton
@@ -6335,6 +6345,8 @@ class HeaderAndEquipmentPageTests(unittest.TestCase):
             at.session_state["timesheet_pin_employee"] = "Ron Cline"
             at.button(key="nav_employees").click().run()
             at.button(key="employee_btn_Ron_Cline").click().run()
+            self.assertFalse(list(at.exception))
+            next(d for d in at.date_input if d.label == "Week of (Sunday's Date)").set_value(date(2026, 12, 6)).run()
             self.assertFalse(list(at.exception))
             md = " ".join(m.value or "" for m in at.markdown)
             self.assertIn("Mon 12/07", md)
@@ -6645,7 +6657,7 @@ class HeaderAndEquipmentPageTests(unittest.TestCase):
             caption = " ".join(c.value or "" for c in at.caption)
             self.assertIn("Gnd = L&I Ground Hours", caption)
             self.assertIn("Surv = Survery Hrs", caption)
-            self.assertIn("font-size: 18px", " ".join(m.value or "" for m in at.markdown))
+            self.assertIn("font-size:18px", " ".join(m.value or "" for m in at.markdown).replace(" ", ""))
             grid = " ".join(m.value or "" for m in at.markdown)
             self.assertIn("ats-grid", grid)
             self.assertIn(">Total<", grid)

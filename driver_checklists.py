@@ -1,7 +1,7 @@
 """Driver job-type checklists that live in code (not Google Sheets).
 
 The BNSF HELI2 spray list replaces the old placeholder "BNSF" list under
-Driver > Checklists. Wording, order, quantities, and notes come from Ron's
+Checklists. Wording, order, quantities, and notes come from Ron's
 24 Nov 2026 workbook "BNSF Spray Check List.xlsx" (sheet title
 "RR Spray Check List").
 
@@ -10,7 +10,7 @@ Items marked emphasis (red in the workbook) are MUST CHECK items.
 
 import html as html_lib
 
-# Job-type option shown in the Driver checklist dropdown.
+# Job-type option shown in the Checklists job-type picker.
 BNSF_HELI2_SPRAY_LABEL = "BNSF HELI2 Spray"
 
 # Title cell from the workbook (D1).

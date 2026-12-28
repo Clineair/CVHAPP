@@ -1,5 +1,15 @@
 # CVHAPP
 
+## Checklists
+
+**Checklists** is a Home button on the home page grid, next to Saved Batch Sheets. It also sits on the Pilot home page under Saved Batch Sheets. It opens every checklist in one place:
+
+- Job Type: Forestry, Mt. Vernon, Seeding, Local Spraying, BNSF HELI2 Spray, Survey
+- Emergency Response
+- WSDA Inspection (same yearly save, PDF, and check state as Yearly Items)
+
+The Driver page still has a **Checklists** shortcut to the job-type lists. The **Emergency** header button still opens the Emergency Response Checklist in one tap. Yearly Items still opens the WSDA Inspection form.
+
 ## Streamlit secrets
 
 Add secrets in Streamlit Cloud under **App settings > Secrets**. Paste a TOML block. Do not commit key values.
